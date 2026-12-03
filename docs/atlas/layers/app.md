@@ -15,6 +15,13 @@
 
 画面を .dom.mln に宣言する。属性に書いた値（{t.chosen} など）は束ねられ、イベントのたびに、変わった属性だけを [[lib.send-text]] などが送る。アプリは MyOS を知らない（[[policy.sdk-no-myos]]）。
 
+## app.editor-edited  Editor.edited
+関数・system/MyOS/src/apps/editor.dom.mln の edited
+型：void (borrow Editor e) edited()
+引数 e：エディタの状態（読み書きする）
+
+TextArea の onEdit に書いたハンドラ。文字が変わると、CHANGE のイベントで [[lib.next]] から呼ばれる。文字そのものは受け取らない（[[os.dom]] が持っている）。初めて変わった時だけ dirty にして retitle し、タイトルの先頭に * を付ける。ハンドラが戻ると、変わった属性だけが送られる。タイトルは Window の title のフックが [[lib.send-text]] で送る。
+
 ## mem.user-request  アプリのメモリの Request
 置き場・system/MyAppFramework/src/runtime/runtime.unsafe.mln の send
 

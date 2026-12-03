@@ -15,6 +15,11 @@
 
 割り込みの原因を読んで、タイマーなら [[kernel.tick]] を呼ぶ。入力などがスレッドを起こした時は、次の tick を待たずに切り替える。
 
+## kernel.keyboard  keyboard.drain_hw
+関数・system/MyKernel/src/io/keyboard.unsafe.mln の drain_hw
+
+[[kernel.irq-dispatch]] が KEYBOARD の割り込みで呼ぶ。[[emulator.keyboard]] の列が空になるまで出来事を読み、カーネルのキーの列（64 個の輪）に移す。この列から取り出すのは [[ctx.service]] で、has_event・event_type・pop_event で 1 つずつ読む。
+
 ## kernel.tick  scheduler.tick
 関数・system/MyKernel/src/kernel/scheduler.unsafe.mln の tick
 引数 sp：割り込まれた文脈

@@ -4,6 +4,6 @@
 
 層（上から）：app lib os kernel emu
 横断：contract context policy
-流れ：ui cpu
+流れ：ui key cpu
 照合：make atlas-check
 記録：make atlas-trace

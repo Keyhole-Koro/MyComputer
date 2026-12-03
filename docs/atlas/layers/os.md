@@ -54,6 +54,14 @@ op（[[schema.uiop]]）を見て [[os.dom]] を変える。作ったノードは
 
 [[schema.event]] を owner のプロセスの列に入れる。まだ取り出されていない TIMER があれば、重ねて入れない。アプリは OS_CALL の POLL で受け取る。
 
+## os.key-input  dom_widgets.dispatch_key_event
+関数・system/MyOS/src/ui/dom/dom_widgets.mln の dispatch_key_event
+引数 type：KeyEventType の 1 つ（DOWN・UP・CHAR）
+引数 code：キーか文字のコード
+引数 mods：Shift・Ctrl・Alt の印
+
+[[ctx.service]] が、カーネルのキーの列（[[kernel.keyboard]]）から 1 つずつ取り出して呼ぶ。DOWN なら先にメニュー・ダイアログ・Tab・アプリの @key を見る。残りはフォーカスのあるノードへ行き、TextInput と TextArea なら [[os.dom]] の文字を変えて、持ち主のアプリに CHANGE を、TextArea なら CARET も [[os.events]] で送る。
+
 ## os.proc-stats  proc_stats.fill
 関数・system/MyOS/src/proc/stats.unsafe.mln の fill
 引数 out：書き込む先

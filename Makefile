@@ -42,7 +42,7 @@ help:
 		'  make unused-exports   Report exports nothing references (ARGS="--write-allow" to rewrite the allowlist)' \
 		'  make check            Report parse and semantic errors in every .mln (FILE=path for one file or directory)' \
 		'  make lsp-check        Report what the language server shows, checked against the compiler (FILE=path to narrow)' \
-		'  make atlas            Build the document map from docs/atlas into build/atlas/index.html' \
+		'  make atlas            Build the document map from docs/atlas into build/atlas (index.html, film/ per flow)' \
 		'  make atlas-check      Report where docs/atlas no longer matches the code' \
 		'  make atlas-trace      Record one UI request in the emulator for the map (docs/atlas/traces)' \
 		'' \
