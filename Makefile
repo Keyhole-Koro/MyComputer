@@ -8,7 +8,7 @@ $(shell mkdir -p $(TMPDIR))
 .PHONY: help run system build system-build screenshot readme readme-check kernel kernel-build emulator qa test qa-no-build \
 	qa-compiler qa-assembler qa-linker qa-heap qa-serial-rx qa-scheduler qa-dom qa-graphics \
 	mlc-test as-test linker-test serial-rx-test dom-test dom-tester-test apps-test framework-test dom-inspect font profile profile-tools profile-diff bench bench-save clean-qa \
-	unused-exports check lsp-check atlas atlas-check atlas-trace atlas-pages
+	unused-exports check lsp-check atlas atlas-check atlas-trace atlas-pages atlas-publish
 
 help:
 	@printf '%s\n' \
@@ -46,6 +46,7 @@ help:
 		'  make atlas-check      Report where docs/atlas no longer matches the code' \
 		'  make atlas-trace      Record one UI request in the emulator for the map (docs/atlas/traces)' \
 		'  make atlas-pages      Record what the map'"'"'s hand-drawn pages show (docs/atlas/pages/*/data)' \
+		'  make atlas-publish    Build the map as HEAD has it and publish it as a set (PRUNE=1: trash the pages it no longer makes)' \
 		'' \
 		'Pass script options with ARGS="...".'
 
@@ -220,6 +221,12 @@ atlas-pages: profile-tools
 	$(PYTHON) $(QA_DIR)/runners/run_system.py --no-run --headless
 	$(PYTHON) docs/atlas/pages/record.py
 	for recorder in docs/atlas/pages/*/record.py; do $(PYTHON) $$recorder || exit 1; done
+
+# Publishing builds from HEAD, not the working tree, so pages still being written and
+# changes not committed stay out (docs/atlas/publish.py). ATLAS_URL takes a page as the
+# set's top page; PRUNE=1 moves the set's pages this build no longer makes to the trash.
+atlas-publish:
+	$(PYTHON) docs/atlas/publish.py $(if $(ATLAS_URL),--url $(ATLAS_URL)) $(if $(PRUNE),--prune)
 
 unused-exports:
 	$(MAKE) -C toolchain/MyLangCompiler mlc
