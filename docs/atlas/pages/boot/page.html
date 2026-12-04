@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>起動の録画</title>
+<meta name="description" content="電源を入れてからデスクトップができるまでを、命令の数を時間にした編集ソフトの画面で再生する。再生ヘッドを動かすと、その瞬間の画面と CPU で走っていたものが出る">
+<style>
+/* ---- Tokens: the map's (viewer.html), so this page looks like the map it belongs to ---- */
+:root {
+  color-scheme: light;
+  --bg: #f8f8f7; --surface: #ffffff; --surface-2: #f1f1ef;
+  --text: #1a1a19; --text-2: #5f5e5a; --text-3: #8b8a85;
+  --border: #e4e3df; --border-strong: #cfcdc7;
+  --accent: #2f5bd3; --accent-text: #ffffff; --accent-soft: #e8eefc;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono", monospace;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5rem; --text-2xl: 2rem;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px; --space-8: 64px;
+  --radius: 10px; --radius-sm: 6px;
+  /* the map's layers */
+  --l-app: #eb6834; --l-lib: #1baf7a; --l-os: #eda100; --l-kernel: #e87ba4; --l-other: #8b8a85;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #141413; --surface: #1c1c1b; --surface-2: #262624;
+    --text: #ecebe8; --text-2: #a9a8a2; --text-3: #75746f;
+    --border: #2f2f2c; --border-strong: #42413d;
+    --accent: #7c9dff; --accent-text: #0e1220; --accent-soft: #1d2540;
+    --l-app: #d95926; --l-lib: #199e70; --l-os: #c98500; --l-kernel: #d55181; --l-other: #75746f;
+  }
+}
+@media (max-width: 640px) { :root { --text-xl: 1.375rem; --text-2xl: 1.625rem; } }
+/* ---- this page's own: the screen's own black, the subtitle over it, a warning ---- */
+:root { --screen-off: #000000; --screen-text: #f2f2f0; --subtitle-bg: rgba(0, 0, 0, 0.72); --warning: #8f5407; --head-w: 176px; }
+@media (prefers-color-scheme: dark) { :root { --warning: #e3a447; } }
+@media (max-width: 640px) { :root { --head-w: 112px; } .heads b .chip { width: 8px; height: 8px; } .heads span + span { display: none; } .screen .sub span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 var(--text-md)/1.8 var(--font-sans); }
+main { max-width: 1200px; margin: 0 auto; padding: var(--space-6) var(--space-4) var(--space-8); }
+h1 { font-size: var(--text-2xl); line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 var(--space-2); word-break: auto-phrase; }
+h2 { font-size: var(--text-lg); line-height: 1.45; font-weight: 650; margin: var(--space-7) 0 var(--space-3); }
+p { margin: 0 0 1em; max-width: 42em; }
+.lead { font-size: var(--text-lg); line-height: 1.6; color: var(--text-2); max-width: 44em; margin-bottom: var(--space-4); }
+a { color: var(--accent); }
+code, .mono { font-family: var(--font-mono); }
+code { font-size: 0.9em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.back { font-size: var(--text-sm); margin: 0 0 var(--space-3); }
+button { font: inherit; font-size: var(--text-sm); font-weight: 600; padding: var(--space-1) var(--space-3); border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; }
+button:hover { background: var(--surface-2); }
+button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+details { margin-top: var(--space-7); border-top: 1px solid var(--border); padding-top: var(--space-4); }
+summary { cursor: pointer; font-weight: 600; }
+details ul { padding-left: 1.2em; } details li { margin: var(--space-2) 0; max-width: 46em; }
+footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--text-2); }
+.l-app { --k: var(--l-app); } .l-lib { --k: var(--l-lib); } .l-os { --k: var(--l-os); } .l-kernel { --k: var(--l-kernel); } .l-other { --k: var(--l-other); }
+.warn { color: var(--warning); font-size: var(--text-sm); font-weight: 600; border-left: 3px solid var(--warning); padding-left: var(--space-3); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ---- the overview: the whole boot, the screen above and the stages below ---- */
+.over { position: relative; margin: 0 0 var(--space-4); user-select: none; -webkit-user-select: none; touch-action: pan-y; }
+.over-screen { position: relative; height: 32px; border-radius: var(--radius-sm) var(--radius-sm) 0 0; overflow: hidden; background: var(--surface-2); cursor: pointer; }
+.over-screen .f { position: absolute; top: 0; bottom: 0; background-size: auto 100%; background-repeat: repeat-x; }
+.over-screen .off { background: var(--screen-off); color: var(--screen-text); font-size: var(--text-xs); font-weight: 600; display: flex; align-items: center; padding: 0 var(--space-2); white-space: nowrap; overflow: hidden; }
+.over-stages { display: flex; height: 44px; gap: 1px; background: var(--surface); }
+.over-stages button { all: unset; box-sizing: border-box; min-width: 3px; position: relative; cursor: pointer; overflow: hidden; padding: 2px 6px; font-size: var(--text-xs); line-height: 1.35; color: var(--text);
+  background: color-mix(in srgb, var(--k) 34%, var(--surface)); border-bottom: 3px solid var(--k); }
+.over-stages button:hover { background: color-mix(in srgb, var(--k) 50%, var(--surface)); }
+.over-stages button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.over-stages button.here { box-shadow: inset 0 0 0 2px var(--accent); }
+.over-stages b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 650; }
+.over-stages span { display: block; white-space: nowrap; overflow: hidden; color: var(--text-2); }
+.over-now { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; }
+.over-view { position: absolute; top: -4px; bottom: -4px; border: 2px solid var(--accent); border-radius: 4px; pointer-events: none; }
+.over-note { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--space-4); font-size: var(--text-xs); color: var(--text-2); margin-top: var(--space-1); }
+
+/* ---- the deck: the monitor and what is running ---- */
+.deck { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+@media (min-width: 900px) { .deck { grid-template-columns: minmax(0, 480px) minmax(0, 1fr); } }
+.monitor { margin: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-2); }
+.screen { position: relative; aspect-ratio: 4 / 3; background: var(--screen-off); border-radius: 4px; overflow: hidden; }
+.screen img { display: block; width: 100%; height: 100%; }
+.screen .tc { position: absolute; top: var(--space-2); right: var(--space-2); background: var(--subtitle-bg); color: var(--screen-text); font: 600 var(--text-xs)/1.5 var(--font-mono); padding: 2px var(--space-2); border-radius: 4px; }
+.screen .msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: var(--space-5); color: var(--screen-text); font-size: var(--text-sm); }
+.screen .sub { position: absolute; left: var(--space-3); right: var(--space-3); bottom: var(--space-3); text-align: center; }
+.screen .sub span { display: inline-block; max-width: 100%; background: var(--subtitle-bg); color: var(--screen-text); font: 500 var(--text-xs)/1.5 var(--font-mono); padding: 2px var(--space-2); border-radius: 4px; overflow-wrap: anywhere; }
+.monitor figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--space-3); font-size: var(--text-xs); color: var(--text-2); padding: var(--space-2) var(--space-1) 0; }
+.inspector { min-width: 0; }
+.clock { font: 700 var(--text-xl)/1.3 var(--font-sans); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.clock small { font-size: var(--text-sm); font-weight: 500; color: var(--text-2); margin-left: var(--space-2); letter-spacing: 0; }
+.stage-name { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-lg); font-weight: 650; margin: var(--space-2) 0 var(--space-1); }
+.stage-name i, .who i, .chip { width: 12px; height: 12px; border-radius: 3px; background: var(--k); flex: none; display: inline-block; }
+.stage-text { font-size: var(--text-sm); color: var(--text-2); margin: 0 0 var(--space-3); }
+.kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-1) var(--space-3); font-size: var(--text-sm); margin: 0; }
+.kv dt { color: var(--text-2); }
+.kv dd { margin: 0; min-width: 0; }
+.who { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.stack { list-style: none; margin: 0; padding: 0; }
+.stack li { padding-left: calc(var(--d, 0) * 10px); overflow-wrap: anywhere; line-height: 1.5; margin-bottom: 2px; }
+.stack li button { all: unset; cursor: pointer; border-radius: 4px; }
+.stack li button:hover b { text-decoration: underline; color: var(--accent); }
+.stack li button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.stack li .c { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-2); margin-left: var(--space-1); }
+.picked { margin-top: var(--space-3); padding: var(--space-3); border-radius: var(--radius-sm); background: var(--accent-soft); font-size: var(--text-sm); }
+.picked b { font-size: var(--text-md); }
+.picked .row { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+
+/* ---- the transport ---- */
+.transport { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin: var(--space-4) 0 var(--space-2); }
+.transport .group { display: flex; gap: var(--space-1); align-items: center; }
+.transport .icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 32px; padding: 0; }
+.transport .icon svg { width: 16px; height: 16px; fill: currentColor; }
+.transport .play { width: auto; padding: 0 var(--space-3); gap: var(--space-2); }
+.transport .hint { font-size: var(--text-xs); color: var(--text-2); }
+
+/* ---- the timeline: a ruler, the screen, the serial port and one lane per flow ---- */
+.tl { display: grid; grid-template-columns: var(--head-w) minmax(0, 1fr); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
+.heads { border-right: 1px solid var(--border); background: var(--surface); }
+.heads > div { border-bottom: 1px solid var(--border); padding: 2px var(--space-2); overflow: hidden; font-size: var(--text-xs); line-height: 1.35; }
+.heads b { display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.heads span { display: block; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.body { position: relative; cursor: crosshair; touch-action: pan-y; user-select: none; -webkit-user-select: none; outline: none; }
+.body:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.rows { position: relative; }
+.rows > div { position: relative; border-bottom: 1px solid var(--border); overflow: hidden; }
+.tick { position: absolute; top: 0; height: 6px; border-left: 1px solid var(--border-strong); }
+.tick span { position: absolute; top: 5px; left: 3px; font-size: var(--text-xs); line-height: 1.2; color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.flag { position: absolute; bottom: 0; width: 0; height: 0; margin-left: -5px; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 8px solid var(--text-2); }
+.flag.stage { border-bottom-color: var(--text); }
+.film .f { position: absolute; top: 2px; bottom: 2px; background-size: auto 100%; background-repeat: repeat-x; background-position: left center; border-left: 2px solid var(--surface); }
+.film .off { background: var(--screen-off); color: var(--screen-text); font-size: var(--text-xs); display: flex; align-items: center; padding: 0 var(--space-2); white-space: nowrap; overflow: hidden; }
+.film .same::after { content: "同じ絵"; white-space: nowrap; position: absolute; left: 4px; bottom: 2px; font-size: var(--text-xs); line-height: 1.3; background: var(--subtitle-bg); color: var(--screen-text); padding: 0 4px; border-radius: 3px; }
+.serial .s { position: absolute; top: 3px; bottom: 3px; border-left: 2px solid var(--text-2); padding-left: 4px; font: 500 var(--text-xs)/1.4 var(--font-mono); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lane .run { position: absolute; top: 2px; height: 4px; background: var(--k); border-radius: 1px; }
+.lane .clip { position: absolute; height: 14px; min-width: 1px; background: color-mix(in srgb, var(--k) 42%, var(--surface)); border-left: 1px solid var(--k); font-size: var(--text-xs); line-height: 14px; padding-left: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.lane .clip.open { border-right: 0; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--k) 30%, var(--surface)) 0 6px, color-mix(in srgb, var(--k) 18%, var(--surface)) 6px 12px); }
+.lane .clip.sel { outline: 2px solid var(--accent); outline-offset: -1px; z-index: 2; }
+.band { position: absolute; top: 0; bottom: 0; background: var(--accent-soft); border-left: 1px solid var(--accent); border-right: 1px solid var(--accent); pointer-events: none; }
+.ghost { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--text-3); pointer-events: none; }
+.playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; z-index: 3; }
+.playhead::before { content: ""; position: absolute; top: 0; left: -6px; border-left: 7px solid transparent; border-right: 7px solid transparent; border-top: 9px solid var(--accent); }
+.tip { position: fixed; z-index: 5; pointer-events: none; background: var(--text); color: var(--bg); font-size: var(--text-xs); line-height: 1.6; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); max-width: 340px; }
+.tip b { overflow-wrap: anywhere; }
+.tip code { background: none; padding: 0; color: inherit; }
+.legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--text-xs); color: var(--text-2); margin-top: var(--space-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+/* ---- the table of stages ---- */
+.scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table { border-collapse: collapse; width: 100%; font-size: var(--text-sm); }
+th, td { text-align: left; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); vertical-align: top; }
+th { font-weight: 600; color: var(--text-2); background: var(--surface-2); white-space: nowrap; }
+td:first-child { white-space: nowrap; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+tbody tr { cursor: pointer; }
+tbody tr:hover td { background: var(--surface-2); }
+tbody tr.here td { background: var(--accent-soft); }
+tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 640px) { th, td { padding: var(--space-2); } .hide-s { display: none; } }
+</style>
+</head>
+<body>
+<main>
+<p class="back" id="back" hidden><a id="map-link" href="#">文書マップに戻る</a></p>
+<h1 id="h1">電源からデスクトップまで</h1>
+<p class="lead" id="lead"></p>
+<div id="warnings"></div>
+
+<section aria-label="起動の全体">
+  <div class="over" id="over">
+    <div class="over-screen" id="over-screen" aria-hidden="true"></div>
+    <div class="over-stages" id="over-stages" role="group" aria-label="起動の段階（押すとそこを広げる）"></div>
+    <div class="over-view" id="over-view" hidden></div>
+    <div class="over-now" id="over-now"></div>
+  </div>
+  <div class="over-note"><span id="over-note-1"></span><span id="over-note-2"></span></div>
+</section>
+
+<section class="deck" aria-label="再生ヘッドの瞬間">
+  <figure class="monitor">
+    <div class="screen" id="screen">
+      <img id="frame" alt="">
+      <div class="msg" id="screen-msg" hidden></div>
+      <div class="tc" id="tc"></div>
+      <div class="sub" id="sub" hidden><span id="sub-text"></span></div>
+    </div>
+    <figcaption><span id="frame-cap"></span><span>下の字幕はシリアルに出た最後の行</span></figcaption>
+  </figure>
+  <div class="inspector" aria-live="polite">
+    <div class="clock" id="clock"></div>
+    <div class="stage-name" id="stage-name"></div>
+    <p class="stage-text" id="stage-text"></p>
+    <dl class="kv">
+      <dt>CPU にいたもの</dt><dd id="who"></dd>
+      <dt>呼び出しの途中</dt><dd><ol class="stack" id="stack"></ol></dd>
+    </dl>
+    <div class="picked" id="picked" hidden></div>
+  </div>
+</section>
+
+<div class="transport" role="toolbar" aria-label="再生">
+  <div class="group">
+    <button type="button" class="icon" id="to-start" title="最初へ（Home）" aria-label="最初へ"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h2v12H2zM14 2v12L5 8z"/></svg></button>
+    <button type="button" class="icon" id="prev" title="前の目印へ（PageUp）" aria-label="前の目印へ"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12L1 8zM15 2v12L8 8z"/></svg></button>
+    <button type="button" class="icon play" id="play" aria-label="再生"><svg viewBox="0 0 16 16" aria-hidden="true" id="play-icon"><path d="M3 2v12l11-6z"/></svg><span id="play-text">最初から再生</span></button>
+    <button type="button" class="icon" id="next" title="次の目印へ（PageDown）" aria-label="次の目印へ"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 2v12l7-6zM8 2v12l7-6z"/></svg></button>
+    <button type="button" class="icon" id="to-end" title="最後へ（End）" aria-label="最後へ"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2v12l9-6zM12 2h2v12h-2z"/></svg></button>
+  </div>
+  <div class="group">
+    <button type="button" class="icon" id="zoom-out" title="縮める（-）" aria-label="時間軸を縮める">−</button>
+    <button type="button" class="icon" id="zoom-in" title="広げる（+）" aria-label="時間軸を広げる">＋</button>
+    <button type="button" id="zoom-all" title="全体を見る（0）">全体</button>
+  </div>
+  <span class="hint" id="hint">時間軸を押すかドラッグすると再生ヘッドが動きます。← → でも動き、Enter でその場の呼び出しを広げます。</span>
+</div>
+
+<div class="tl" id="tl">
+  <div class="heads" id="heads"></div>
+  <div class="body" id="body" tabindex="0" role="slider" aria-label="再生ヘッド（リセットからの命令の数）">
+    <div class="band" id="band" hidden></div>
+    <div class="rows" id="rows"></div>
+    <div class="ghost" id="ghost" hidden></div>
+    <div class="playhead" id="playhead"></div>
+  </div>
+</div>
+<div class="legend" id="legend"></div>
+
+<h2 id="table-h">段階ごとの命令数</h2>
+<div class="scroll-x">
+<table>
+  <thead><tr><th>段階</th><th class="n hide-s">始まり（命令目）</th><th class="n">長さ</th><th class="n">割合</th><th class="hide-s">いちばん大きい呼び出し</th></tr></thead>
+  <tbody id="stages"></tbody>
+</table>
+</div>
+
+<details>
+<summary>記録と、このページの作り方</summary>
+<ul id="sources"></ul>
+</details>
+<footer id="footer"></footer>
+</main>
+<div class="tip" id="tip" hidden></div>
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>

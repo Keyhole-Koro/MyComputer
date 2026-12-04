@@ -219,6 +219,7 @@ atlas-trace: profile-tools
 atlas-pages: profile-tools
 	$(PYTHON) $(QA_DIR)/runners/run_system.py --no-run --headless
 	$(PYTHON) docs/atlas/pages/record.py
+	for recorder in docs/atlas/pages/*/record.py; do $(PYTHON) $$recorder || exit 1; done
 
 unused-exports:
 	$(MAKE) -C toolchain/MyLangCompiler mlc

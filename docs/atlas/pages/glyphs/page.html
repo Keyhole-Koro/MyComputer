@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1 文字の描き方</title>
+<meta name="description" content="MyOS が 1 文字を画面に出す仕組み。本物のフォントの濃さで打った字を描き、メモリ、DMA2D のレジスタ、画面の画素を 1 字ずつたどり、CPU の命令を行ごとに数える">
+<style>
+/* ---- Tokens: the map's (viewer.html), so this page looks like the map it belongs to ---- */
+:root {
+  color-scheme: light;
+  --bg: #f8f8f7; --surface: #ffffff; --surface-2: #f1f1ef;
+  --text: #1a1a19; --text-2: #5f5e5a; --text-3: #8b8a85;
+  --border: #e4e3df; --border-strong: #cfcdc7;
+  --accent: #2f5bd3; --accent-text: #ffffff; --accent-soft: #e8eefc;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono", monospace;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5rem; --text-2xl: 2rem;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px; --space-8: 64px;
+  --radius: 10px; --radius-sm: 6px;
+  /* the map's layers */
+  --l-app: #eb6834; --l-lib: #1baf7a; --l-os: #eda100; --l-kernel: #e87ba4; --l-other: #8b8a85;
+  /* this page: what an instruction was spent on, a pixel that does not match, ink on the guest's own pixels */
+  --k-body: #d9d8d3; --k-frame: #a3a29c; --k-arith: #4a4945; --k-check: #c9b27a;
+  --bad: #d23c3c;
+  --ink-on-light: #1a1a19; --ink-on-dark: #ffffff;
+  --guide: #7b4fd6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #141413; --surface: #1c1c1b; --surface-2: #262624;
+    --text: #ecebe8; --text-2: #a9a8a2; --text-3: #75746f;
+    --border: #2f2f2c; --border-strong: #42413d;
+    --accent: #7c9dff; --accent-text: #0e1220; --accent-soft: #1d2540;
+    --l-app: #d95926; --l-lib: #199e70; --l-os: #c98500; --l-kernel: #d55181; --l-other: #75746f;
+    --k-body: #3a3a37; --k-frame: #6c6b66; --k-arith: #c9c8c2; --k-check: #8f7d4c;
+    --bad: #ff6b6b;
+    --guide: #a586f0;
+  }
+}
+@media (max-width: 640px) { :root { --text-xl: 1.375rem; --text-2xl: 1.625rem; } }
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 var(--text-md)/1.8 var(--font-sans); }
+main { max-width: 1200px; margin: 0 auto; padding: var(--space-6) var(--space-4) var(--space-8); }
+h1 { font-size: var(--text-2xl); line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 var(--space-3); max-width: 36em; word-break: auto-phrase; }
+h2 { font-size: var(--text-lg); line-height: 1.45; font-weight: 650; margin: var(--space-7) 0 var(--space-3); }
+p { margin: 0 0 1em; max-width: 42em; }
+.lead { font-size: var(--text-lg); line-height: 1.6; color: var(--text-2); max-width: 44em; margin-bottom: var(--space-5); }
+a { color: var(--accent); }
+code, .mono { font-family: var(--font-mono); }
+code { font-size: 0.9em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.back { font-size: var(--text-sm); margin: 0 0 var(--space-3); }
+button { font: inherit; font-size: var(--text-sm); font-weight: 600; padding: var(--space-1) var(--space-3); border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; }
+button:disabled { opacity: 0.45; cursor: default; }
+button.on, button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button:focus-visible, input:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+details.method { margin-top: var(--space-7); border-top: 1px solid var(--border); padding-top: var(--space-4); }
+details.method summary { cursor: pointer; font-weight: 600; }
+details.method ul { padding-left: 1.2em; } details.method li { margin: var(--space-2) 0; max-width: 46em; }
+footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--text-2); }
+.stale { background: color-mix(in srgb, var(--bad) 12%, var(--surface)); border: 1px solid var(--bad); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ---- the bench: a line of type, then the way one glyph goes ---- */
+.bench { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-4); }
+.typebar { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; }
+.typebar label { font-size: var(--text-sm); font-weight: 600; color: var(--text-2); }
+.typebar input { flex: 1 1 18em; min-width: 0; font: 500 var(--text-md) var(--font-mono); padding: var(--space-1) var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); }
+.seg { display: inline-flex; gap: 0; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 999px 0 0 999px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 999px 999px 0; }
+.strip { margin-top: var(--space-3); overflow-x: auto; border-radius: var(--radius-sm); border: 1px solid var(--border); touch-action: pan-x; cursor: pointer; }
+.strip canvas { display: block; image-rendering: pixelated; }
+.hint { font-size: var(--text-sm); color: var(--text-2); margin: var(--space-2) 0 0; max-width: none; }
+.tally { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); margin: var(--space-3) 0 0; font-size: var(--text-sm); color: var(--text-2); max-width: none; }
+.tally b { color: var(--text); font-size: var(--text-md); font-variant-numeric: tabular-nums; margin-right: 2px; }
+
+.way { display: grid; grid-template-columns: minmax(0, 0.9fr) 28px minmax(0, 1fr) 28px minmax(0, 1.6fr); gap: 0; align-items: stretch; margin-top: var(--space-4); }
+.way > .arrow { display: flex; align-items: flex-start; justify-content: center; padding-top: 150px; color: var(--text-3); }
+.way > .arrow::before { content: ''; width: 0; height: 0; border-top: 7px solid transparent; border-bottom: 7px solid transparent; border-left: 10px solid var(--border-strong); }
+@media (max-width: 960px) {
+  .way { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4) var(--space-5); }
+  .way > .arrow { display: none; }
+  .way > .station:last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+  .way { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .way > .arrow { display: flex; height: 24px; padding-top: 7px; }
+  .way > .arrow::before { border-left: 7px solid transparent; border-right: 7px solid transparent; border-top: 10px solid var(--border-strong); border-bottom: 0; }
+}
+.station { min-width: 0; border-top: 3px solid var(--border-strong); padding-top: var(--space-2); }
+.station h2 { margin: 0 0 var(--space-2); font-size: var(--text-md); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); }
+.station h2 small { font-size: var(--text-xs); font-weight: 400; color: var(--text-2); }
+.station h2 .n { font: 700 var(--text-xs) var(--font-mono); color: var(--text-3); }
+.station .note { font-size: var(--text-sm); color: var(--text-2); margin: var(--space-2) 0 0; }
+.station .note b { color: var(--text); }
+.station canvas { display: block; max-width: 100%; }
+.mem-wrap { position: relative; }
+.stride { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: var(--space-2); align-items: center; margin-top: var(--space-2); font-size: var(--text-sm); }
+.stride input[type=range] { width: 100%; min-width: 0; accent-color: var(--accent); }
+.stride output { font: 600 var(--text-sm) var(--font-mono); min-width: 2.5em; text-align: right; }
+.stride button { padding: 0 var(--space-2); }
+.warn { color: var(--bad); font-weight: 600; }
+table.regs { width: 100%; border-collapse: collapse; font-size: var(--text-xs); }
+table.regs th, table.regs td { text-align: left; padding: 3px var(--space-1); border-bottom: 1px solid var(--border); vertical-align: top; }
+table.regs th { color: var(--text-3); font-weight: 600; }
+table.regs td.v { font-family: var(--font-mono); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.regs td.r { font-family: var(--font-mono); font-weight: 600; }
+table.regs td.r .a { font-weight: 400; color: var(--text-3); }
+table.regs td.r .w { display: block; font-family: var(--font-sans); font-weight: 400; color: var(--text-2); }
+table.regs td.w { color: var(--text-2); }
+table.regs tr.go td { background: var(--accent-soft); }
+table.regs tr.changed td.v { color: var(--bad); }
+table.regs tr.by td { color: var(--text-3); font-size: var(--text-xs); border-bottom: 0; padding-top: var(--space-2); }
+.loupe { position: relative; touch-action: pan-y; cursor: crosshair; }
+.readout { font-size: var(--text-sm); color: var(--text-2); margin-top: var(--space-2); min-height: 3.4em; font-variant-numeric: tabular-nums; }
+.readout b { color: var(--text); }
+.readout code { white-space: nowrap; }
+.keys { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--text-xs); color: var(--text-2); margin-top: var(--space-1); }
+.keys span { display: inline-flex; align-items: center; gap: 6px; }
+.keys i { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--k); }
+.keys i.dash { border-top-style: dashed; }
+.keys i.dot { border-top-style: dotted; }
+
+/* ---- the cost: draw_glyph's source, unrolled, with the instructions of each line ---- */
+.bar { display: flex; height: 34px; border-radius: var(--radius-sm); overflow: hidden; margin: var(--space-3) 0 var(--space-1); }
+.bar button { all: unset; box-sizing: border-box; display: flex; align-items: center; padding: 0 var(--space-2); min-width: 0; overflow: hidden; white-space: nowrap; font-size: var(--text-xs); font-weight: 600; cursor: pointer; background: var(--k-body); color: var(--ink-on-light); border-right: 2px solid var(--surface); }
+.bar button:nth-child(even) { background: var(--k-frame); }
+.bar button.g-font { background: var(--accent); color: var(--accent-text); }
+.bar button:hover { filter: brightness(0.95); }
+.bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (prefers-color-scheme: dark) { .bar button { color: var(--text); } .bar button.g-font { color: var(--accent-text); } }
+.bar-key { font-size: var(--text-xs); color: var(--text-2); display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+.listing { margin-top: var(--space-4); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-2) 0; overflow-x: auto; font-size: var(--text-xs); }
+.fn { min-width: 640px; }
+.fn-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); padding: var(--space-1) var(--space-3); font-family: var(--font-sans); color: var(--text-2); }
+.fn-h b { font-family: var(--font-mono); color: var(--text); }
+.fn-h .tot { margin-left: auto; font-variant-numeric: tabular-nums; }
+.fn-h .tot b { font-family: var(--font-sans); }
+.ln { display: grid; grid-template-columns: 3.2em minmax(0, 1fr) 14em; gap: 0 var(--space-2); align-items: center; padding: 0 var(--space-3); font-family: var(--font-mono); line-height: 1.75; }
+.ln .no { color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; }
+.ln .src { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.ln .cost { display: flex; align-items: center; gap: 6px; font-family: var(--font-sans); font-variant-numeric: tabular-nums; color: var(--text-2); }
+.ln .cost .m { display: flex; height: 10px; flex: none; border-radius: 2px; overflow: hidden; }
+.ln .cost .m i { display: block; height: 100%; }
+.ln .cost em { font-style: normal; font-size: 11px; color: var(--text-3); }
+.ln.dead { opacity: 0.45; }
+.k-body { background: var(--k-body); } .k-frame { background: var(--k-frame); } .k-arith { background: var(--k-arith); } .k-check { background: var(--k-check); }
+details.call > summary { list-style: none; cursor: pointer; }
+details.call > summary::-webkit-details-marker { display: none; }
+details.call > summary .src::before { content: '▸ '; color: var(--accent); }
+details.call[open] > summary .src::before { content: '▾ '; }
+details.call > summary:hover { background: var(--accent-soft); }
+details.call > summary .callee { color: var(--accent); }
+.nest { margin: 2px 0 var(--space-2) calc(3.2em + var(--space-3)); border-left: 2px solid var(--accent-soft); background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+@media (max-width: 640px) {
+  /* a phone keeps the cost column in view: the code wraps instead of scrolling it away */
+  .fn { min-width: 0; }
+  .ln { grid-template-columns: 2.4em minmax(0, 1fr) auto; padding: 0 var(--space-2); align-items: start; }
+  .ln .src { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ln .cost { justify-content: flex-end; flex-wrap: wrap; gap: 0 4px; max-width: 5.5em; }
+  .ln .cost .m, .ln .cost em:not(.callee) { display: none; }
+  .nest { margin-left: var(--space-3); }
+}
+.cost-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3) var(--space-5); margin-top: var(--space-4); }
+.cost-notes p { margin: 0; font-size: var(--text-sm); color: var(--text-2); }
+.cost-notes b { display: block; color: var(--text); font-size: var(--text-xl); line-height: 1.3; font-variant-numeric: tabular-nums; }
+
+/* ---- the real screen ---- */
+.cmp { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3); }
+.cmp-view { overflow-x: auto; border-radius: var(--radius-sm); }
+.cmp-view canvas { display: block; image-rendering: pixelated; }
+.tools { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; margin-top: var(--space-3); font-size: var(--text-sm); color: var(--text-2); }
+.tools .seg button { font-size: var(--text-xs); }
+.shift { display: inline-flex; align-items: center; gap: var(--space-2); }
+.shift output { font: 600 var(--text-sm) var(--font-mono); min-width: 4.5em; text-align: center; color: var(--text); }
+.verdict { font-size: var(--text-md); margin: var(--space-3) 0 0; max-width: none; }
+.verdict b { font-variant-numeric: tabular-nums; }
+
+/* ---- the type case ---- */
+.bytes { display: flex; height: 30px; border-radius: var(--radius-sm); overflow: hidden; margin: var(--space-3) 0 var(--space-1); }
+.bytes span { display: flex; align-items: center; padding: 0 6px; font-size: var(--text-xs); font-weight: 600; white-space: nowrap; overflow: hidden; color: var(--ink-on-light); border-right: 2px solid var(--bg); min-width: 0; }
+.bytes .used { background: var(--accent); color: var(--accent-text); }
+.bytes .unused { background: var(--accent-soft); color: var(--text); }
+.bytes .tables { background: var(--k-frame); }
+.bytes .code { background: var(--k-body); }
+@media (prefers-color-scheme: dark) { .bytes span { color: var(--text); } .bytes .used { color: var(--accent-text); } }
+.case { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 3px; margin-top: var(--space-3); padding: 3px; background: var(--k-frame); border-radius: var(--radius-sm); }
+.case button { all: unset; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 58px; background: var(--surface); border-radius: 3px; cursor: pointer; padding-bottom: 2px; }
+.case button:hover { background: var(--accent-soft); }
+.case button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.case button canvas { image-rendering: pixelated; }
+.case button span { font: 10px var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.tip { position: fixed; z-index: 5; pointer-events: none; background: var(--text); color: var(--bg); font-size: var(--text-xs); line-height: 1.6; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); max-width: 320px; }
+.tip b { font-family: var(--font-mono); }
+</style>
+</head>
+<body>
+<main>
+<p class="back" id="back" hidden><a id="map-link" href="#">文書マップに戻る</a></p>
+<h1 id="h1">1 文字は DMA2D へのコマンド 1 つ</h1>
+<p class="lead" id="lead"></p>
+<p class="stale" id="stale" hidden></p>
+
+<section class="bench" aria-label="打った字を MyOS と同じやり方で描く">
+  <div class="typebar">
+    <label for="line">ここに打つ</label>
+    <input id="line" type="text" maxlength="60" spellcheck="false" autocomplete="off" autocapitalize="off">
+    <div class="seg" role="group" aria-label="太さ"><button type="button" data-bold="0">普通</button><button type="button" data-bold="1">太字</button></div>
+    <div class="seg" role="group" aria-label="大きさ"><button type="button" data-scale="2">2x</button><button type="button" data-scale="1">1x</button></div>
+  </div>
+  <div class="strip" id="strip" tabindex="0" role="group" aria-describedby="hint" aria-label="描いた行"><canvas id="strip-c"></canvas></div>
+  <p class="hint" id="hint"></p>
+  <p class="tally" id="tally" aria-live="polite"></p>
+
+  <div class="way">
+    <section class="station" aria-labelledby="st1">
+      <h2 id="st1"><span class="n">1</span>メモリ <small>カーネルの中の <code>g_data</code></small></h2>
+      <div class="mem-wrap"><canvas id="mem-c" role="img" aria-label="字の濃さのバイト列。画面の画素を指すと、そのバイトに印が付く"></canvas></div>
+      <div class="stride">
+        <label for="stride">1 行のバイト</label>
+        <input type="range" id="stride" min="1" max="48" step="1">
+        <output id="stride-out" for="stride"></output>
+        <button type="button" id="stride-reset">戻す</button>
+      </div>
+      <p class="note" id="mem-note"></p>
+    </section>
+    <div class="arrow" aria-hidden="true"></div>
+    <section class="station" aria-labelledby="st2">
+      <h2 id="st2"><span class="n">2</span>DMA2D のレジスタ <small>CPU が書く 8 つ</small></h2>
+      <table class="regs" id="regs"></table>
+      <p class="note" id="reg-note"></p>
+    </section>
+    <div class="arrow" aria-hidden="true"></div>
+    <section class="station" aria-labelledby="st3">
+      <h2 id="st3"><span class="n">3</span>画面の画素 <small id="st3-sub"></small></h2>
+      <div class="loupe" id="loupe"><canvas id="loupe-c" tabindex="0" aria-label="選んだ字のまわりの画素。矢印キーで 1 画素ずつ動く"></canvas></div>
+      <div class="keys" id="keys"></div>
+      <p class="readout" id="readout" aria-live="polite"></p>
+    </section>
+  </div>
+</section>
+
+<section id="cost">
+  <h2 id="cost-h"></h2>
+  <p id="cost-lead"></p>
+  <div class="bar" id="bar" role="group" aria-label="1 文字の命令を、した仕事で分けたもの"></div>
+  <div class="bar-key" id="bar-key"></div>
+  <div class="listing" id="listing"></div>
+  <div class="bar-key" id="kind-key" style="margin-top: var(--space-2)"></div>
+  <div class="cost-notes" id="cost-notes"></div>
+</section>
+
+<section id="real">
+  <h2 id="real-h"></h2>
+  <p id="real-lead"></p>
+  <div class="cmp">
+    <div class="cmp-view" id="cmp-view"><canvas id="cmp-c" aria-label="エミュレータが出した Editor の上のほう"></canvas></div>
+    <div class="tools">
+      <div class="seg" role="group" aria-label="見るもの"><button type="button" data-view="real">本物</button><button type="button" data-view="page">このページ</button><button type="button" data-view="diff">違い</button></div>
+      <span class="shift">ページの字をずらす <button type="button" id="sh-l" aria-label="左へ 1 画素">←</button><output id="sh-out"></output><button type="button" id="sh-r" aria-label="右へ 1 画素">→</button></span>
+    </div>
+    <p class="verdict" id="verdict" aria-live="polite"></p>
+  </div>
+</section>
+
+<section id="case-s">
+  <h2 id="case-h"></h2>
+  <p id="case-lead"></p>
+  <div class="bytes" id="bytes" aria-hidden="true"></div>
+  <div class="bar-key" id="bytes-key"></div>
+  <div class="case" id="case" role="group" aria-label="活字ケース。押すと行の最後に足す"></div>
+  <p class="hint" id="case-note"></p>
+</section>
+
+<details class="method">
+<summary>記録と、このページの作り方</summary>
+<ul id="sources"></ul>
+</details>
+<footer id="footer"></footer>
+</main>
+<div class="tip" id="tip" hidden></div>
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>

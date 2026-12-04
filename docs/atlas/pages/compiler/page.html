@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>コンパイラの断面</title>
+<meta name="description" content="count.mln の main がトークン、木、アセンブリを経て機械語になるまで。行を選ぶと、その行が各段階で何になったかを断面で見せ、32 ビットの命令をビットに分けて読める">
+<style>
+/* ---- Tokens: the map's (viewer.html), so this page looks like the map it belongs to ---- */
+:root {
+  color-scheme: light;
+  --bg: #f8f8f7; --surface: #ffffff; --surface-2: #f1f1ef;
+  --text: #1a1a19; --text-2: #5f5e5a; --text-3: #8b8a85;
+  --border: #e4e3df; --border-strong: #cfcdc7;
+  --accent: #2f5bd3; --accent-text: #ffffff; --accent-soft: #e8eefc;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono", monospace;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5rem; --text-2xl: 2rem;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px; --space-8: 64px;
+  --radius: 10px; --radius-sm: 6px;
+  /* the map's layers */
+  --l-app: #eb6834; --l-lib: #1baf7a; --l-os: #eda100; --l-kernel: #e87ba4; --l-other: #8b8a85;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #141413; --surface: #1c1c1b; --surface-2: #262624;
+    --text: #ecebe8; --text-2: #a9a8a2; --text-3: #75746f;
+    --border: #2f2f2c; --border-strong: #42413d;
+    --accent: #7c9dff; --accent-text: #0e1220; --accent-soft: #1d2540;
+    --l-app: #d95926; --l-lib: #199e70; --l-os: #c98500; --l-kernel: #d55181; --l-other: #75746f;
+  }
+}
+/* ---- This page's own: what an instruction is for (work saturated, upkeep pale), and the fields of a word ---- */
+:root {
+  --r-calc: #d23f3f; --r-jump: #7c55d8; --r-call: #1f8fa3; --r-const: #6f8a1f; --r-mem: #a8662b;
+  --r-addr: #cdbfe6; --r-stack: #e3d3ad; --r-frame: #cfcdc7;
+  --f-op: #e3d9f6; --f-ra: #d4eaf4; --f-rb: #dbefd6; --f-imm: #f8e3c6; --f-pad: #f1f1ef;
+  --warn: #9a5b00; --warn-soft: #fbf0dc;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --r-calc: #f0706b; --r-jump: #a58cf2; --r-call: #4fb8cb; --r-const: #a4bd4f; --r-mem: #d5925a;
+    --r-addr: #5a4f78; --r-stack: #6e6247; --r-frame: #4a4944;
+    --f-op: #3a3150; --f-ra: #1e3944; --f-rb: #243f2a; --f-imm: #47351e; --f-pad: #262624;
+    --warn: #f0b252; --warn-soft: #3a2c12;
+  }
+}
+@media (max-width: 640px) { :root { --text-xl: 1.375rem; --text-2xl: 1.625rem; } }
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 var(--text-md)/1.8 var(--font-sans); }
+main { max-width: 1240px; margin: 0 auto; padding: var(--space-6) var(--space-4) var(--space-8); }
+h1 { font-size: var(--text-2xl); line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 var(--space-3); }
+h2 { font-size: var(--text-lg); line-height: 1.45; font-weight: 650; margin: var(--space-7) 0 var(--space-3); }
+p { margin: 0 0 1em; max-width: 42em; }
+.lead { font-size: var(--text-lg); line-height: 1.6; color: var(--text-2); max-width: 46em; margin-bottom: var(--space-5); }
+h1, .lead { word-break: auto-phrase; }
+a { color: var(--accent); }
+code, .mono { font-family: var(--font-mono); }
+code { font-size: 0.9em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.back { font-size: var(--text-sm); margin: 0 0 var(--space-3); }
+button { font: inherit; font-size: var(--text-sm); font-weight: 600; padding: var(--space-1) var(--space-3); border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; }
+button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+details { margin-top: var(--space-7); border-top: 1px solid var(--border); padding-top: var(--space-4); }
+summary { cursor: pointer; font-weight: 600; }
+details ul { padding-left: 1.2em; } details li { margin: var(--space-2) 0; max-width: 46em; }
+footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--text-2); }
+.warn { background: var(--warn-soft); color: var(--warn); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); margin-bottom: var(--space-4); }
+
+/* ---- the pipe: the five stages and how many pieces each has ---- */
+.pipe { list-style: none; margin: 0 0 var(--space-5); padding: 0; display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--space-2) 0; }
+.pipe li { display: flex; align-items: center; }
+.pipe .st { border: 1px solid var(--border); background: var(--surface); border-radius: var(--radius-sm); padding: var(--space-1) var(--space-3); line-height: 1.35; white-space: nowrap; }
+.pipe .st b { font-size: var(--text-lg); font-variant-numeric: tabular-nums; margin-right: 2px; }
+.pipe .st span { font-size: var(--text-sm); color: var(--text-2); }
+.pipe .st small { display: block; font-size: var(--text-xs); color: var(--text-3); font-family: var(--font-mono); }
+.pipe .by { color: var(--text-3); font-size: var(--text-xs); padding: 0 var(--space-2); text-align: center; line-height: 1.3; }
+.pipe .by::before { content: "→"; display: block; font-size: var(--text-md); color: var(--text-2); }
+
+/* ---- the work area: the sheet of lines, and the section through one line ---- */
+.work { display: grid; grid-template-columns: minmax(0, 590px) minmax(0, 1fr); gap: var(--space-5); align-items: start; }
+@media (max-width: 1100px) { .work { grid-template-columns: minmax(0, 1fr); } }
+.cap { font-size: var(--text-sm); color: var(--text-2); margin: 0 0 var(--space-2); }
+
+.sheet { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-2) 0; min-width: 0; }
+.sheet-h, .row { display: grid; grid-template-columns: 2em minmax(0, 1fr) 62px 52px 122px; gap: 0 var(--space-2); padding: 0 var(--space-3); align-items: center; }
+.sheet-h { font-size: var(--text-xs); color: var(--text-3); padding-bottom: var(--space-1); border-bottom: 1px solid var(--border); margin-bottom: var(--space-1); }
+.sheet-h span:nth-child(n+3) { white-space: nowrap; }
+.row { cursor: pointer; border-left: 3px solid transparent; padding-top: 1px; padding-bottom: 1px; }
+.row:hover { background: var(--surface-2); }
+.row.sel { background: var(--accent-soft); border-left-color: var(--accent); }
+.row .no { font-size: var(--text-xs); color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; font-family: var(--font-mono); }
+.row .no.nol { color: var(--warn); font-weight: 700; text-decoration: underline dotted; }
+.row .src { font-family: var(--font-mono); font-size: 13px; line-height: 1.75; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.row.empty .src { color: var(--text-3); }
+.row .note { grid-column: 2 / -1; font-size: var(--text-xs); line-height: 1.5; color: var(--text-2); margin: 0 0 var(--space-1); max-width: none; }
+.row .note b { color: var(--text); font-weight: 650; }
+.row .note .flag { color: var(--warn); font-weight: 650; }
+.u { display: flex; flex-wrap: wrap; gap: 2px; align-content: center; min-height: 10px; }
+.u i { display: block; width: 7px; height: 7px; border-radius: 1px; background: var(--border-strong); }
+.u.node i { border-radius: 50%; background: var(--text-3); }
+.u.ins i { width: 8px; height: 8px; background: var(--k); }
+.u.ins i.dim, .u.tok i.dim, .u.node i.dim { opacity: 0.18; }
+.u i.hi { outline: 2px solid var(--accent); outline-offset: 0; }
+.u.ins i.pick { box-shadow: 0 0 0 1px var(--text-2); }
+.k-calc { --k: var(--r-calc); } .k-jump { --k: var(--r-jump); } .k-call { --k: var(--r-call); } .k-const { --k: var(--r-const); }
+.k-mem { --k: var(--r-mem); } .k-addr { --k: var(--r-addr); } .k-stack { --k: var(--r-stack); } .k-frame { --k: var(--r-frame); } .k-other { --k: var(--l-other); }
+.roles { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); padding: var(--space-1) var(--space-3) var(--space-3); border-bottom: 1px solid var(--border); margin-bottom: var(--space-2); }
+.roles button { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: var(--text-xs); padding: 2px var(--space-2); }
+.roles button i { width: 10px; height: 10px; border-radius: 2px; background: var(--k); flex: none; }
+.roles button b { font-variant-numeric: tabular-nums; }
+.roles button.on { background: var(--accent-soft); color: var(--text); border-color: var(--accent); }
+.roles .sum { flex-basis: 100%; font-size: var(--text-xs); color: var(--text-2); margin: var(--space-1) 0 0; max-width: none; }
+.roles .sum button.both { font-size: var(--text-xs); padding: 0 var(--space-2); margin-left: var(--space-1); }
+.roles .sum button.both.on { background: var(--accent-soft); color: var(--text); border-color: var(--accent); }
+
+/* tokens inside source text: the same everywhere */
+.t { border-radius: 3px; }
+.t.hi, .chip.hi, .tr.hi, .ar.hi { background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); }
+.t.lo, .chip.lo, .tr.lo, .ar.lo { background: var(--surface-2); }
+.dimmed .t:not(.hi):not(.lo) { color: var(--text-3); }
+
+/* ---- the section through one line ---- */
+.lens { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4) var(--space-4) calc(var(--space-4) + 14px); min-width: 0; }
+.lens-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-1); }
+.lens-h h2 { margin: 0; font-size: var(--text-lg); }
+.lens-h h2 code { font-size: var(--text-md); background: none; padding: 0; }
+.lens-h nav { margin-left: auto; display: flex; gap: var(--space-1); }
+.lens-h nav button { padding: 2px var(--space-3); }
+.stage { position: relative; padding: var(--space-2) 0 var(--space-3); border-top: 1px dashed var(--border-strong); }
+.stage:first-of-type { border-top: 0; }
+.stage > h3 { font-size: var(--text-xs); font-weight: 650; color: var(--text-2); margin: 0 0 var(--space-1); letter-spacing: 0.02em; }
+.stage > h3 span { font-weight: 400; color: var(--text-3); margin-left: var(--space-2); }
+.box { overflow-x: auto; }
+.whole .box { max-height: 44vh; overflow: auto; }
+.code1 { font-family: var(--font-mono); font-size: var(--text-md); white-space: pre; line-height: 1.9; }
+.code1 .ln { color: var(--text-3); font-size: var(--text-xs); display: inline-block; width: 2.4em; }
+.code1 .t { cursor: pointer; padding: 1px 0; }
+.chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.chips .brk { flex-basis: 100%; height: 0; }
+.chips .lnh { font-size: var(--text-xs); color: var(--text-3); font-family: var(--font-mono); align-self: center; width: 2.2em; }
+.chip { display: inline-flex; flex-direction: column; align-items: flex-start; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px var(--space-2) 2px; cursor: pointer; line-height: 1.25; }
+.chip small { font-size: 10px; color: var(--text-3); letter-spacing: 0.02em; }
+.chip code { background: none; padding: 0; font-size: var(--text-sm); white-space: pre; }
+.tree { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.7; }
+.tr { display: block; white-space: pre; cursor: pointer; border-radius: 3px; padding-right: var(--space-2); width: max-content; min-width: 100%; }
+.tr .g { color: var(--text-3); }
+.tr.prop, .tr.field { color: var(--text-2); }
+.tr .nm { color: var(--text-3); font-size: var(--text-xs); }
+.tr.ctx { color: var(--text-3); font-size: var(--text-xs); cursor: default; }
+.tr.more { color: var(--text-3); font-family: var(--font-sans); font-size: var(--text-xs); cursor: default; }
+.asm { display: grid; grid-template-columns: minmax(9em, auto) auto auto auto; justify-content: start; gap: 0 var(--space-3); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; align-items: center; min-width: max-content; }
+.ar { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; border-radius: 3px; }
+.ar > * { padding: 1px 0; }
+.ar .a { white-space: pre; padding-right: var(--space-2); }
+.ar .ad { color: var(--text-3); font-size: 11px; }
+.ar .hx { color: var(--text-2); letter-spacing: 0.04em; }
+.ar.note > .a { color: var(--text-3); font-style: italic; grid-column: 1 / -1; font-size: var(--text-xs); }
+.ar.dir > .a { color: var(--text-3); grid-column: 1 / -1; font-size: var(--text-xs); }
+.ar.lab > .a { color: var(--text-2); grid-column: 1 / -1; }
+.ar.gap > .a { grid-column: 1 / -1; color: var(--text-3); font-family: var(--font-sans); font-size: var(--text-xs); text-align: left; }
+.ar.ins { cursor: pointer; }
+.ar.ins .a { padding-left: var(--space-3); border-left: 3px solid var(--k); }
+.ar.ins.hi > *, .ar.ins.lo > * { background: inherit; }
+.asm .cell { border-radius: 3px; }
+.asm .hi { background: var(--accent-soft); }
+.asm .lo { background: var(--surface-2); }
+.asm .cur { box-shadow: inset 0 0 0 2px var(--accent); }
+.ar .two { color: var(--text-3); font-family: var(--font-sans); font-size: 10px; margin-left: var(--space-1); }
+.bits { display: inline-grid; grid-template-columns: repeat(32, 6px); height: 14px; border-radius: 2px; overflow: hidden; vertical-align: middle; }
+.bits i { display: block; background: var(--fc); }
+.bits i.b1 { background: var(--text-2); box-shadow: inset 0 3px 0 0 var(--fc); }
+.fo-op { --fc: var(--f-op); } .fo-ra { --fc: var(--f-ra); } .fo-rb { --fc: var(--f-rb); } .fo-imm, .fo-off { --fc: var(--f-imm); } .fo-pad { --fc: var(--f-pad); }
+.bigbits .v, .bigbits .fl { background: var(--fc); }
+.thread { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.thread line, .thread path { stroke: var(--accent); stroke-width: 2; fill: none; }
+.thread circle { fill: var(--accent); }
+
+/* ---- one word, taken apart ---- */
+.dis { margin-top: var(--space-2); border-top: 1px solid var(--border); padding-top: var(--space-3); }
+.dis-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); margin-bottom: var(--space-2); }
+.dis-h b { font-family: var(--font-mono); font-size: var(--text-lg); }
+.dis-h .ad, .dis-h .hx { font-family: var(--font-mono); color: var(--text-2); font-size: var(--text-sm); }
+.dis-h nav { margin-left: auto; display: flex; gap: var(--space-1); }
+.dis-h nav button { padding: 2px var(--space-3); }
+.big { overflow-x: auto; padding-bottom: var(--space-1); }
+.bigbits { display: grid; grid-template-columns: repeat(32, minmax(14px, 1fr)); min-width: 460px; font-family: var(--font-mono); text-align: center; }
+.bigbits .n { font-size: 9px; color: var(--text-3); line-height: 1.6; }
+.bigbits .v { font-size: var(--text-sm); line-height: 2; border-top: 1px solid var(--surface); }
+.bigbits .v.b1 { font-weight: 700; }
+.bigbits .fl { font-size: var(--text-xs); line-height: 1.4; padding: 3px 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-left: 2px solid var(--surface); }
+.bigbits .fl b { display: block; font-family: var(--font-sans); font-weight: 650; font-size: 11px; color: var(--text-2); }
+.say { font-size: var(--text-sm); margin: var(--space-2) 0 0; max-width: 46em; }
+.say code { font-size: 0.95em; }
+.say .was { color: var(--text-2); display: block; margin-top: var(--space-1); }
+
+.tip { position: fixed; z-index: 5; pointer-events: none; background: var(--text); color: var(--bg); font-size: var(--text-xs); line-height: 1.6; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); max-width: 320px; }
+.tip b { font-family: var(--font-mono); }
+
+@media (max-width: 640px) {
+  .pipe .by { font-size: 0; padding: 0 var(--space-1); }
+  .pipe .by::before { font-size: var(--text-sm); }
+  .sheet-h, .row { grid-template-columns: 1.8em minmax(0, 1fr); padding: 0 var(--space-2); }
+  .sheet-h span:nth-child(n+3), .row .u.tok, .row .u.node { display: none; }
+  .row .src { font-size: 12px; overflow: visible; }
+  .row .u.ins { grid-column: 2; padding-bottom: var(--space-1); }
+  .u.ins i { width: 7px; height: 7px; }
+  .bigbits { min-width: 330px; }
+  .bigbits .fl { font-size: 10px; }
+  .lens { padding: var(--space-3) var(--space-3) var(--space-3) calc(var(--space-3) + 12px); }
+  .code1 { font-size: var(--text-sm); }
+  .asm { grid-template-columns: minmax(8em, auto) auto auto; font-size: 12px; }
+  .ar .ad { display: none; }
+  .bits { grid-template-columns: repeat(32, 4px); }
+}
+</style>
+</head>
+<body>
+<main>
+<p class="back" id="back" hidden><a id="map-link" href="#">文書マップに戻る</a></p>
+<h1 id="h1">count の main が機械語になるまで</h1>
+<p class="lead" id="lead"></p>
+<div class="warn" id="warn" hidden></div>
+<ol class="pipe" id="pipe" aria-label="5 つの段階と、それぞれの数"></ol>
+<section class="work">
+  <div>
+    <p class="cap" id="sheet-cap">行を選ぶと、その行の断面が出ます。四角は 1 つが 1 命令で、色は命令の役目です。</p>
+    <div class="sheet" id="sheet">
+      <div class="roles" id="roles" role="group" aria-label="命令の役目"></div>
+      <div class="sheet-h" aria-hidden="true"><span></span><span>ソース</span><span>トークン</span><span>ノード</span><span>命令</span></div>
+      <div id="rows" role="listbox" aria-label="main の行"></div>
+    </div>
+  </div>
+  <div class="lens" id="lens" aria-live="polite">
+    <svg class="thread" id="thread" aria-hidden="true"></svg>
+    <div class="lens-h">
+      <h2 id="lens-title"></h2>
+      <nav aria-label="行を動かす">
+        <button type="button" id="prev" aria-label="前の行">↑</button>
+        <button type="button" id="next" aria-label="次の行">↓</button>
+        <button type="button" id="whole" aria-pressed="false">関数全体</button>
+      </nav>
+    </div>
+    <p class="cap">どこを指しても、それが他の段階で何から来て何になったかが光ります。</p>
+    <div class="stage" id="st-src"><h3>① ソース<span id="src-sub"></span></h3><div class="box" id="src-box"></div></div>
+    <div class="stage" id="st-tok"><h3>② トークン<span id="tok-sub"></span></h3><div class="box" id="tok-box"></div></div>
+    <div class="stage" id="st-tree"><h3>③ 木<span id="tree-sub"></span></h3><div class="box" id="tree-box"></div></div>
+    <div class="stage" id="st-asm"><h3>④ アセンブリ → ⑤ 機械語<span id="asm-sub"></span></h3><div class="box" id="asm-box"></div></div>
+    <div class="dis" id="dis"></div>
+  </div>
+</section>
+<details>
+<summary>記録と、このページの作り方</summary>
+<ul id="sources"></ul>
+</details>
+<footer id="footer"></footer>
+</main>
+<div class="tip" id="tip" hidden></div>
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>
