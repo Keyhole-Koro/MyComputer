@@ -96,7 +96,7 @@ def build(head):
     source = sets.get('source', {})
     if source.get('dirty') or not head.startswith(source.get('commit', '-')):
         sys.exit(f'the set says it was made from {source}, not from {head[:7]} as committed')
-    print(f'built {len(sets["pages"])} pages from {source.get("repo")} {source["commit"]} ({source.get("generator")}) in {OUT.relative_to(ROOT)}')
+    print(f'built {len(sets["pages"])} pages from {source.get("repo")} {source["commit"]} ({source.get("generator")}) in {OUT.relative_to(ROOT)}', flush=True)
     return sets
 
 
