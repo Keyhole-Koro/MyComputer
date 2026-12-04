@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>描く仕事の内訳</title>
+<meta name="description" content="Editor に x を打った 1 回の、すべての呼び出しの木。どこで命令を使ったかを広げて見る">
+<style>
+/* ---- Tokens: the map's (viewer.html), so this page looks like the map it belongs to ---- */
+:root {
+  color-scheme: light;
+  --bg: #f8f8f7; --surface: #ffffff; --surface-2: #f1f1ef;
+  --text: #1a1a19; --text-2: #5f5e5a; --text-3: #8b8a85;
+  --border: #e4e3df; --border-strong: #cfcdc7;
+  --accent: #2f5bd3; --accent-text: #ffffff; --accent-soft: #e8eefc;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono", monospace;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5rem; --text-2xl: 2rem;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px; --space-8: 64px;
+  --radius: 10px; --radius-sm: 6px;
+  /* the map's layers */
+  --l-app: #eb6834; --l-lib: #1baf7a; --l-os: #eda100; --l-kernel: #e87ba4; --l-other: #8b8a85;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #141413; --surface: #1c1c1b; --surface-2: #262624;
+    --text: #ecebe8; --text-2: #a9a8a2; --text-3: #75746f;
+    --border: #2f2f2c; --border-strong: #42413d;
+    --accent: #7c9dff; --accent-text: #0e1220; --accent-soft: #1d2540;
+    --l-app: #d95926; --l-lib: #199e70; --l-os: #c98500; --l-kernel: #d55181; --l-other: #75746f;
+  }
+}
+@media (max-width: 640px) { :root { --text-xl: 1.375rem; --text-2xl: 1.625rem; } }
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 var(--text-md)/1.8 var(--font-sans); }
+main { max-width: 1200px; margin: 0 auto; padding: var(--space-6) var(--space-4) var(--space-8); }
+h1 { font-size: var(--text-2xl); line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 var(--space-3); }
+h2 { font-size: var(--text-lg); line-height: 1.45; font-weight: 650; margin: var(--space-7) 0 var(--space-3); }
+p { margin: 0 0 1em; max-width: 42em; }
+.lead { font-size: var(--text-lg); line-height: 1.6; color: var(--text-2); max-width: 44em; margin-bottom: var(--space-5); }
+a { color: var(--accent); }
+code, .mono { font-family: var(--font-mono); }
+code { font-size: 0.9em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.back { font-size: var(--text-sm); margin: 0 0 var(--space-3); }
+button { font: inherit; font-size: var(--text-sm); font-weight: 600; padding: var(--space-1) var(--space-3); border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; }
+button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+details { margin-top: var(--space-7); border-top: 1px solid var(--border); padding-top: var(--space-4); }
+summary { cursor: pointer; font-weight: 600; }
+details ul { padding-left: 1.2em; } details li { margin: var(--space-2) 0; max-width: 46em; }
+footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--text-2); }
+.l-app { --k: var(--l-app); } .l-lib { --k: var(--l-lib); } .l-os { --k: var(--l-os); } .l-kernel { --k: var(--l-kernel); } .l-other { --k: var(--l-other); }
+.legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--text-xs); color: var(--text-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 10px; border-radius: 2px; background: var(--k); flex: none; }
+.points { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-3); margin: var(--space-4) 0; }
+.point { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); }
+.point b { display: block; font-size: var(--text-md); margin-bottom: 2px; }
+.point p { margin: 0; font-size: var(--text-sm); color: var(--text-2); overflow-wrap: anywhere; }
+.point button { margin-top: var(--space-2); }
+
+.tour { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-3); }
+.explorer { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-4); align-items: start; }
+@media (max-width: 900px) { .explorer { grid-template-columns: minmax(0, 1fr); } }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); min-width: 0; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: var(--text-sm); margin-bottom: var(--space-2); min-height: 1.8em; }
+.crumbs a { cursor: pointer; text-decoration: none; font-family: var(--font-mono); font-size: var(--text-xs); }
+.crumbs a:hover { text-decoration: underline; }
+.crumbs .sep { color: var(--text-3); }
+.crumbs .here { font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 700; }
+.ice { position: relative; overflow: hidden; touch-action: manipulation; }
+.blk { position: absolute; height: 25px; border-radius: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 11px/25px var(--font-mono); padding: 0 6px; color: var(--text); cursor: pointer;
+  background: color-mix(in srgb, var(--k, var(--l-other)) 28%, var(--surface)); box-shadow: inset 3px 0 0 var(--k, var(--l-other));
+  transition: left 0.35s ease, width 0.35s ease, top 0.35s ease, opacity 0.3s; }
+.blk:hover { background: color-mix(in srgb, var(--k, var(--l-other)) 48%, var(--surface)); }
+.blk.thin { padding: 0; box-shadow: none; }
+.blk.mark { outline: 2px solid var(--text); outline-offset: -2px; }
+.blk.rest { background: repeating-linear-gradient(45deg, var(--surface-2) 0 4px, var(--surface) 4px 8px); box-shadow: inset 3px 0 0 var(--border-strong); color: var(--text-2); }
+.blk.root { background: var(--surface-2); box-shadow: none; }
+.tip { position: fixed; z-index: 5; pointer-events: none; background: var(--text); color: var(--bg); font-size: var(--text-xs); line-height: 1.6; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); max-width: 340px; }
+.tip b { font-family: var(--font-mono); }
+.scale { display: flex; justify-content: space-between; font-size: var(--text-xs); color: var(--text-3); font-variant-numeric: tabular-nums; margin-top: var(--space-1); }
+.note { margin: var(--space-3) 0 0; font-size: var(--text-md); min-height: 3.6em; max-width: none; }
+.note b { font-weight: 650; }
+.side h2 { font-size: var(--text-md); margin: 0 0 var(--space-2); }
+.side p.sub { font-size: var(--text-xs); color: var(--text-2); margin: 0 0 var(--space-2); }
+ol.selfs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+ol.selfs li { cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--space-2); font-size: var(--text-xs); align-items: baseline; }
+ol.selfs li .f { font-family: var(--font-mono); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ol.selfs li .n { font-variant-numeric: tabular-nums; color: var(--text-2); }
+ol.selfs li .bar { grid-column: 1 / -1; height: 6px; background: var(--surface-2); border-radius: 3px; }
+ol.selfs li .bar i { display: block; height: 100%; border-radius: 3px; background: var(--k, var(--l-other)); }
+ol.selfs li.on .f { color: var(--accent); }
+ol.selfs li:hover .f { text-decoration: underline; }
+</style>
+</head>
+<body>
+<main>
+<p class="back" id="back" hidden><a id="map-link" href="#">文書マップに戻る</a></p>
+<h1 id="h1">描く仕事の内訳</h1>
+<p class="lead" id="lead"></p>
+<div class="tour" id="tour" aria-label="見どころ"></div>
+<section class="explorer">
+  <div class="panel">
+    <nav class="crumbs" id="crumbs" aria-label="今広げている所"></nav>
+    <div class="ice" id="ice" role="group" aria-label="呼び出しの木。横の長さが命令の数"></div>
+    <div class="scale" id="scale"></div>
+    <p class="note" id="note"></p>
+    <div class="legend" id="legend"></div>
+  </div>
+  <aside class="panel side">
+    <h2>自分で命令を使った関数</h2>
+    <p class="sub" id="side-sub"></p>
+    <ol class="selfs" id="selfs"></ol>
+  </aside>
+</section>
+<h2>気づくこと</h2>
+<div class="points" id="points"></div>
+<details>
+<summary>記録と、このページの作り方</summary>
+<ul id="sources"></ul>
+</details>
+<footer id="footer"></footer>
+</main>
+<div class="tip" id="tip" hidden></div>
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>

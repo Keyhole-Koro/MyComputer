@@ -8,7 +8,7 @@ $(shell mkdir -p $(TMPDIR))
 .PHONY: help run system build system-build screenshot readme readme-check kernel kernel-build emulator qa test qa-no-build \
 	qa-compiler qa-assembler qa-linker qa-heap qa-serial-rx qa-scheduler qa-dom qa-graphics \
 	mlc-test as-test linker-test serial-rx-test dom-test dom-tester-test apps-test framework-test dom-inspect font profile profile-tools profile-diff bench bench-save clean-qa \
-	unused-exports check lsp-check atlas atlas-check atlas-trace
+	unused-exports check lsp-check atlas atlas-check atlas-trace atlas-pages
 
 help:
 	@printf '%s\n' \
@@ -45,6 +45,7 @@ help:
 		'  make atlas            Build the document map from docs/atlas into build/atlas (index.html, film/ per flow)' \
 		'  make atlas-check      Report where docs/atlas no longer matches the code' \
 		'  make atlas-trace      Record one UI request in the emulator for the map (docs/atlas/traces)' \
+		'  make atlas-pages      Record what the map'"'"'s hand-drawn pages show (docs/atlas/pages/*/data)' \
 		'' \
 		'Pass script options with ARGS="...".'
 
@@ -214,6 +215,10 @@ atlas-check:
 atlas-trace: profile-tools
 	$(PYTHON) $(QA_DIR)/runners/run_system.py --no-run --headless
 	$(MYPROFILER) trace --out docs/atlas/traces/ui-request.json --title 'Editor で「x」を打った 1 回' --quiet
+
+atlas-pages: profile-tools
+	$(PYTHON) $(QA_DIR)/runners/run_system.py --no-run --headless
+	$(PYTHON) docs/atlas/pages/record.py
 
 unused-exports:
 	$(MAKE) -C toolchain/MyLangCompiler mlc

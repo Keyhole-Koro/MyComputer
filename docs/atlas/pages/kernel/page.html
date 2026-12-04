@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>カーネルの地図</title>
+<meta name="description" content="kernel_linked.mbin が何でできているか。面積がバイト数の地図で、押すと広がり、関数を名前で探せる">
+<style>
+/* ---- Tokens: the map's (viewer.html), so this page looks like the map it belongs to ---- */
+:root {
+  color-scheme: light;
+  --bg: #f8f8f7; --surface: #ffffff; --surface-2: #f1f1ef;
+  --text: #1a1a19; --text-2: #5f5e5a; --text-3: #8b8a85;
+  --border: #e4e3df; --border-strong: #cfcdc7;
+  --accent: #2f5bd3; --accent-text: #ffffff; --accent-soft: #e8eefc;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono", monospace;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5rem; --text-2xl: 2rem;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px; --space-8: 64px;
+  --radius: 10px; --radius-sm: 6px;
+  /* the map's layers */
+  --l-app: #eb6834; --l-lib: #1baf7a; --l-os: #eda100; --l-kernel: #e87ba4; --l-other: #8b8a85;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #141413; --surface: #1c1c1b; --surface-2: #262624;
+    --text: #ecebe8; --text-2: #a9a8a2; --text-3: #75746f;
+    --border: #2f2f2c; --border-strong: #42413d;
+    --accent: #7c9dff; --accent-text: #0e1220; --accent-soft: #1d2540;
+    --l-app: #d95926; --l-lib: #199e70; --l-os: #c98500; --l-kernel: #d55181; --l-other: #75746f;
+  }
+}
+@media (max-width: 640px) { :root { --text-xl: 1.375rem; --text-2xl: 1.625rem; } }
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 var(--text-md)/1.8 var(--font-sans); }
+main { max-width: 1200px; margin: 0 auto; padding: var(--space-6) var(--space-4) var(--space-8); }
+h1 { font-size: var(--text-2xl); line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 var(--space-3); }
+h2 { font-size: var(--text-lg); line-height: 1.45; font-weight: 650; margin: var(--space-7) 0 var(--space-3); }
+p { margin: 0 0 1em; max-width: 42em; }
+.lead { font-size: var(--text-lg); line-height: 1.6; color: var(--text-2); max-width: 44em; margin-bottom: var(--space-5); }
+a { color: var(--accent); }
+code, .mono { font-family: var(--font-mono); }
+code { font-size: 0.9em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.back { font-size: var(--text-sm); margin: 0 0 var(--space-3); }
+button { font: inherit; font-size: var(--text-sm); font-weight: 600; padding: var(--space-1) var(--space-3); border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; }
+button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+details { margin-top: var(--space-7); border-top: 1px solid var(--border); padding-top: var(--space-4); }
+summary { cursor: pointer; font-weight: 600; }
+details ul { padding-left: 1.2em; } details li { margin: var(--space-2) 0; max-width: 46em; }
+footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--text-2); }
+.l-app { --k: var(--l-app); } .l-lib { --k: var(--l-lib); } .l-os { --k: var(--l-os); } .l-kernel { --k: var(--l-kernel); } .l-other { --k: var(--l-other); }
+.legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--text-xs); color: var(--text-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 10px; border-radius: 2px; background: var(--k); flex: none; }
+.points { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-3); margin: var(--space-4) 0; }
+.point { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); }
+.point b { display: block; font-size: var(--text-md); margin-bottom: 2px; }
+.point p { margin: 0; font-size: var(--text-sm); color: var(--text-2); overflow-wrap: anywhere; }
+.point button { margin-top: var(--space-2); }
+
+.tools { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-bottom: var(--space-3); }
+.tools input { font: inherit; font-size: var(--text-sm); padding: var(--space-1) var(--space-3); border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); color: var(--text); min-width: 16em; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: var(--space-4); align-items: start; }
+@media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); min-width: 0; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: var(--text-sm); margin-bottom: var(--space-2); min-height: 1.8em; }
+.crumbs a { cursor: pointer; }
+.crumbs .sep { color: var(--text-3); }
+.crumbs .here { font-weight: 700; }
+.crumbs .size { color: var(--text-2); font-variant-numeric: tabular-nums; margin-left: var(--space-2); }
+.tm { position: relative; height: min(66vh, 620px); min-height: 360px; }
+.t { position: absolute; overflow: hidden; border: 1px solid var(--surface); cursor: pointer; font-size: 11px; line-height: 1.3; color: var(--text);
+  background: color-mix(in srgb, var(--k, var(--l-other)) var(--mix, 30%), var(--surface)); transition: left 0.35s ease, top 0.35s ease, width 0.35s ease, height 0.35s ease; }
+.t.g { background: color-mix(in srgb, var(--k, var(--l-other)) 12%, var(--surface)); }
+.t:hover { filter: brightness(0.94); }
+@media (prefers-color-scheme: dark) { .t:hover { filter: brightness(1.2); } }
+.t .h { position: absolute; left: 4px; right: 4px; top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 650; }
+.t .h small { font-weight: 400; color: var(--text-2); margin-left: 4px; }
+.t.leaf .h { font-family: var(--font-mono); font-weight: 600; }
+.t.hit { outline: 3px solid var(--accent); outline-offset: -3px; z-index: 2; }
+.tip { position: fixed; z-index: 5; pointer-events: none; background: var(--text); color: var(--bg); font-size: var(--text-xs); line-height: 1.6; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); max-width: 360px; }
+.tip b { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.side h2 { font-size: var(--text-md); margin: 0 0 var(--space-2); }
+ol.big { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--text-xs); }
+ol.big li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--space-2); cursor: pointer; }
+ol.big li .f { font-family: var(--font-mono); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ol.big li .w { grid-column: 1 / -1; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ol.big li .n { font-variant-numeric: tabular-nums; color: var(--text-2); }
+ol.big li:hover .f { text-decoration: underline; color: var(--accent); }
+.bar2 { display: flex; height: 22px; border-radius: 4px; overflow: hidden; margin: var(--space-2) 0 var(--space-1); }
+.bar2 span { background: var(--k); }
+.bar2 span + span { border-left: 2px solid var(--surface); }
+</style>
+</head>
+<body>
+<main>
+<p class="back" id="back" hidden><a id="map-link" href="#">文書マップに戻る</a></p>
+<h1 id="h1">カーネルの地図</h1>
+<p class="lead" id="lead"></p>
+<div class="bar2" id="bar2" aria-hidden="true"></div>
+<div class="legend" id="legend"></div>
+<div class="tools" style="margin-top: var(--space-4)">
+  <input type="search" id="q" placeholder="名前で探す（例：draw_glyph）" aria-label="名前で探す">
+  <span id="found" class="legend"></span>
+</div>
+<section class="layout">
+  <div class="panel">
+    <nav class="crumbs" id="crumbs" aria-label="今広げている所"></nav>
+    <div class="tm" id="tm" role="group" aria-label="面積がバイト数の地図"></div>
+  </div>
+  <aside class="panel side">
+    <h2 id="side-h">大きいもの</h2>
+    <ol class="big" id="big"></ol>
+  </aside>
+</section>
+<h2>気づくこと</h2>
+<div class="points" id="points"></div>
+<details>
+<summary>記録と、このページの作り方</summary>
+<ul id="sources"></ul>
+</details>
+<footer id="footer"></footer>
+</main>
+<div class="tip" id="tip" hidden></div>
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>

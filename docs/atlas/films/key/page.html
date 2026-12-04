@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__FILM_TITLE__</title>
+<style>
+/* ---- Tokens: the map's (viewer.html), so this page looks like the map it belongs to ---- */
+:root {
+  color-scheme: light;
+  --bg: #f8f8f7; --surface: #ffffff; --surface-2: #f1f1ef;
+  --text: #1a1a19; --text-2: #5f5e5a; --text-3: #8b8a85;
+  --border: #e4e3df; --border-strong: #cfcdc7;
+  --accent: #2f5bd3; --accent-text: #ffffff; --accent-soft: #e8eefc;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono", monospace;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5rem; --text-2xl: 2rem;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px; --space-8: 64px;
+  --radius: 10px; --radius-sm: 6px;
+  /* who runs: the map's three colours (its lens 「色：誰が走っているか」), plus idle */
+  --c-app: #008300; --c-svc: #eda100; --c-irq: #e87ba4; --c-idle: #cfcdc7;
+  --on-app: #ffffff; --on-svc: #1a1a19; --on-irq: #1a1a19; --on-idle: #1a1a19;
+  --c-app-t: #106b07; --c-svc-t: #8b5500; --c-irq-t: #a8336a;
+  /* what is written but not yet on the screen */
+  --pending: #c2410c;
+  --zoom: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #141413; --surface: #1c1c1b; --surface-2: #262624;
+    --text: #ecebe8; --text-2: #a9a8a2; --text-3: #75746f;
+    --border: #2f2f2c; --border-strong: #42413d;
+    --accent: #7c9dff; --accent-text: #0e1220; --accent-soft: #1d2540;
+    --c-app: #008300; --c-svc: #c98500; --c-irq: #d55181; --c-idle: #42413d;
+    --on-app: #ffffff; --on-svc: #141413; --on-irq: #141413; --on-idle: #ecebe8;
+    --c-app-t: #67cd87; --c-svc-t: #f3a949; --c-irq-t: #f08cb8;
+    --pending: #fb923c;
+    --zoom: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+}
+@media (max-width: 640px) { :root { --text-xl: 1.375rem; --text-2xl: 1.625rem; } }
+
+/* ---- Base ---- */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 var(--text-md)/1.8 var(--font-sans); }
+main { max-width: 1200px; margin: 0 auto; padding: var(--space-6) var(--space-4) var(--space-8); }
+h1 { font-size: var(--text-2xl); line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 var(--space-3); }
+h2 { font-size: var(--text-lg); line-height: 1.45; font-weight: 650; margin: var(--space-7) 0 var(--space-3); }
+p { margin: 0 0 1em; max-width: 40em; }
+.lead { font-size: var(--text-lg); line-height: 1.6; color: var(--text-2); max-width: 42em; margin-bottom: var(--space-5); }
+a { color: var(--accent); }
+code, .mono { font-family: var(--font-mono); }
+code { font-size: var(--text-sm); background: var(--surface-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.back { font-size: var(--text-sm); margin: 0 0 var(--space-3); }
+button { font: inherit; font-size: var(--text-sm); font-weight: 600; padding: var(--space-2) var(--space-4); border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); min-width: 6.5em; }
+button:disabled { opacity: 0.45; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: inherit; font-size: var(--text-sm); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); }
+details { margin-top: var(--space-7); border-top: 1px solid var(--border); padding-top: var(--space-4); }
+summary { cursor: pointer; font-weight: 600; }
+details ul { padding-left: 1.2em; } details li { margin: var(--space-2) 0; max-width: 46em; }
+footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--text-2); }
+.k-app { --k: var(--c-app); --k-t: var(--c-app-t); --k-on: var(--on-app); }
+.k-svc { --k: var(--c-svc); --k-t: var(--c-svc-t); --k-on: var(--on-svc); }
+.k-irq { --k: var(--c-irq); --k-t: var(--c-irq-t); --k-on: var(--on-irq); }
+.k-idle { --k: var(--c-idle); --k-t: var(--text-2); --k-on: var(--on-idle); }
+.k-call { --k: var(--c-app); --k-t: var(--c-app-t); --k-on: var(--on-app); }
+
+/* ---- The numbers to remember ---- */
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); margin: 0 0 var(--space-5); }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); }
+.tile .v { font-size: var(--text-xl); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.3; }
+.tile .v small { font-size: var(--text-sm); font-weight: 600; color: var(--text-2); margin-left: 2px; }
+.tile .l { font-size: var(--text-sm); color: var(--text-2); line-height: 1.5; }
+@media (max-width: 760px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ---- The film ---- */
+.stage { margin: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr); }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.toolbar input[type=range] { flex: 1 1 200px; accent-color: var(--accent); min-width: 140px; }
+.clock { font-size: var(--text-sm); color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.clock b { color: var(--text); font-weight: 650; }
+.panel-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-3); font-size: var(--text-sm); color: var(--text-2); margin-bottom: var(--space-1); }
+.panel-h b { color: var(--text); font-weight: 650; }
+
+/* the screen: the frames the emulator presented, cut to the parts that change */
+.screen { min-width: 0; }
+.shot { position: relative; border-radius: var(--radius-sm); overflow: hidden; background: #1b2540; }
+.shot .band { position: relative; width: 100%; }
+.shot .band + .band { margin-top: 6px; }
+.shot .img { position: absolute; inset: 0; background-repeat: no-repeat; transition: none; }
+.shot .gap { height: 6px; background: repeating-linear-gradient(90deg, transparent 0 6px, color-mix(in srgb, #ffffff 30%, transparent) 6px 10px); margin-top: 6px; }
+.shot .pend { position: absolute; border: 2px dashed var(--pending); border-radius: 4px; opacity: 0; transition: opacity 0.25s; pointer-events: none; }
+.shot .pend.on { opacity: 1; }
+.shot .flash { position: absolute; inset: 0; background: #ffffff; opacity: 0; pointer-events: none; }
+.shot-note { font-size: var(--text-xs); color: var(--text-2); margin-top: var(--space-1); line-height: 1.5; min-height: 3em; }
+.shot-note .p { color: var(--pending); font-weight: 650; }
+
+/* the machine: the OS on the left, the Editor on the right, the wall between */
+.machine-wrap { min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+svg.machine { display: block; width: 100%; height: auto; font-family: var(--font-sans); min-width: 640px; }
+svg text { dominant-baseline: middle; }
+.m-side { fill: var(--surface-2); stroke: none; }
+.m-side.on { fill: color-mix(in srgb, var(--k) 9%, var(--surface)); }
+.m-head { font-size: 13px; font-weight: 700; fill: var(--text); }
+.m-sub { font-size: 11px; fill: var(--text-2); }
+.m-run { font-size: 11px; font-weight: 700; }
+.m-run rect { fill: var(--surface); stroke: var(--border-strong); }
+.m-run text { fill: var(--text-2); }
+.m-run.on rect { fill: var(--k); stroke: var(--k); }
+.m-run.on text { fill: var(--k-on); }
+.wall rect { fill: color-mix(in srgb, var(--text) 10%, var(--surface)); }
+.wall .gate { fill: var(--surface); stroke: var(--border-strong); stroke-width: 1.2; }
+.wall .gate.on { stroke: var(--k, var(--accent)); stroke-width: 2.5; }
+.wall text { font-size: 10px; fill: var(--text-2); }
+.box > rect.b { fill: var(--surface); stroke: var(--border-strong); stroke-width: 1.2; }
+.box.lit > rect.b { stroke: var(--k, var(--accent)); stroke-width: 2.4; }
+.box .t { font-size: 12px; font-weight: 650; fill: var(--text); }
+.box .s { font-size: 10.5px; fill: var(--text-2); }
+.row rect.r { fill: var(--surface-2); stroke: none; }
+.row .n { font-family: var(--font-mono); font-size: 11px; fill: var(--text-2); }
+.row .v { font-family: var(--font-mono); font-size: 12px; font-weight: 650; fill: var(--text); }
+.row rect.dmg { fill: none; stroke: var(--pending); stroke-width: 1.6; stroke-dasharray: 4 3; opacity: 0; }
+.row.damaged rect.dmg { opacity: 1; }
+.dl { font-size: 10.5px; fill: var(--pending); font-weight: 650; opacity: 0; }
+.row.changed rect.r { fill: color-mix(in srgb, var(--k, var(--accent)) 16%, var(--surface)); }
+.slot rect { fill: var(--surface-2); stroke: var(--border-strong); stroke-width: 1; }
+.slot text { font-family: var(--font-mono); font-size: 10.5px; font-weight: 650; fill: var(--text); }
+.slot.full rect { fill: color-mix(in srgb, var(--k) 20%, var(--surface)); stroke: var(--k); }
+.code .ln rect { fill: transparent; }
+.code .ln text { font-size: 11.5px; fill: var(--text-2); }
+.code .ln .f { font-family: var(--font-mono); font-weight: 650; fill: var(--text); }
+.code .ln.on rect { fill: color-mix(in srgb, var(--c-app) 16%, var(--surface)); }
+.code .ln.on text { fill: var(--text); }
+.code .ln.on .f { fill: var(--c-app-t); }
+.paint .track { fill: var(--surface-2); stroke: var(--border-strong); stroke-width: 1; }
+.paint .fill { fill: var(--c-svc); }
+.paint .gap { fill: var(--c-app); opacity: 0.9; }
+.paint .pct { font-size: 11px; font-variant-numeric: tabular-nums; fill: var(--text-2); }
+.state text { font-size: 11px; font-weight: 650; }
+.state rect { fill: var(--surface); stroke: var(--border-strong); }
+.state.on rect { fill: var(--k); stroke: var(--k); }
+.state.on text { fill: var(--k-on); }
+.state text { fill: var(--text-2); }
+.chip rect { fill: var(--k, var(--text-2)); stroke: var(--surface); stroke-width: 2; }
+.chip text { font-family: var(--font-mono); font-size: 11px; font-weight: 700; fill: var(--k-on, var(--bg)); }
+.chip.ink { --k: var(--text); --k-on: var(--bg); }
+.arrow { fill: none; stroke: var(--border-strong); stroke-width: 1.4; }
+.arrow.on { stroke: var(--k, var(--text-2)); stroke-width: 2.2; }
+.spot { transition: opacity 0.3s; }
+.faded { opacity: 0.28; }
+
+/* the CPU: the whole run below, the part being played magnified above */
+.cpu svg { display: block; width: 100%; height: auto; font-family: var(--font-sans); overflow: visible; }
+.seg { stroke: var(--surface); stroke-width: 0.6; }
+.seg.svc { fill: var(--c-svc); } .seg.app { fill: var(--c-app); } .seg.irq { fill: var(--c-irq); } .seg.idle { fill: var(--c-idle); }
+.seg.call { fill: url(#hatch-call); }
+.act rect { fill: color-mix(in srgb, var(--text) 70%, transparent); }
+.act text { font-size: 10px; fill: var(--text-2); }
+.lens-win { fill: var(--zoom); stroke: var(--accent); stroke-width: 1; }
+.lens-link { fill: var(--zoom); stroke: none; }
+.lens-frame { fill: none; stroke: var(--accent); stroke-width: 1; }
+.axis text { font-size: 10px; fill: var(--text-3); font-variant-numeric: tabular-nums; }
+.axis line { stroke: var(--border-strong); stroke-width: 1; }
+.mom line { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 2 2; }
+.mom text { font-size: 10.5px; fill: var(--text-2); font-weight: 600; }
+.mom.passed text { fill: var(--text); }
+.head line { stroke: var(--text); stroke-width: 2; }
+.head text { font-size: 11px; font-weight: 700; fill: var(--text); font-variant-numeric: tabular-nums; }
+.head rect { fill: var(--surface); }
+.legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--text-xs); color: var(--text-2); margin-top: var(--space-1); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 10px; border-radius: 2px; background: var(--k); flex: none; }
+.legend i.call { background: repeating-linear-gradient(45deg, var(--c-app) 0 2px, var(--surface) 2px 4px); outline: 1px solid var(--c-app); }
+
+/* the words for the step */
+.now { background: var(--surface-2); border-radius: var(--radius); padding: var(--space-3) var(--space-4); }
+.now p { margin: 0; max-width: none; }
+.headline { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); font-size: var(--text-lg); font-weight: 650; line-height: 1.5; margin-bottom: 2px; }
+.headline .no { display: inline-flex; align-items: center; justify-content: center; min-width: 1.7em; height: 1.7em; border-radius: 999px; background: var(--k, var(--text)); color: var(--k-on, var(--bg)); font-size: var(--text-sm); font-weight: 700; }
+.headline .who { font-size: var(--text-sm); font-weight: 600; color: var(--k-t, var(--text-2)); }
+.film .rail, .film .hint { display: none; }
+.warn { background: color-mix(in srgb, var(--pending) 14%, var(--surface)); border: 1px solid var(--pending); border-radius: var(--radius); padding: var(--space-3) var(--space-4); margin: var(--space-4) 0; }
+
+/* pinned: the stage stays on the screen while the page scrolls the steps by */
+.film.pinned { width: min(calc(100vw - 48px), 1500px); margin-left: calc((100% - min(calc(100vw - 48px), 1500px)) / 2); }
+.film.pinned .stage { position: sticky; top: var(--space-2); max-height: calc(100svh - 2 * var(--space-2)); grid-template-columns: minmax(0, 5fr) minmax(0, 8fr) 150px; grid-template-rows: auto auto auto auto; align-content: start; }
+.film.pinned .toolbar { grid-column: 1 / -1; }
+.film.pinned .screen { grid-column: 1; grid-row: 2; }
+.film.pinned .machine-wrap { grid-column: 2; grid-row: 2; overflow: hidden; display: flex; align-items: flex-start; }
+.film.pinned svg.machine { min-width: 0; max-height: 100%; }
+.film.pinned .cpu { grid-column: 1 / 3; grid-row: 3; }
+.film.pinned .now { grid-column: 1 / 3; grid-row: 4; min-height: 6.4em; }
+.film.pinned .rail { display: block; grid-column: 3; grid-row: 2 / 5; position: relative; }
+.film.pinned .hint { display: block; position: absolute; left: 50%; bottom: var(--space-3); transform: translateX(-50%); margin: 0; padding: var(--space-1) var(--space-3); border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: var(--text-sm); font-weight: 600; transition: opacity 0.3s; z-index: 2; }
+.film.pinned .stage:not(.at-start) .hint { opacity: 0; }
+.rail-track { position: absolute; top: var(--space-2); bottom: var(--space-2); right: var(--space-2); width: 24px; cursor: pointer; }
+.rail-track::before { content: ""; position: absolute; left: 11px; top: 0; bottom: 0; width: 2px; background: var(--border-strong); border-radius: 1px; }
+.rail-fill { position: absolute; left: 11px; top: 0; width: 2px; background: var(--accent); border-radius: 1px; }
+.rail-tick { position: absolute; left: 8px; width: 8px; height: 1px; background: var(--border-strong); }
+.rail-tick.major { left: 5px; width: 14px; background: var(--text-3); }
+.rail-dot { position: absolute; left: 6px; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--surface); }
+.rail-now, .rail-tip { position: absolute; right: 40px; transform: translateY(-50%); white-space: nowrap; font-size: var(--text-xs); line-height: 1.4; }
+.rail-now { color: var(--accent); font-weight: 700; }
+.rail-tip { background: var(--text); color: var(--bg); padding: 2px var(--space-2); border-radius: 4px; pointer-events: none; z-index: 1; }
+.film:not(.pinned) .toolbar { position: sticky; bottom: 0; z-index: 3; background: var(--surface); padding: var(--space-2) 0; order: 9; border-top: 1px solid var(--border); }
+@media (max-width: 640px) {
+  #b-first, #speed { display: none; }
+  .toolbar button { padding: var(--space-2) var(--space-3); }
+  .toolbar input[type=range] { flex-basis: 100%; order: 5; }
+  .shot-note { min-height: 0; }
+}
+
+/* ---- After the film ---- */
+.bars { display: grid; gap: var(--space-2); margin: var(--space-4) 0; max-width: 56em; }
+.bar { display: grid; grid-template-columns: 12em minmax(0, 1fr) 6.5em; grid-template-areas: "name track num"; align-items: center; gap: var(--space-1) var(--space-3); font-size: var(--text-sm); }
+.bar .name { grid-area: name; } .bar .track { grid-area: track; } .bar .num { grid-area: num; }
+.bar .name { color: var(--text); }
+.bar .name small { display: block; color: var(--text-2); font-size: var(--text-xs); line-height: 1.4; }
+.bar .track { height: 14px; background: var(--surface-2); border-radius: 0 4px 4px 0; position: relative; }
+.bar .fillb { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 4px 4px 0; background: var(--k); }
+.bar .fillb.call { background: repeating-linear-gradient(45deg, var(--c-app) 0 3px, var(--surface) 3px 6px); outline: 1px solid var(--c-app); }
+.bar .num { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
+.bar .num small { color: var(--text-2); margin-left: 4px; }
+@media (max-width: 640px) { .bar { grid-template-columns: minmax(0, 1fr) 6em; grid-template-areas: "name name" "track num"; } .bar .name small { display: inline; margin-left: var(--space-2); } }
+.figure { margin: var(--space-5) 0; }
+.figure figcaption { font-size: var(--text-sm); color: var(--text-2); margin-top: var(--space-2); }
+.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); margin: var(--space-4) 0; max-width: 60em; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); border-top: 3px solid var(--k); }
+.card h3 { font-size: var(--text-md); margin: 0 0 var(--space-2); }
+.card ul { margin: 0; padding-left: 1.2em; font-size: var(--text-sm); }
+.card li { margin: 2px 0; }
+@media (max-width: 640px) { .cards { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<main>
+<p class="back" id="back" hidden><a id="map-link" href="#">文書マップに戻る</a></p>
+<h1>キーを打つ：x は OS が入れ、アプリはあとから知る</h1>
+<p class="lead" id="lead"></p>
+<div class="tiles" id="tiles"></div>
+<div class="warn" id="warn" hidden></div>
+<div class="film" id="film">
+<figure class="stage" id="stage" aria-label="x を打った 1 回の記録を、命令の数で再生します">
+  <div class="toolbar">
+    <button type="button" id="b-first">最初へ</button>
+    <button type="button" id="b-prev">戻る</button>
+    <button type="button" id="b-play" class="primary">再生</button>
+    <button type="button" id="b-next">進む</button>
+    <select id="speed" aria-label="再生の速さ"><option value="1.6">ゆっくり</option><option value="0.9" selected>ふつう</option><option value="0.45">はやく</option></select>
+    <input type="range" id="slider" min="0" value="0" aria-label="再生の位置">
+    <span class="clock" id="clock"></span>
+  </div>
+  <div class="screen">
+    <div class="panel-h"><b>画面</b><span id="shot-name"></span></div>
+    <div class="shot" id="shot"></div>
+    <p class="shot-note" id="shot-note"></p>
+  </div>
+  <div class="machine-wrap" id="machine-wrap"><svg class="machine" id="machine" role="img" aria-label="OS と Editor のあいだを、キー、イベント、要求が行き来する図"></svg></div>
+  <div class="cpu">
+    <div class="panel-h"><b>CPU が何をしていたか</b><span>横は命令の数。上は今のあたりを拡大したもの</span></div>
+    <svg id="cpu" role="img" aria-label="CPU を誰が使っていたかの帯"></svg>
+    <div class="legend" id="legend"></div>
+  </div>
+  <div class="rail" id="rail" aria-hidden="true"></div>
+  <div class="now" id="now"><div class="headline" id="headline"></div><p id="now-text"></p></div>
+  <p class="hint" aria-hidden="true">↓ スクロールで進みます</p>
+</figure>
+</div>
+
+<h2 id="h-where"></h2>
+<figure class="figure">
+  <div class="bars" id="bars"></div>
+  <figcaption id="bars-cap"></figcaption>
+</figure>
+
+<h2>Editor は x を受け取らない</h2>
+<div class="cards">
+  <div class="card k-svc"><h3>OS が持つもの（DOM）</h3><ul><li>打った文字と、カーソルの位置</li><li>窓のタイトルの文字</li><li>位置の欄の文字「Ln 1, Col 2」</li><li>画面に描くこと</li></ul></div>
+  <div class="card k-app"><h3>Editor が持つもの</h3><ul><li><code>dirty</code>：保存していない変更があるか</li><li><code>title</code>、<code>line</code>、<code>column</code></li><li><code>body</code>：欄を指す TextField。文字そのものは OS の DOM にある</li></ul></div>
+</div>
+<p>x を DOM に入れるのに Editor は要りません。Editor に届くのは「変わった（CHANGE）」と「カーソルが 1 行 2 列に来た（CARET）」だけで、それを見てタイトルの * と位置を OS に頼みます。だから Editor が忙しくても、打った文字は DOM に入ります。</p>
+
+<details>
+<summary>記録と、このページの作り方</summary>
+<ul id="sources"></ul>
+</details>
+<footer id="footer"></footer>
+</main>
+<script type="application/json" id="film-data">__FILM_DATA__</script>
+<script>
+__FILM_SCRIPT__
+</script>
+</body>
+</html>
