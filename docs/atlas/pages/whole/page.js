@@ -1626,7 +1626,7 @@ SCENE(P('machine'), {
     if (rg.h > 20) regs.forEach((r, i) => { const c = { x: rg.x + (i % 5) * (rg.w / 5) + 1, y: rg.y + Math.floor(i / 5) * Math.min(20, rg.h / 3) + 1, w: rg.w / 5 - 2, h: Math.min(18, rg.h / 3 - 2) }; k.rect(c, 'tint l-emu', 3); k.text(c.x + c.w / 2, c.y + c.h / 2 + 4, r, { cls: 'tiny', anchor: 'middle' }); });
     const mmu = k.room(B(0.31, 0.05, 0.14, 0.33), { at: mc('mmu.rs'), title: 'MMU', sub: 'TLB・ページ表', layer: 'emu' });
     const ram = k.room(B(0.48, 0.05, 0.19, 0.33), { at: [mc('ram.rs'), mc('guest_memory.rs')], title: `RAM ${MiB(F('emu.ram'))}`, sub: 'ゲストのメモリ', layer: 'emu' });
-    [['0x00000000', 'firmware'], ['0x00100000', `カーネル ${KB(DATA.measures.bytes.total)}`]].forEach(([a, w], i) => { k.text(ram.rect.x + 12, ram.rect.y + 74 + i * 16, a, { cls: 'mono', max: ram.rect.w - 20 }); k.text(ram.rect.x + 12, ram.rect.y + 74 + i * 16 + 13, w, { cls: 'tiny', max: ram.rect.w - 20 }); });
+    [['0x00000000', 'firmware'], ['0x00100000', `カーネル ${KB(DATA.measures.bytes.total)}`]].forEach(([a, w], i) => { k.text(ram.rect.x + 12, ram.rect.y + 76 + i * 32, a, { cls: 'mono', max: ram.rect.w - 20 }); k.text(ram.rect.x + 12, ram.rect.y + 76 + i * 32 + 14, w, { cls: 'tiny', max: ram.rect.w - 20 }); });
     const rom = B(0.7, 0.05, 0.1, 0.33);
     k.rect(rom, 'ghost', 8);
     k.text(rom.x + 8, rom.y + 18, 'ROM', { cls: 'label' });
