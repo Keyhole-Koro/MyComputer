@@ -12,6 +12,10 @@ sends it as the set (artifact-set.json), and each page says the commit it was ma
 Without --url the CLI finds the set by its name in the project named after this repository. --prune moves the
 set's pages this build no longer makes to the trash (artifact 0.7.0 or later); a page whose key a later build
 makes again comes back at its URL. ARTIFACT names the CLI (default: artifact).
+
+After publishing it checks what the site says each page's bar now shows ("from MyComputer <commit>"), read back
+from its database, and fails when a page does not name this build or the site does not say (SelfHostArtifacts
+from CLI 0.8.0 on says). So nobody has to open the pages to see that they name the commit just built.
 """
 import argparse
 import io
@@ -100,6 +104,46 @@ def build(head):
     return sets
 
 
+def bar(source):
+    """What a page's bar says after "from": "<repo> <commit>", with " + changes" when the build read changes not
+    committed yet; '' when it says nothing. As SelfHostArtifacts writes it (sourceText)."""
+    made = ' '.join(part for part in ((source or {}).get('repo'), (source or {}).get('commit')) if part)
+    return f'{made} + changes' if made and source.get('dirty') else made
+
+
+def show(result):
+    """The pages as published: key, what happened, URL and version; then the pages this build no longer makes."""
+    pages = result.get('pages', [])
+    width = max((len(p['key']) for p in pages), default=0)
+    print(f'published {len(pages)} pages in {result.get("project")} ({result.get("files")} files, {result.get("uploaded")} uploaded):')
+    for p in pages:
+        print(f'  {p["key"]:<{width}}  {p["status"]:<9}  {p["url"]} (version {p["version"]})')
+    for title, key in (('not in this build any more, kept (PRUNE=1 moves them to the trash):', 'left'),
+                       ('not in this build any more, so moved to the trash (restorable for 30 days):', 'trashed')):
+        if result.get(key):
+            print(title)
+            for p in result[key]:
+                print(f'  {p["key"]}  {p["url"]}')
+
+
+def check(result, built):
+    """0 when every page's bar names the build just sent, as the site read it back; otherwise 1, saying which do not."""
+    pages = result.get('pages', [])
+    if not pages or any('source' not in p for p in pages):
+        print("the site did not say what the pages' bars show; SelfHostArtifacts with CLI 0.8.0 or later does",
+              file=sys.stderr)
+        return 1
+    off = [p for p in pages if bar(p['source']) != built]
+    if off:
+        print(f'these pages\' bars do not say "from {built}":', file=sys.stderr)
+        for p in off:
+            said = bar(p['source'])
+            print(f'  {p["key"]}  {"from " + said if said else "nothing"}', file=sys.stderr)
+        return 1
+    print(f"every page's bar says: from {built}")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description='Publish the document map as HEAD has it.')
     parser.add_argument('--prune', action='store_true', help="move the set's pages this build no longer makes to the trash")
@@ -107,16 +151,26 @@ def main():
     parser.add_argument('--build-only', action='store_true', help='build into build/atlas-publish/out, do not publish')
     args = parser.parse_args()
     head = out_of('rev-parse', 'HEAD')
-    build(head)
+    sets = build(head)
     if args.build_only:
         return 0
-    command = [os.environ.get('ARTIFACT', 'artifact'), 'publish', str(OUT)]
+    command = [os.environ.get('ARTIFACT', 'artifact'), 'publish', str(OUT), '--json']
     if args.url:
         command += ['--url', args.url]
     if args.prune:
         command.append('--prune')
     # From the root, so a set the CLI has not seen goes into the project named after this repository.
-    return subprocess.run(command, cwd=ROOT).returncode
+    done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    if done.returncode != 0:
+        sys.stderr.write(done.stderr or done.stdout)
+        return done.returncode
+    try:
+        result = json.loads(done.stdout)
+    except ValueError:
+        sys.stderr.write(f'artifact did not answer in JSON:\n{done.stdout}{done.stderr}')
+        return 1
+    show(result)
+    return check(result, bar(sets['source']))
 
 
 if __name__ == '__main__':

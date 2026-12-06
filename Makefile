@@ -46,7 +46,7 @@ help:
 		'  make atlas-check      Report where docs/atlas no longer matches the code' \
 		'  make atlas-trace      Record one UI request in the emulator for the map (docs/atlas/traces)' \
 		'  make atlas-pages      Record what the map'"'"'s hand-drawn pages show (docs/atlas/pages/*/data)' \
-		'  make atlas-publish    Build the map as HEAD has it and publish it as a set (PRUNE=1: trash the pages it no longer makes)' \
+		'  make atlas-publish    Build the map as HEAD has it, publish it as a set and check each page names that commit (PRUNE=1: trash the pages it no longer makes)' \
 		'' \
 		'Pass script options with ARGS="...".'
 
