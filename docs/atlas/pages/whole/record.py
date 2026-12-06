@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT / 'tools' / 'MyAtlas'))
 from segments import KIND, pieces_of  # noqa: E402
 
 OUT = HERE / 'data' / 'whole.json'
+IMAGE_SOURCES = ('system/MyKernel/', 'system/MyOS/src/', 'toolchain/MyStdLib/', 'system/MyAppFramework/', 'contracts/')   # what kernel_linked.mbin is built from
 IMAGE = HERE.parent / 'kernel' / 'data' / 'image.json'
 CALLS = HERE.parent / 'paint' / 'data' / 'calls.json'
 
@@ -77,6 +78,155 @@ PARTS = [
      [('tools/MyLangServerProtocol', '言語サーバ'), ('tools/vscode-mylang', 'VS Code 拡張'),
       ('toolchain/MySyntaxEngine', 'MySyntaxEngine')]),
 ]
+
+# Numbers the pictures show, read from the code at the commit the root pins, so a picture says what the code
+# says now: name -> (repository, path in it, how to read it). A number that cannot be read is left out and said so.
+def enum_count(name):
+    def read(text):
+        m = re.search(r'typedef enum \{(.*?)\}\s*' + name + r'\s*;', text, re.S)
+        if not m:
+            return None
+        body = re.sub(r'//[^\n]*|/\*.*?\*/', '', m.group(1), flags=re.S)
+        return len([x for x in body.split(',') if x.strip()])
+    return read
+
+
+def count(pattern, distinct=False):
+    def read(text):
+        found = re.findall(pattern, text, re.M)
+        return (len(set(found)) if distinct else len(found)) or None
+    return read
+
+
+def value(pattern):
+    def read(text):
+        m = re.search(pattern, text, re.M)
+        return int(m.group(1).replace('_', ''), 0) if m else None
+    return read
+
+
+def list_len(name):
+    def read(text):
+        m = re.search(name + r'\s*(?::[^=\n]*)?=\s*\[(.*?)\]', text, re.S)
+        return len(re.findall(r'"[^"]*"', m.group(1))) if m else None
+    return read
+
+
+def list_values(name):
+    def read(text):
+        m = re.search(name + r'\s*(?::[^=\n]*)?=\s*\[(.*?)\]', text, re.S)
+        return re.findall(r'"([^"]*)"', m.group(1)) if m else None
+    return read
+
+
+def mln_enum(name):
+    def read(text):
+        m = re.search(r'enum ' + name + r'\s*\{(.*?)\}', text, re.S)
+        if not m:
+            return None
+        body = re.sub(r'//[^\n]*', '', m.group(1))
+        return [x.split('=')[0].strip() for x in body.split(',') if x.strip()]
+    return read
+
+
+def markup(text):
+    """The first tags of the view a .dom.mln returns, as written (each cut to 64 characters)."""
+    lines = text.split('\n')
+    at = next((i for i, l in enumerate(lines) if re.search(r'return\s*<Window', l)), None)
+    if at is None:
+        return None
+    out = []
+    for l in lines[at:]:
+        l = l.strip()
+        if l.startswith('return '):
+            l = l[len('return '):]
+        tag = re.match(r'<(\w+)', l)
+        if tag and tag.group(1) not in ('Box',) and '\\t' not in l and '\\n' not in l and not any(o.startswith(f'<{tag.group(1)}') for o in out):
+            out.append(l if len(l) <= 64 else l[:62] + '…')
+        if len(out) == 4:
+            break
+    return out
+
+
+def first_test(text):
+    """The first test a .test.mln declares: its pragma and the start of its function."""
+    lines = text.split('\n')
+    at = next((i for i, l in enumerate(lines) if l.lstrip().startswith('/*@Test')), None)
+    return [l.rstrip()[:60] for l in lines[at:at + 6]] if at is not None else None
+
+
+FACTS = {
+    'mlc.tokens': ('toolchain/MyLangCompiler', 'inc/mylang/frontend/lexer.h', enum_count('TokenKind')),
+    'mlc.ast': ('toolchain/MyLangCompiler', 'inc/mylang/ast/AST.h', enum_count('ASTNodeType')),
+    'mlc.diagnostics': ('toolchain/MyLangCompiler', 'inc/mylang/semantic/diagnostic_codes.h', count(r'\b[EW]\d{4}\b', distinct=True)),
+    'myas.mnemonics': ('toolchain/MyAssembler', 'src/instructions.c', count(r'^\s*\{\s*"[a-z0-9]+"')),
+    'ld.relocs': ('toolchain/MyLinker', 'inc/ObjectFormat.h', count(r'^\s*RELOC_[A-Z0-9]+\s*=')),
+    'disk.block_size': ('', 'tools/mkfs.py', value(r'^BLOCK_SIZE\s*=\s*(\d+)')),
+    'disk.blocks': ('', 'tools/mkfs.py', value(r'^BLOCK_COUNT\s*=\s*(\d+)')),
+    'disk.kernel_block': ('', 'tools/mkfs.py', value(r'^KERNEL_BLOCK\s*=\s*(\d+)')),
+    'disk.max_files': ('', 'tools/mkfs.py', value(r'^MAX_FILES\s*=\s*(\d+)')),
+    'test.budget': ('toolchain/MyLangTester', 'src/TestMeta.java', value(r'step\s*=\s*"(\d+)"')),
+    'test.mocks': ('toolchain/MyLangTester', 'src/TestRunner.java', value(r'mockTargets\.size\(\)\s*>\s*(\d+)')),
+    'lsp.token_types': ('tools/MyLangServerProtocol', 'src/mylang_lsp/features/semantic_tokens.py', list_len('TOKEN_TYPES')),
+    'profiler.commands': ('tools/MyProfiler', 'myprofiler/cli.py', count(r'commands\.add_parser\(')),
+    'os.gateway_slots': ('system/MyOS', 'src/ipc/gateway.unsafe.mln', value(r'gateway_slots\[(\d+)\]\s*;')),
+    'os.event_bindings': ('system/MyOS', 'src/ipc/events.unsafe.mln', value(r'event_bindings\[(\d+)\]\s*;')),
+    'os.request_words': ('system/MyOS', 'src/ipc/channel.unsafe.mln', value(r'i32 words\[(\d+)\]\s*;')),
+    'fw.kernel_base': ('system/MyFirmware', 'src/fw/main.unsafe.mln', value(r'KERNEL_BASE\s*=\s*(0x[0-9A-Fa-f]+)')),
+    'fw.kernel_block': ('system/MyFirmware', 'src/fw/main.unsafe.mln', value(r'KERNEL_BLOCK\s*=\s*(\d+)')),
+    'fw.max_kernel_blocks': ('system/MyFirmware', 'src/fw/main.unsafe.mln', value(r'MAX_KERNEL_BLOCKS\s*=\s*(\d+)')),
+    'emu.load_address': ('runtime/MyEmulator', 'src/app.rs', value(r'LOAD_ADDRESS: u32 = (0x[0-9A-Fa-f_]+)')),
+    'emu.ram': ('runtime/MyEmulator', 'src/constants.rs', value(r'RAM_SIZE: u32 = (0x[0-9A-Fa-f_]+)')),
+    'emu.rom': ('runtime/MyEmulator', 'src/constants.rs', value(r'ROM_SIZE: u32 = (0x[0-9A-Fa-f_]+)')),
+    'emu.causes': ('runtime/MyEmulator', 'src/constants.rs', count(r'^pub const IRQ_CAUSE_[A-Z_]+: u32 = 1 << \d+')),
+    'emu.tick': ('runtime/MyEmulator', 'src/machine/timer.rs', value(r'MIN_INSTRS_PER_TICK\s*:\s*\w+\s*=\s*([\d_]+)')),
+    'kernel.max_procs': ('system/MyKernel', 'src/kernel/kernel_config.mln', value(r'MAX_PROCS\s*=\s*(\d+)')),
+    'kernel.max_threads': ('system/MyKernel', 'src/kernel/kernel_config.mln', value(r'MAX_THREADS\s*=\s*(\d+)')),
+    'kernel.threads_per_proc': ('system/MyKernel', 'src/kernel/kernel_config.mln', value(r'MAX_THREADS_PER_PROC\s*=\s*(\d+)')),
+    'kernel.heap': ('system/MyKernel', 'src/kernel/kernel_config.mln', value(r'HEAP_SIZE\s*=\s*(0x[0-9A-Fa-f]+)')),
+    'ipc.channels': ('system/MyKernel', 'src/kernel/ipc.unsafe.mln', value(r'CHANNELS_MAX\s*=\s*(\d+)')),
+    'ipc.slots': ('system/MyKernel', 'src/kernel/ipc.unsafe.mln', value(r'\bSLOTS\s*=\s*(\d+)')),
+    'sdk.handlers': ('system/MyAppFramework', 'src/runtime/runtime.unsafe.mln', value(r'HANDLERS_MAX\s*=\s*(\d+)')),
+    'sdk.bindings': ('system/MyAppFramework', 'src/runtime/runtime.unsafe.mln', value(r'BINDINGS_MAX\s*=\s*(\d+)')),
+    'sdk.parts': ('system/MyAppFramework', 'src/runtime/runtime.unsafe.mln', value(r'PARTS_MAX\s*=\s*(\d+)')),
+    'syscall.names': ('', 'contracts/myos/syscall.contract.mln', mln_enum('Syscall')),
+    'lsp.token_names': ('tools/MyLangServerProtocol', 'src/mylang_lsp/features/semantic_tokens.py', list_values('TOKEN_TYPES')),
+    'myas.op.add': ('toolchain/MyAssembler', 'src/instructions.c', value(r'\{"add",\s*(0x[0-9A-Fa-f]+)\}')),
+    'myas.op.movi': ('toolchain/MyAssembler', 'src/instructions.c', value(r'\{"movi",\s*(0x[0-9A-Fa-f]+)\}')),
+    'myas.op.call': ('toolchain/MyAssembler', 'src/instructions.c', value(r'\{"call",\s*(0x[0-9A-Fa-f]+)\}')),
+    'sdk.example': ('system/MyOS', 'src/apps/editor.dom.mln', markup),
+    'test.example': ('toolchain/MyStdLib', 'tests/annotations_in_image.unsafe.test.mln', first_test),
+    'syscalls': ('', 'contracts/myos/syscall.contract.mln', lambda text: (lambda m: len([x for x in re.sub(r'//[^\n]*', '', m.group(1)).split(',') if x.strip()]) if m else None)(re.search(r'enum Syscall \{(.*?)\}', text, re.S))),
+}
+
+
+def facts(repos):
+    """FACTS as the pinned commits have them, and how many test files there are."""
+    out = {}
+    pins = {p: sha for p, sha, _u in repos}
+    for name, (repo, rel, read) in FACTS.items():
+        try:
+            text = git(ROOT / repo if repo else ROOT, 'show', f'{pins[repo]}:{rel}')
+        except (subprocess.CalledProcessError, KeyError):
+            text = None
+        got = read(text) if text else None
+        if got is None:
+            print(f'  fact {name}: not found in {repo or "MyComputer"}/{rel}; the picture leaves it out', file=sys.stderr)
+        else:
+            out[name] = got
+    # which system calls the kernel's gate answers
+    try:
+        gate = git(ROOT / 'system/MyKernel', 'show', f"{pins['system/MyKernel']}:src/kernel/syscall.unsafe.mln")
+        out['syscall.handled'] = [n for n in out.get('syscall.names', []) if f'Syscall::{n}' in gate]
+    except (subprocess.CalledProcessError, KeyError):
+        print('  fact syscall.handled: the kernel gate could not be read', file=sys.stderr)
+    tests = 0
+    for path, sha, _u in repos:
+        for line in git(ROOT / path if path else ROOT, 'ls-tree', '-rz', '--name-only', sha).split('\0'):
+            tests += line.endswith('.test.mln')
+    out['test.files'] = tests
+    return out
+
 
 # The hand-drawn pages, and where in the map each explains something.
 PAGES = [
@@ -125,11 +275,9 @@ def repositories():
             continue
         repo = ROOT / path
         if not (repo / '.git').exists():
-            print(f'  {path}: no checkout here, left out', file=sys.stderr)
-            continue
+            sys.exit(f'{path}: no checkout here, so the map would leave it out (git submodule update --init {path})')
         if subprocess.run(['git', '-C', str(repo), 'cat-file', '-e', f'{sha}^{{commit}}'], capture_output=True).returncode:
-            print(f'  {path}: {sha[:7]} is not in its checkout, left out', file=sys.stderr)
-            continue
+            sys.exit(f'{path}: {sha[:7]}, which the root pins, is not in its checkout (git -C {path} fetch)')
         try:
             url = github(git(repo, 'remote', 'get-url', 'origin'))
         except subprocess.CalledProcessError:
@@ -155,7 +303,9 @@ def read_files(repos):
     for ri, (path, sha, _url) in enumerate(repos):
         repo = ROOT / path if path else ROOT
         blobs = []
-        for line in git(repo, 'ls-tree', '-r', sha).splitlines():
+        for line in git(repo, 'ls-tree', '-rz', sha).split('\0'):
+            if not line:
+                continue
             meta, rel = line.split('\t', 1)
             _mode, kind, blob = meta.split()
             if kind == 'blob' and wanted(rel):
@@ -286,7 +436,7 @@ def collapse(n):
 # ---- imports ----
 
 ALIASES = {}
-for line in (ROOT / 'mylang.toml').read_text(encoding='utf-8').splitlines():
+for line in subprocess.run(['git', '-C', str(ROOT), 'show', 'HEAD:mylang.toml'], capture_output=True, text=True).stdout.splitlines():
     m = re.match(r'\s*"(@\w+)"\s*=\s*"([^"]+)"', line)
     if m:
         ALIASES[m.group(1)] = m.group(2).rstrip('/')
@@ -328,7 +478,7 @@ def imports_of(f, known, by_repo_name):
     repo_path = path[:-len(f['rel'])].rstrip('/')
     found, lost = [], 0
     if suffix in ('.mln', '.masm'):
-        for spec in re.findall(r'^\s*import\b[^"\n]*"([^"]+)"', text, re.M):
+        for spec in re.findall(r'^\s*import\b[^";]*?"([^"]+)"', text, re.M | re.S):
             r = resolve_mln(spec, path, known)
             found.append(r) if r else None
             lost += r is None
@@ -413,17 +563,18 @@ def same_file_calls(fn):
     for p in fn['c']:
         if p['k'] == 'fn':
             names[p['n'].rsplit('.', 1)[-1]].append(p['i'])
-    out = set()
+    out = defaultdict(int)
     for p in fn['c']:
         if p['k'] != 'fn':
             continue
-        body = '\n'.join(lines[p['at']:p['at'] - 1 + p['v'][0]])  # without the first line, which names itself
+        body = '\n'.join(lines[p['at'] - 1:p['at'] - 1 + p['v'][0]])
+        body = body.split('{', 1)[1] if '{' in body else ''   # from the body's first brace, so its own name is left out
         body = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|#[^\n]*', ' ', body, flags=re.S)
-        for word in set(re.findall(r'(?<![\w.])([A-Za-z_]\w*)\s*\(', body)):
+        for word in re.findall(r'(?<![\w.])([A-Za-z_]\w*)\s*\(', body):
             for j in names.get(word, []):
                 if j != p['i']:
-                    out.add((p['i'], j))
-    return sorted(out)
+                    out[(p['i'], j)] += 1
+    return sorted((i, j, w) for (i, j), w in out.items())
 
 
 # ---- edges: each pair goes to the deepest box that holds both ends ----
@@ -470,6 +621,9 @@ def find_piece(fnode, name):
         if p['k'] in ('data', 'type') and p['n'] == tail and best is None:
             best = p
     if best is None and '.' in name:
+        flat = name.replace('.', '_')   # blob.live_row is written blob_live_row
+        best = next((p for p in fnode['c'] if p['k'] == 'fn' and p['n'] == flat), None)
+    if best is None and '.' in name:
         # a method the compiler made for a type or a model's entity: the type's own piece
         head = name.split('.')[0]
         best = next((p for p in fnode['c'] if p['k'] == 'type' and p['n'] == head), None)
@@ -503,8 +657,9 @@ def main():
             if c['k'] == 'type':
                 type_files[c['n']].append(fn)
 
-    # imports between files
+    # imports between files, and who uses each file
     lost_imports = defaultdict(int)
+    users = defaultdict(set)
     for f in files:
         targets, lost = imports_of(f, known, by_repo_name)
         lost_imports[f['path'].split('/')[0] if '/' in f['path'] else '.'] += lost
@@ -513,55 +668,22 @@ def main():
             b = by_path.get(t)
             if a is not None and b is not None:
                 place_edge(a, b, 'e', 1)
+                users[t].add(f['path'])
+    part_key = lambda n: lineage(n)[1].get('key')
+    for t, who in users.items():
+        fn = by_path[t]
+        fn['u'] = len(who)
+        by_part = defaultdict(int)
+        for w in who:
+            by_part[part_key(by_path[w])] += 1
+        fn['ub'] = dict(sorted(by_part.items()))
 
     # calls inside each file
     for fn in by_path.values():
-        for i, j in same_file_calls(fn):
-            place_edge(fn['c'][i], fn['c'][j], 'e', 1)
+        for i, j, w in same_file_calls(fn):
+            place_edge(fn['c'][i], fn['c'][j], 'e', w)
 
-    # bytes in kernel_linked.mbin
-    image = json.loads(IMAGE.read_text(encoding='utf-8'))
-    b_total = b_lost = 0
-    b_missing = defaultdict(int)
-    for entry in image['files']:
-        fnode = by_path.get(entry['path'])
-        if fnode is None and entry['path'] == '(アセンブリ)':
-            fnode = None
-        for name, size in entry['functions']:
-            b_total += size
-            target = find_piece(fnode, name) if fnode else None
-            if target is None and fnode is None:
-                # assembly: the label is in some .masm file
-                target = next((p for f2 in by_path.values() if f2['path'].endswith('.masm') for p in f2['c'] if p['n'] == name), None)
-            if target is None and fnode is not None:
-                fnode['_extra_b'] = fnode.get('_extra_b', 0) + size
-                continue
-            if target is None:
-                b_lost += size
-                b_missing[entry['path']] += size
-                continue
-            target['v'][1] += size
-    for name, module, layer, size in image['pieces']:
-        b_total += size
-        owners = ns_files.get(module, []) or stem_files.get(module, [])
-        target = None
-        for f2 in owners:
-            target = find_piece(f2, name)
-            if target:
-                break
-        if target is None and len(owners) == 1:
-            owners[0]['_extra_b'] = owners[0].get('_extra_b', 0) + size
-            continue
-        if target is None:
-            b_lost += size
-            b_missing[f'{module}.{name}'] += size
-            continue
-        target['v'][1] += size
-
-    # instructions while one key was typed
-    calls = json.loads(CALLS.read_text(encoding='utf-8'))
-    i_total, i_lost, i_folded = calls['tree']['v'], 0, 0
-    i_missing = defaultdict(int)
+    # one way to find the code a recording's name means, for the bytes and the instructions alike
     cache = {}
     named = defaultdict(list)     # a piece's own name, such as Editor.retitle, across all files
     owners_of = defaultdict(set)  # the files with pieces Type.something, by Type
@@ -589,7 +711,8 @@ def main():
                 if found:
                     break
         if found is None:
-            found = next((p for f2 in by_path.values() if f2['path'].endswith('.masm') for p in f2['c'] if p['n'] == name), None)
+            found = next((p for f2 in by_path.values() if f2['path'].endswith('.masm') and f2['path'].startswith(IMAGE_SOURCES)
+                          for p in f2['c'] if p['n'] == name), None)
         if found is None and head.endswith('_Iter'):
             # a model relation's iterator, node_children_Iter: the relation Node … as children
             want = head[:-5]
@@ -603,6 +726,58 @@ def main():
                 found = owners[0]   # code the compiler made from that file (a model's accessors, a view's update)
         cache[name] = found
         return found
+
+    # bytes in kernel_linked.mbin
+    image = json.loads(IMAGE.read_text(encoding='utf-8'))
+    b_total = b_lost = 0
+    b_missing = defaultdict(int)
+    for entry in image['files']:
+        fnode = by_path.get(entry['path'])
+        if fnode is None and entry['path'] == '(アセンブリ)':
+            fnode = None
+        for name, size in entry['functions']:
+            b_total += size
+            target = find_piece(fnode, name) if fnode else None
+            if target is None and fnode is None:
+                # assembly: the label is in a .masm file that goes into kernel_linked.mbin (not the firmware's)
+                target = next((p for f2 in by_path.values() if f2['path'].endswith('.masm') and f2['path'].startswith(IMAGE_SOURCES)
+                               for p in f2['c'] if p['n'] == name), None)
+            if target is None:
+                target = piece_for(name) if name.startswith('__mlg_') or '.' in name else None   # a generic's copy, ns.fn
+                if target is not None and target['k'] == 'file' and fnode is not None and target is not fnode:
+                    target = None
+            if target is None and fnode is not None:
+                fnode['_extra_b'] = fnode.get('_extra_b', 0) + size
+                continue
+            if target['k'] == 'file':
+                target['_extra_b'] = target.get('_extra_b', 0) + size
+                continue
+            if target is None:
+                b_lost += size
+                b_missing[entry['path']] += size
+                continue
+            target['v'][1] += size
+    for name, module, layer, size in image['pieces']:
+        b_total += size
+        owners = ns_files.get(module, []) or stem_files.get(module, [])
+        target = None
+        for f2 in owners:
+            target = find_piece(f2, name)
+            if target:
+                break
+        if target is None and len(owners) == 1:
+            owners[0]['_extra_b'] = owners[0].get('_extra_b', 0) + size
+            continue
+        if target is None:
+            b_lost += size
+            b_missing[f'{module}.{name}'] += size
+            continue
+        target['v'][1] += size
+
+    # instructions while one key was typed
+    calls = json.loads(CALLS.read_text(encoding='utf-8'))
+    i_total, i_lost, i_folded = calls['tree']['v'], 0, 0
+    i_missing = defaultdict(int)
 
     def walk(n, caller):
         nonlocal i_lost, i_folded
@@ -621,8 +796,9 @@ def main():
             i_lost += n.get('s', 0)
             if n.get('s', 0):
                 i_missing[n['n']] += n.get('s', 0)
+        across = n['n'].startswith('⏎')   # an interrupt or a system call: what runs under it was not called by the code above
         for c in n.get('c', []):
-            walk(c, here if here is not None else caller)
+            walk(c, None if across else here if here is not None else caller)
 
     for c in calls['tree']['c']:
         walk(c, None)
@@ -637,8 +813,11 @@ def main():
         ids = {b.get('node') for b in f.get('boxes', [])} | {s.get('ref') for s in f.get('steps', [])}
         ids.discard(None)
         film = FILMS.get(f['id'])
+        box_node = {b['id']: b.get('node') for b in f.get('boxes', []) if b.get('id')}
+        steps = [[box_node.get(s.get('from')), box_node.get(s.get('to')), s.get('verb') or s.get('kind') or '']
+                 for s in f.get('steps', [])]
         flow_list.append({'id': f['id'], 'tab': f.get('tab'), 'title': f.get('title') or f.get('tab'), 'film': film,
-                          'paper': f['id'] in papers, 'nodes': sorted(ids)})
+                          'paper': f['id'] in papers, 'nodes': sorted(ids), 'steps': steps})
     a_placed = 0
     for nid, an in anodes.items():
         code = an.get('code')
@@ -701,15 +880,19 @@ def main():
         'repos': [{'path': p, 'sha': sha, 'url': u} for p, sha, u in repos],
         'measures': {
             'bytes': {'title': f"{image.get('image', 'kernel_linked.mbin')} の中身", 'sources': dict(image.get('sources') or {}),
+                      'text': image.get('text'), 'data': image.get('data'),
                       'total': b_total, 'lost': b_lost, 'stale': stale_of(image.get('sources'), repos),
                       'missing': sorted(([k, v] for k, v in b_missing.items()), key=lambda x: -x[1])[:8]},
-            'instr': {'title': calls.get('title', ''), 'date': calls.get('date'), 'sources': dict(calls.get('sources') or {}),
+            'instr': {'title': calls.get('title', ''), 'date': calls.get('date'), 'sources': dict(calls.get('sources') or {}), 'truncated': bool(calls.get('truncated')),
                       'total': i_total, 'lost': i_lost, 'folded': i_folded, 'stale': stale_of(calls.get('sources'), repos),
                       'missing': sorted(([k, v] for k, v in i_missing.items()), key=lambda x: -x[1])[:8]},
         },
         'flows': flow_list,
         'atlas': atlas,
         'pages': pages,
+        'threads': [[t['n'], t['v']] for t in calls['tree'].get('c', [])],
+        'facts': facts(repos),
+        'desktop': desktop(),
         'tree': export(root),
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
@@ -721,8 +904,8 @@ def main():
     print(f'wrote {OUT.relative_to(ROOT)} ({OUT.stat().st_size // 1024} KB): ' + ', '.join(f'{v} {k}' for k, v in sorted(count.items())))
     print(f'  lines {root["v"][0]:,}; bytes {root["v"][1]:,} of {b_total:,} (lost {b_lost:,}); instructions {root["v"][2]:,} of {i_total:,} (folded {i_folded:,}, lost {i_lost:,})')
     for key in ('bytes', 'instr'):
-        for repo, said, now in data['measures'][key]['stale']:
-            print(f'  {key} recorded from {repo} {said}, the code is at {now}: record again (make atlas-pages)')
+        for repo, said, now, unsure in data['measures'][key]['stale']:
+            print(f'  {key} recorded from {repo} {said}{" with changes not committed" if unsure else ""}, the code is at {now}: record again (make atlas-pages)')
     print(f'  map nodes placed {a_placed} of {sum(1 for n in anodes.values() if n.get("code"))}; imports pointing at nothing here: {dict(lost_imports)}')
     if unplaced:
         print(f'  files in no part: {unplaced[:12]}{" …" if len(unplaced) > 12 else ""}')
@@ -730,6 +913,20 @@ def main():
         print(f'  bytes without code: {k} {v}')
     for k, v in sorted(i_missing.items(), key=lambda x: -x[1])[:6]:
         print(f'  instructions without code: {k} {v}')
+
+
+def desktop():
+    """The screen page's picture of the desktop (copied beside this page's data as desktop.png) and its windows,
+    in the picture's pixels: [name, title, x, y, w, h]."""
+    pic, dom = HERE.parent / 'screen' / 'data' / 'screen.png', HERE.parent / 'screen' / 'data' / 'dom.json'
+    if not (pic.is_file() and dom.is_file()):
+        return None
+    (HERE / 'data' / 'desktop.png').write_bytes(pic.read_bytes())
+    d = json.loads(dom.read_text(encoding='utf-8'))
+    k = d.get('scale') or 1
+    wins = [[n['name'], n.get('text', ''), *(round(n['bounds'][x] / k) for x in ('x', 'y', 'width', 'height'))]
+            for n in d['nodes'] if n.get('role') == 'window' and n.get('visible')]
+    return {'title': d.get('title'), 'sources': d.get('sources'), 'windows': wins}
 
 
 def part_at(root, path):
@@ -746,10 +943,12 @@ GUEST = ('system/MyKernel', 'system/MyOS', 'system/MyAppFramework', 'system/MyFi
 
 
 def stale_of(sources, repos):
-    """[repository, recorded commit, commit now] for each part of the guest the recording saw at another commit."""
+    """[repository, recorded commit, commit now, unsure] for each part of the guest the recording saw at another
+    commit; unsure when the recording was made with changes not committed, so no commit can say what it saw."""
     pins = {p: sha for p, sha, _u in repos}
     out = []
     for repo, said in (sources or {}).items():
+        dirty = str(said).endswith('+dirty')
         said = str(said).replace('+dirty', '')
         if repo == 'MyComputer':
             # of the root, only contracts/ goes into the image
@@ -758,9 +957,14 @@ def stale_of(sources, repos):
             except subprocess.CalledProcessError:
                 same = False
             if not same:
-                out.append(['contracts', said, pins[''][:7]])
-        elif repo in GUEST and repo in pins and not pins[repo].startswith(said):
-            out.append([repo, said, pins[repo][:7]])
+                out.append(['contracts', said, pins[''][:7], False])
+            elif dirty:
+                out.append(['contracts', said, pins[''][:7], True])
+        elif repo in GUEST and repo in pins:
+            if not pins[repo].startswith(said):
+                out.append([repo, said, pins[repo][:7], False])
+            elif dirty:
+                out.append([repo, said, pins[repo][:7], True])
     return out
 
 
@@ -801,7 +1005,7 @@ def export(n):
             row.pop()
         return row
     out = {'n': n['n'], 'k': n['k'], 'v': n['v']}
-    for k in ('g', 'l', 'd', 'key', 'f', 'at', 'm', 'a', 'p', 'rest'):
+    for k in ('g', 'l', 'd', 'key', 'f', 'at', 'm', 'a', 'p', 'rest', 'u', 'ub'):
         if n.get(k) not in (None, [], ''):
             out[k] = n[k]
     for key in ('e', 'r'):

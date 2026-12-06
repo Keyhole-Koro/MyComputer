@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>全体の地図</title>
-<meta name="description" content="MyComputer のすべてのコードを、作る道具・中で動くもの・調べる道具から関数まで 1 枚の地図に。箱を押すとその中へ寄り、行数・カーネルのバイト・1 打鍵の命令で大きさを比べる">
+<meta name="description" content="MyComputer を、場所ごとにその中身に合う絵で描いた地図。部屋を押すと中の絵へ入り、行数・カーネルのバイト・1 打鍵の命令で大きさを比べ、いちばん奥はファイルと関数の一覧">
 <style>
 /* ---- Tokens: the map's (viewer.html), so this page looks like the map it belongs to ---- */
 :root {
@@ -82,16 +82,15 @@ footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--tex
 .hint { position: absolute; left: var(--space-3); bottom: var(--space-2); margin: 0; font-size: var(--text-xs); color: var(--text-3); pointer-events: none; }
 .up { position: absolute; right: var(--space-3); top: var(--space-3); }
 .where[hidden] { display: none; }
-.where { position: absolute; right: var(--space-3); bottom: var(--space-3); width: 150px; height: 96px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); cursor: zoom-out; box-shadow: 0 2px 10px rgb(0 0 0 / 0.08); }
-.where rect { fill: color-mix(in srgb, var(--k, var(--l-other)) 18%, var(--surface)); stroke: none; }
-.where rect.here { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 6; }
-@media (max-width: 640px) { .where { width: 104px; } }
+.where { flex: none; width: 84px; height: 54px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); cursor: zoom-out; }
+.where rect.here { fill: color-mix(in srgb, var(--accent) 22%, transparent); stroke: var(--accent); stroke-width: 8; }
+
 
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); min-width: 0; font-size: var(--text-sm); line-height: 1.6; }
 .panel h2 { font-size: var(--text-lg); margin: 0; overflow-wrap: anywhere; }
 .panel .kind { font-size: var(--text-xs); color: var(--text-2); display: flex; align-items: center; gap: 6px; }
 .panel .kind i { width: 10px; height: 10px; border-radius: 2px; background: var(--k, var(--l-other)); }
-.panel .path { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-3); overflow-wrap: anywhere; margin: 2px 0 var(--space-2); }
+.panel .path { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-2); overflow-wrap: anywhere; margin: 2px 0 var(--space-2); }
 .panel p { margin: var(--space-2) 0; }
 .panel h3 { font-size: var(--text-xs); font-weight: 650; color: var(--text-2); margin: var(--space-3) 0 var(--space-1); letter-spacing: 0.02em; }
 .panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
@@ -106,49 +105,60 @@ footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--tex
 .nums dd.share { color: var(--text-3); font-size: var(--text-xs); min-width: 5.5em; }
 .nums .on { font-weight: 700; color: var(--text); }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.panel .go { margin: var(--space-1) 0 var(--space-2); }
 .chips a, .chips span { font-size: var(--text-xs); border: 1px solid var(--border-strong); border-radius: 999px; padding: 0 var(--space-2); text-decoration: none; white-space: nowrap; }
 
-/* ---- what the map draws ---- */
-.frame rect { fill: none; stroke: var(--border-strong); stroke-dasharray: 4 4; }
-.frame text { font: 650 13px var(--font-sans); fill: var(--text-2); }
-.box > rect.card { fill: color-mix(in srgb, var(--k, var(--l-other)) 10%, var(--surface)); stroke: var(--border-strong); }
-.box > rect.stripe { fill: var(--k, var(--l-other)); }
-.box { cursor: pointer; outline: none; }
-.box:hover > rect.card, .box:focus-visible > rect.card { stroke: var(--text-2); }
-.box:focus-visible > rect.card { stroke: var(--accent); stroke-width: 2; }
-.box.sel > rect.card { stroke: var(--accent); stroke-width: 2; }
-.box.leaf > rect.card { fill: color-mix(in srgb, var(--k, var(--l-other)) 16%, var(--surface)); }
-.box.dim { opacity: 0.35; }
-.box text, .bars text { pointer-events: none; }
-.t1 { font: 650 13px var(--font-sans); fill: var(--text); }
-.t1.big { font-size: 15px; }
-.t1.small { font-size: 12px; }
-.t2 { font: 400 11px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
-.t3 { font: 400 11px var(--font-sans); fill: var(--text-3); }
-.tm { font: 600 12px var(--font-mono); fill: var(--text); }
+/* ---- what the pictures are drawn with ---- */
+.scene-bg { fill: var(--surface-2); stroke: var(--border-strong); }
+.mini-bg { fill: var(--surface-2); stroke: var(--border-strong); stroke-width: 6; }
+.frame { fill: none; stroke: var(--border-strong); stroke-dasharray: 4 4; }
+.room > rect.card { fill: color-mix(in srgb, var(--k, var(--l-other)) 10%, var(--surface)); stroke: var(--border-strong); }
+.room > rect.stripe { fill: var(--k, var(--l-other)); }
+.room, .hit, .chip { cursor: pointer; outline: none; }
+.room:hover > rect.card, .room:focus-visible > rect.card { stroke: var(--text-2); }
+.room:focus-visible > rect.card, .room.sel > rect.card { stroke: var(--accent); stroke-width: 2; }
+.room.dim > rect.card { fill: color-mix(in srgb, var(--k, var(--l-other)) 4%, var(--surface)); }
+.room.dim > rect.stripe, .room.dim .meter, .chip.dim > rect { opacity: 0.45; }
+.hit > rect { fill: transparent; stroke: transparent; stroke-width: 2; }
+.hit:hover > rect, .hit:focus-visible > rect { stroke: var(--text-2); stroke-dasharray: 5 4; }
+.hit.sel > rect { stroke: var(--accent); stroke-dasharray: none; }
+.chip > rect { fill: color-mix(in srgb, var(--k, var(--l-other)) 18%, var(--surface)); stroke: color-mix(in srgb, var(--k, var(--l-other)) 45%, var(--border)); }
+.chip:hover > rect, .chip:focus-visible > rect { stroke: var(--text-2); }
+.chip.sel > rect { stroke: var(--accent); stroke-width: 2; }
+.chip.unused > rect { fill: none; stroke-dasharray: 4 3; }
+.room text, .chip text, .pipe text { pointer-events: none; }
+.big { font: 700 16px var(--font-sans); fill: var(--text); }
+.title { font: 650 14px var(--font-sans); fill: var(--text); }
+.label { font: 650 12.5px var(--font-sans); fill: var(--text); }
+.note { font: 400 11px var(--font-sans); fill: var(--text-2); }
+.num { font: 400 11px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
+.caption { font: 500 13px var(--font-sans); fill: var(--text-2); }
+.mono { font: 600 11.5px var(--font-mono); fill: var(--text); }
+.tiny { font: 400 10px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
+.word { font: 700 12px var(--font-mono); fill: var(--text); }
 .meter rect.track { fill: color-mix(in srgb, var(--text-3) 22%, transparent); }
 .meter rect.fill { fill: var(--k, var(--l-other)); }
-.mini rect { fill: color-mix(in srgb, var(--k, var(--l-other)) 30%, var(--surface)); stroke: none; }
-.mini rect.c { fill: color-mix(in srgb, var(--k, var(--l-other)) 14%, var(--surface)); stroke: color-mix(in srgb, var(--k, var(--l-other)) 40%, var(--border)); stroke-width: 0.6; }
-.mini path { fill: none; stroke: var(--text-3); stroke-width: 0.6; opacity: 0.5; }
-.piece > rect { fill: color-mix(in srgb, var(--k, var(--l-other)) 26%, var(--surface)); stroke: var(--surface); }
-.piece.t-type > rect { fill: color-mix(in srgb, var(--k, var(--l-other)) 14%, var(--surface)); }
-.piece.t-data > rect, .piece.t-decl > rect { fill: color-mix(in srgb, var(--text-3) 14%, var(--surface)); }
-.piece.hot > rect { stroke: var(--text-2); }
-.piece.sel > rect { stroke: var(--accent); stroke-width: 2; }
-.piece { cursor: pointer; }
-.piece .mark { fill: var(--accent); }
-.edge { fill: none; stroke: var(--text-3); opacity: 0.45; pointer-events: none; }
-.edge.run { stroke: var(--text); opacity: 0.55; }
-.edge.made { stroke: var(--text-2); opacity: 0.9; stroke-width: 1.6; }
-.edge.lit { stroke: var(--accent); opacity: 0.95; }
-.edge.faint { opacity: 0.1; }
-.ehead { fill: var(--text-3); }
-.elabel { font: 500 11px var(--font-sans); fill: var(--text-2); paint-order: stroke; stroke: var(--surface-2); stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
-.ctx { opacity: var(--ctx); }
-.ctx rect.hole { fill: none; stroke: var(--text-2); stroke-width: 1.5; }
-.ctx .box { cursor: zoom-out; }
-.marks circle { fill: var(--accent); }
+.pipe path { fill: none; stroke: var(--text-2); stroke-width: 1.6; }
+.pipe .head { fill: var(--text-2); stroke: none; }
+.pipe.made path { stroke-width: 1.8; }
+.pipe.flow path { stroke: var(--text); stroke-width: 2; stroke-dasharray: 7 5; }
+.pipe.flow .head { fill: var(--text); }
+.pipe.faint path { stroke: var(--text-3); stroke-width: 1.2; }
+.pipe.faint .head { fill: var(--text-3); }
+.pipe.thick path { stroke-width: 5; stroke-linecap: round; opacity: 0.55; }
+.plabel { font: 500 11px var(--font-sans); fill: var(--text-2); paint-order: stroke; stroke: var(--surface-2); stroke-width: 4px; stroke-linejoin: round; }
+/* parts of pictures: a wire, a bus, a ghost outline, a solid tint, a paper, a screen */
+.wire { fill: none; stroke: var(--text-3); stroke-width: 1.4; }
+.bus { fill: color-mix(in srgb, var(--k, var(--text-3)) 30%, var(--surface)); stroke: none; }
+.ghost { fill: none; stroke: var(--border-strong); stroke-dasharray: 3 4; }
+.tint { fill: color-mix(in srgb, var(--k, var(--l-other)) 16%, var(--surface)); stroke: none; }
+.solid { fill: var(--k, var(--l-other)); stroke: none; }
+.paper { fill: var(--surface); stroke: var(--border-strong); }
+.ink { fill: var(--text-2); stroke: none; }
+.dot { fill: var(--text); stroke: none; }
+.mini text { display: none; }
+.mini .card, .mini .chip > rect, .mini .paper, .mini .scene-bg { stroke-width: 3; }
+.ctx { opacity: var(--ctx); cursor: zoom-out; }
 
 .tip { position: fixed; z-index: 7; pointer-events: none; background: var(--text); color: var(--bg); font-size: var(--text-xs); line-height: 1.6; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); max-width: 360px; }
 .tip b { font-family: var(--font-mono); overflow-wrap: anywhere; }
@@ -170,8 +180,9 @@ footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--tex
 <main>
 <p class="back" id="back" hidden><a id="map-link" href="#">文書マップに戻る</a></p>
 <h1>MyComputer の全体地図</h1>
-<p class="lead" id="lead">作る道具、中で動くもの、調べる道具。箱を押すとその中へ寄り、いちばん奥は関数とコードの行です。</p>
+<p class="lead" id="lead">場所ごとに、その中身に合う絵で描いた MyComputer。部屋を押すと中の絵へ入り、絵の無い所は横にファイルと関数が並ぶ。</p>
 <div class="bar">
+  <svg class="where" id="where" hidden role="button" tabindex="0" aria-label="今いる場所を上の絵の中で見る。押すと 1 段戻る"></svg>
   <nav class="crumbs" id="crumbs" aria-label="今いる所"></nav>
   <div class="measures" id="measures" role="radiogroup" aria-label="大きさに使う数"></div>
   <div class="find">
@@ -184,8 +195,7 @@ footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--tex
     <div class="stage" id="stage">
       <svg id="map" role="group" aria-roledescription="地図"></svg>
       <button class="up" id="up" hidden aria-label="1 段戻る">↑ 戻る</button>
-      <svg class="where" id="where" hidden role="button" tabindex="0" aria-label="今いる箱。押すと 1 段戻る"></svg>
-      <p class="hint" id="hint">箱を押すと中へ。Esc か外側を押すと 1 段戻る</p>
+      <p class="hint" id="hint">部屋を押すと中へ。Esc か外側を押すと 1 段戻る</p>
     </div>
     <div class="legend" id="legend"></div>
   </div>

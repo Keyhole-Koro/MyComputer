@@ -1,7 +1,7 @@
 """Cuts a source file into the pieces the map shows inside it: functions, types, data and the rest.
 
 Every line belongs to exactly one piece, so the lines of a file's pieces add up to the file's. A piece is
-[name, kind, first line, number of lines]: kind is fn (a function or method), decl (a function declared without
+[name, kind, first line, number of lines]; a Rust block under #[cfg(test)] is the tests and is not counted. Kind is fn (a function or method), decl (a function declared without
 its body, like a C prototype), type (struct, enum, class, impl header and the like), data (a global, a table, a
 constant) or rest (imports, comments, blank lines between).
 The cutting reads the text the way the languages nest it (braces, indentation, labels), not the way their
@@ -139,6 +139,9 @@ def statement_kind(text):
     m = re.match(r'^(' + WORD + r')\s+has\s+(?:many|one|an?)\s+(' + WORD + r')\s+as\s+(' + WORD + r')(?:\s*/\s*(' + WORD + r'))?', flat)
     if m:   # a model's relation: X has many Y as a / b
         return f'{m.group(1)}.{m.group(3)}', 'data'
+    m = re.match(r'^(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?(' + WORD + r')\s*:', flat)
+    if m:   # Rust: const NAME: T = …
+        return m.group(1), 'data'
     before = flat.split('=', 1)[0]
     before = re.sub(r'\[[^\]]*\]', '', before)
     if '(' in before and not re.search(r'\bfn\s*\(', before):
@@ -158,9 +161,12 @@ def brace_pieces(lines, js=False, start=0, end=None, prefix='', depth_names=True
     while i < end:
         code = strip_code(lines[i], state)
         if not code.strip() or code.lstrip().startswith('#') and not js:
+            if re.match(r'^\s*#\[cfg\(test\)\]', code):
+                state['test'] = True
             pieces.append([None, 'rest', i, 1])
             i += 1
             continue
+        test, state['test'] = state.get('test', False), False
         if re.match(r'^\s*(?:import\b|export\s*[{*]|use\s|namespace\b|package\b|from\s|module\s|require\b|#)', code) and not re.search(r'\b(fn|function|class|impl)\b', code):
             j = i
             while j + 1 < end and not re.search(r';\s*$', code) and not re.search(r'\bfrom\s*["\'`][^"\'`]*["\'`]', lines[j]):
@@ -196,6 +202,10 @@ def brace_pieces(lines, js=False, start=0, end=None, prefix='', depth_names=True
             j += 1
         j = min(j, end - 1)
         text = ' '.join(head)
+        if test:   # #[cfg(test)] mod tests { … }
+            pieces.append([None, 'test', first, j - first + 1])
+            i = j + 1
+            continue
         if opened:
             name, kind, word = signature_name(text + '{')
             tail = re.search(r'\}\s*(' + WORD + r')\s*(?:\[[^\]]*\])?\s*[;,=]', strip_code(lines[j], {}) if j < len(lines) else '')
@@ -278,8 +288,8 @@ def asm_pieces(lines):
         if m:
             cur = [m.group(1), 'fn', i, 1]
             pieces.append(cur)
-        elif cur is not None and not re.match(r'^\s*(import|;|//)', s):
-            cur[3] += 1
+        elif cur is not None and not re.match(r'^\s*import\b', s):
+            cur[3] += 1   # up to the next label, comments and blank lines included, so a link reaches its last line
         else:
             pieces.append([None, 'rest', i, 1])
     return pieces
@@ -349,11 +359,13 @@ def pieces_of(suffix, text):
         raw = html_pieces(lines)
     else:
         raw = [[None, 'rest', 0, len(lines)]]
-    named, rest = [], 0
+    named, rest, test = [], 0, 0
     for name, k, first, count in raw:
-        if k == 'rest' or not name:
+        if k == 'test':
+            test += count
+        elif k == 'rest' or not name:
             rest += count
         else:
             named.append([name, k, first + 1, count])
-    assert sum(p[3] for p in named) + rest == len(lines), (suffix, sum(p[3] for p in named), rest, len(lines))
-    return named, rest, len(lines)
+    assert sum(p[3] for p in named) + rest + test == len(lines), (suffix, sum(p[3] for p in named), rest, test, len(lines))
+    return named, rest, len(lines) - test
