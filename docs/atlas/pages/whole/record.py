@@ -1,0 +1,816 @@
+#!/usr/bin/env python3
+"""Records what MyComputer is made of, for the page 全体の地図 (page/whole).
+
+Every repository at the commit the root pins (the root itself at HEAD), so changes not committed yet stay out, cut
+into its folders, its files and the pieces inside each file (functions, types, data: segments.py), with:
+
+- the lines of each, tests and documents left out;
+- which file imports which: MyLang and assembly `import … from`, C `#include "…"`, Rust `use crate::` and `mod`,
+  Python and JavaScript imports, Java `import`;
+- which function calls which function of its own file, by name;
+- the map's nodes (docs/atlas) at the code they name, and the flows that pass them;
+- from the kernel page's recording (kernel/data/image.json), the bytes each function and each piece of data takes
+  in kernel_linked.mbin;
+- from the paint page's recording (paint/data/calls.json), the instructions each function ran while one key was
+  typed into the Editor, and which function called which.
+
+    python3 docs/atlas/pages/whole/record.py
+
+Writes data/whole.json. The two recordings are read as they are (make atlas-pages records them again); the page
+says which commit each came from and how much of it no longer finds its code.
+"""
+import datetime
+import json
+import re
+import subprocess
+import sys
+from collections import defaultdict
+from pathlib import Path, PurePosixPath
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[3]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT / 'tools' / 'MyAtlas'))
+from segments import KIND, pieces_of  # noqa: E402
+
+OUT = HERE / 'data' / 'whole.json'
+IMAGE = HERE.parent / 'kernel' / 'data' / 'image.json'
+CALLS = HERE.parent / 'paint' / 'data' / 'calls.json'
+
+# What the map's first view is made of. Each part: key, name, group (make / run / see), layer (the map's colours,
+# for what runs in the machine), one line on what it is, and the paths it takes: (path, the name its folder gets
+# when the part takes more than one). A file goes to the part with the longest path that holds it.
+PARTS = [
+    ('mlc', 'MyLangCompiler', 'make', None, 'MyLang のコンパイラ mlc。.mln を読み、アセンブリ（.masm）を書く',
+     [('toolchain/MyLangCompiler', None)]),
+    ('myas', 'MyAssembler', 'make', None, 'アセンブラ myas。.masm を機械語のオブジェクトにする',
+     [('toolchain/MyAssembler', None)]),
+    ('ld', 'MyLinker', 'make', None, 'リンカ mllinker。オブジェクトをつないで .mbin にする',
+     [('toolchain/MyLinker', None)]),
+    ('build', '組み立て', 'make', None, 'make build の中身：道具で .mbin を作り、ディスクイメージ（mkfs）に詰めて myemu で起動する',
+     [('Makefile', 'make'), ('qa/runners', 'ビルドと起動'), ('tools/mkfs.py', 'ディスク'), ('tools/gen_font.py', 'フォント'),
+      ('tools/gen_icons.py', 'アイコン'), ('tools/project_paths.py', 'パス'), ('tools/readme_media.py', 'README')]),
+    ('test', 'テスト', 'make', None, 'テストを走らせる mytest（Java）と、テストのビルドにだけ入る土台',
+     [('toolchain/MyLangTester', 'mytest'), ('toolchain/MyLangTestKit', 'MyLangTestKit')]),
+    ('apps', 'アプリ', 'run', 'app', 'デスクトップのアプリ（Editor・Files・Tasks・Terminal）と、シェルから動かすコマンド',
+     [('system/MyOS/src/apps', 'デスクトップのアプリ'), ('system/MyOS/user/apps', 'コマンド'),
+      ('system/MyOS/user/lib', 'コマンドの土台')]),
+    ('sdk', 'MyAppFramework', 'run', 'lib', 'アプリがリンクする SDK。画面の要求を OS_CALL にして OS へ送る',
+     [('system/MyAppFramework', None)]),
+    ('os', 'MyOS', 'run', 'os', 'OS のサービス：画面と DOM、ファイル、プロセス、シェル、アプリとの要求のやりとり',
+     [('system/MyOS', None)]),
+    ('kernel', 'MyKernel', 'run', 'kernel', 'カーネル：スレッドとスケジューラ、メモリとページ表、割り込み、装置',
+     [('system/MyKernel', None)]),
+    ('std', 'MyStdLib', 'run', 'lib', '標準ライブラリ：入れ物、文字列、Option と Result。どの層にもリンクされる',
+     [('toolchain/MyStdLib', None)]),
+    ('contracts', '決まり', 'run', 'contract', 'アプリ・OS・カーネルのあいだで渡す型と番号（contracts）',
+     [('contracts', None)]),
+    ('firmware', 'MyFirmware', 'run', 'emu', '電源を入れると ROM から動き、カーネルを SSD から RAM へ読んで飛ぶ',
+     [('system/MyFirmware', None)]),
+    ('machine', '機械', 'run', 'emu', 'CPU と装置。Rust のエミュレータ myemu と、Verilog の cpu.v の 2 つ',
+     [('runtime/MyEmulator', 'MyEmulator（Rust）'), ('hardware/verilator', 'cpu.v（Verilog）')]),
+    ('atlas', 'MyAtlas', 'see', None, 'この地図と文書マップを作る道具。コードと記録に照らして確かめる',
+     [('tools/MyAtlas', None)]),
+    ('profiler', 'MyProfiler', 'see', None, 'エミュレータの記録を読み、命令がどこで使われたかを数える',
+     [('tools/MyProfiler', None)]),
+    ('lsp', 'エディタの支え', 'see', None, 'MyLang の言語サーバ、VS Code 拡張、文法から作る構文エンジン',
+     [('tools/MyLangServerProtocol', '言語サーバ'), ('tools/vscode-mylang', 'VS Code 拡張'),
+      ('toolchain/MySyntaxEngine', 'MySyntaxEngine')]),
+]
+
+# The hand-drawn pages, and where in the map each explains something.
+PAGES = [
+    ('page/compiler', 'compiler.html', ['toolchain/MyLangCompiler', 'toolchain/MyAssembler']),
+    ('page/boot', 'boot.html', ['system/MyFirmware', 'system/MyOS/src/boot']),
+    ('page/kernel', 'kernel.html', ['system/MyKernel', 'system/MyOS']),
+    ('page/memory', 'memory.html', ['system/MyKernel/src/mm']),
+    ('page/cpu-time', 'cpu-time.html', ['system/MyKernel/src/kernel/scheduler.unsafe.mln', 'system/MyOS/src/proc/stats.unsafe.mln']),
+    ('page/disk', 'disk.html', ['system/MyOS/src/fs', 'tools/mkfs.py']),
+    ('page/screen', 'screen.html', ['system/MyOS/src/ui/dom']),
+    ('page/paint', 'paint.html', ['system/MyOS/src/ui/dom/dom_render.mln', 'system/MyOS/src/ui/compositor.unsafe.mln']),
+    ('page/glyphs', 'glyphs.html', ['system/MyOS/src/ui/graphics.unsafe.mln', 'system/MyOS/src/ui/font_sans.mln']),
+]
+# Pages outside the set, by their address.
+ELSEWHERE = [
+    ('回路の図', 'https://artifacts.keyhole.work/a/gn07d3cztncc22a3', '機械の図と、cpu.v を Verilator で動かした記録',
+     ['hardware/verilator']),
+]
+FILMS = {'ui': '../film/ui.html', 'key': '../film/key.html', 'cpu': '../film/cpu.html'}
+
+SKIP_DIRS = {'tests', 'test', 'docs', 'doc', 'examples', 'example', 'lab', 'bench', 'benches', 'fixtures',
+             'node_modules', 'vendor', 'third_party', '.github', 'qa', 'build', 'issues', 'obj_dir', '__pycache__',
+             'testdata', 'golden', 'samples'}
+TEST_FILE = re.compile(r'(\.test\.mln$|^test_.*\.py$|_test\.py$|_tests?\.rs$|^tests?\.rs$|Test\.java$|\.spec\.[jt]s$|\.test\.[jt]s$)')
+CODE = set(KIND) | {'.sh'}
+KEEP = ('qa/runners/',)   # what make build and make run use, inside the folder of tests
+
+
+def git(repo, *args, data=None, text=True):
+    return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, input=data, text=text).stdout
+
+
+def github(url):
+    m = re.search(r'github\.com[:/]([^/]+)/([^/.]+?)(?:\.git)?$', url.strip())
+    return f'https://github.com/{m.group(1)}/{m.group(2)}' if m else None
+
+
+def repositories():
+    """(path in the root, commit, url) for the root at HEAD and each submodule at the commit HEAD pins."""
+    head = git(ROOT, 'rev-parse', 'HEAD').strip()
+    out = [('', head, github(git(ROOT, 'remote', 'get-url', 'origin')))]
+    for line in git(ROOT, 'ls-tree', '-r', head).splitlines():
+        meta, path = line.split('\t', 1)
+        _mode, kind, sha = meta.split()
+        if kind != 'commit':
+            continue
+        repo = ROOT / path
+        if not (repo / '.git').exists():
+            print(f'  {path}: no checkout here, left out', file=sys.stderr)
+            continue
+        if subprocess.run(['git', '-C', str(repo), 'cat-file', '-e', f'{sha}^{{commit}}'], capture_output=True).returncode:
+            print(f'  {path}: {sha[:7]} is not in its checkout, left out', file=sys.stderr)
+            continue
+        try:
+            url = github(git(repo, 'remote', 'get-url', 'origin'))
+        except subprocess.CalledProcessError:
+            url = None
+        out.append((path, sha, url))
+    return out
+
+
+def wanted(rel):
+    parts = PurePosixPath(rel).parts
+    if any(p in SKIP_DIRS for p in parts[:-1]) and not rel.startswith(KEEP):
+        return False
+    name = parts[-1]
+    if TEST_FILE.search(name):
+        return False
+    suffix = PurePosixPath(name).suffix
+    return suffix in CODE or name == 'Makefile'
+
+
+def read_files(repos):
+    """Every code file: (repo index, path in the repo, path in the root, text)."""
+    files = []
+    for ri, (path, sha, _url) in enumerate(repos):
+        repo = ROOT / path if path else ROOT
+        blobs = []
+        for line in git(repo, 'ls-tree', '-r', sha).splitlines():
+            meta, rel = line.split('\t', 1)
+            _mode, kind, blob = meta.split()
+            if kind == 'blob' and wanted(rel):
+                blobs.append((blob, rel))
+        if not blobs:
+            continue
+        raw = subprocess.run(['git', '-C', str(repo), 'cat-file', '--batch'], check=True, capture_output=True,
+                             input=''.join(f'{b}\n' for b, _ in blobs).encode()).stdout
+        at = 0
+        for blob, rel in blobs:
+            end = raw.index(b'\n', at)
+            size = int(raw[at:end].split()[2])
+            body = raw[end + 1:end + 1 + size]
+            at = end + 1 + size + 1
+            if b'\0' in body[:4096]:
+                continue
+            files.append({'repo': ri, 'rel': rel, 'path': f'{path}/{rel}' if path else rel,
+                          'text': body.decode('utf-8', errors='replace')})
+    return files
+
+
+# ---- the tree ----
+
+def node(name, kind, **kw):
+    n = {'n': name, 'k': kind, 'c': [], 'v': [0, 0, 0], 'parent': None}
+    n.update(kw)
+    return n
+
+
+def add(parent, child):
+    child['parent'] = parent
+    child['i'] = len(parent['c'])
+    parent['c'].append(child)
+    return child
+
+
+def part_of(path):
+    best, plen = None, -1
+    for p in PARTS:
+        for prefix, label in p[5]:
+            if (path == prefix or path.startswith(prefix + '/')) and len(prefix) > plen:
+                best, plen = (p, prefix, label), len(prefix)
+    return best
+
+
+def merge_data(named):
+    """Runs of three or more pieces of data, or of declarations, with nothing else named between them become one."""
+    out, run = [], []
+
+    def flush():
+        if len(run) >= 3:
+            first, last = run[0], run[-1]
+            out.append([f'{first[0]} ほか {len(run) - 1}', run[0][1], first[2], last[2] + last[3] - first[2],
+                        [[x[0], x[2]] for x in run]])
+        else:
+            out.extend(run)
+        run.clear()
+
+    for p in named:
+        if p[1] in ('data', 'decl') and run and run[-1][1] == p[1]:
+            run.append(p)
+        elif p[1] in ('data', 'decl'):
+            flush()
+            run.append(p)
+        else:
+            flush()
+            out.append(p)
+    flush()
+    return out
+
+
+def build_tree(files):
+    root = node('MyComputer', 'root')
+    parts = {}
+    for key, name, group, layer, desc, prefixes in PARTS:
+        parts[key] = add(root, node(name, 'part', key=key, g=group, l=layer, d=desc))
+    by_path, unplaced = {}, []
+    for f in files:
+        found = part_of(f['path'])
+        if not found:
+            unplaced.append(f['path'])
+            continue
+        (key, _name, _g, _l, _d, prefixes), prefix, label = found
+        at = parts[key]
+        if len(prefixes) > 1:
+            sub = next((c for c in at['c'] if c['k'] == 'dir' and c.get('base') == prefix), None)
+            at = sub or add(at, node(label, 'dir', base=prefix))
+        rel = f['path'][len(prefix) + 1:] if f['path'] != prefix else PurePosixPath(prefix).name
+        segs = list(PurePosixPath(rel).parts)
+        if len(segs) > 1 and segs[0] == 'src':
+            segs = segs[1:]
+        for s in segs[:-1]:
+            nxt = next((c for c in at['c'] if c['k'] == 'dir' and c['n'] == s), None)
+            at = nxt or add(at, node(s, 'dir'))
+        named, rest, total = pieces_of(PurePosixPath(f['path']).suffix if PurePosixPath(f['path']).suffix else '', f['text'])
+        fn = add(at, node(segs[-1], 'file', f=[f['repo'], f['rel']], rest=rest, path=f['path']))
+        fn['v'][0] = total
+        for p in merge_data(named):
+            piece = add(fn, node(p[0], p[1], at=p[2]))
+            piece['v'][0] = p[3]
+            if len(p) > 4:
+                piece['m'] = p[4]
+            del piece['c']
+        by_path[f['path']] = fn
+    return root, by_path, unplaced
+
+
+def collapse(n):
+    """A folder that holds only one folder takes its name along: a/b."""
+    if 'c' not in n:
+        return
+    for c in n['c']:
+        collapse(c)
+    if n['k'] == 'dir':
+        while len(n['c']) == 1 and n['c'][0]['k'] == 'dir':
+            only = n['c'][0]
+            n['n'] = f"{n['n']}/{only['n']}"
+            n['c'] = only['c']
+            for i, c in enumerate(n['c']):
+                c['parent'], c['i'] = n, i
+    if n['k'] == 'part' and len(n['c']) == 1 and n['c'][0]['k'] == 'dir':
+        only = n['c'][0]
+        n['c'] = only['c']
+        for i, c in enumerate(n['c']):
+            c['parent'], c['i'] = n, i
+
+
+# ---- imports ----
+
+ALIASES = {}
+for line in (ROOT / 'mylang.toml').read_text(encoding='utf-8').splitlines():
+    m = re.match(r'\s*"(@\w+)"\s*=\s*"([^"]+)"', line)
+    if m:
+        ALIASES[m.group(1)] = m.group(2).rstrip('/')
+MLN_VARIANTS = ('', '.unsafe', '.model', '.contract', '.dom')
+
+
+def norm(p):
+    out = []
+    for s in PurePosixPath(p).parts:
+        if s == '..':
+            if out:
+                out.pop()
+        elif s != '.':
+            out.append(s)
+    return '/'.join(out)
+
+
+def resolve_mln(spec, here, known):
+    if spec.startswith('@'):
+        alias, _, rest = spec.partition('/')
+        if alias not in ALIASES:
+            return None
+        base = f'{ALIASES[alias]}/{rest}'
+    else:
+        base = norm(f'{PurePosixPath(here).parent}/{spec}')
+    stem = base[:-4] if base.endswith('.mln') else base
+    for v in MLN_VARIANTS:
+        if f'{stem}{v}.mln' in known:
+            return f'{stem}{v}.mln'
+    if base.endswith('.masm') and base in known:
+        return base
+    return None
+
+
+def imports_of(f, known, by_repo_name):
+    """The files f imports, as paths in the root, and how many import lines it has that point at nothing here."""
+    path, text, suffix = f['path'], f['text'], PurePosixPath(f['path']).suffix
+    here = PurePosixPath(path)
+    repo_path = path[:-len(f['rel'])].rstrip('/')
+    found, lost = [], 0
+    if suffix in ('.mln', '.masm'):
+        for spec in re.findall(r'^\s*import\b[^"\n]*"([^"]+)"', text, re.M):
+            r = resolve_mln(spec, path, known)
+            found.append(r) if r else None
+            lost += r is None
+    elif suffix in ('.c', '.h', '.cpp', '.hpp'):
+        for spec in re.findall(r'^\s*#\s*include\s*"([^"]+)"', text, re.M):
+            cands = [norm(f'{here.parent}/{spec}')]
+            cands += [norm(f'{repo_path}/{d}/{spec}' if repo_path else f'{d}/{spec}') for d in ('', 'inc', 'include', 'src', 'inc/mylang')]
+            r = next((c for c in cands if c in known), None)
+            if not r:
+                same = by_repo_name.get((repo_path, PurePosixPath(spec).name), [])
+                r = same[0] if len(same) == 1 else None
+            if not r:
+                # a header another repository keeps, found through the include path (ObjectFormat.h, say)
+                anywhere = [p for (_rp, name), ps in by_repo_name.items() if name == PurePosixPath(spec).name for p in ps if p.endswith(spec)]
+                r = anywhere[0] if len(anywhere) == 1 else None
+            found.append(r) if r else None
+            lost += r is None
+    elif suffix == '.rs':
+        crate = f'{repo_path}/src' if repo_path else 'src'
+        mod_dir = here.parent if here.name in ('mod.rs', 'lib.rs', 'main.rs') else here.parent / here.stem
+        for name in re.findall(r'^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;', text, re.M):
+            r = next((c for c in (f'{mod_dir}/{name}.rs', f'{mod_dir}/{name}/mod.rs') if c in known), None)
+            found.append(r) if r else None
+        for use in re.findall(r'\buse\s+((?:crate|super)(?:::\w+)+)', text):
+            segs = use.split('::')
+            base = crate if segs[0] == 'crate' else str(here.parent.parent if here.name == 'mod.rs' else here.parent)
+            segs = segs[1:]
+            r = None
+            for k in range(len(segs), 0, -1):
+                stem = f"{base}/{'/'.join(segs[:k])}"
+                r = next((c for c in (f'{stem}.rs', f'{stem}/mod.rs') if c in known), None)
+                if r:
+                    break
+            if r and r != path:
+                found.append(r)
+    elif suffix == '.py':
+        pkg = here.parent
+        pairs = re.findall(r'^\s*from\s+([.\w]+)\s+import\s+([\w, ()]+)', text, re.M)
+        pairs += [(c, '') for c in re.findall(r'^\s*import\s+([\w.]+)', text, re.M)]
+        for frm, imp in pairs:
+            dots = len(frm) - len(frm.lstrip('.'))
+            mod = frm.lstrip('.')
+            bases = []
+            if dots:
+                b = pkg
+                for _ in range(dots - 1):
+                    b = b.parent
+                bases.append(str(b))
+            else:
+                bases += [repo_path or '.', str(pkg)]
+            r = None
+            for b in bases:
+                stem = norm(f"{b}/{mod.replace('.', '/')}") if mod else norm(b)
+                names = [x.strip() for x in imp.replace('(', '').replace(')', '').split(',') if x.strip()] if imp else []
+                cands = [f'{stem}/{n}.py' for n in names] + [f'{stem}.py', f'{stem}/__init__.py']
+                r = next((c for c in cands if c in known), None)
+                if r:
+                    break
+            if r and r != path:
+                found.append(r)
+    elif suffix in ('.js', '.mjs', '.ts'):
+        for spec in re.findall(r'''(?:from\s*|require\(\s*|import\s*\(?\s*)['"](\.[^'"]+)['"]''', text):
+            base = norm(f'{here.parent}/{spec}')
+            r = next((c for c in (base, base + '.js', base + '.mjs', base + '.ts', base + '/index.js') if c in known), None)
+            found.append(r) if r else None
+            lost += r is None
+    elif suffix == '.java':
+        for spec in re.findall(r'^\s*import\s+(?:static\s+)?([\w.]+)\s*;', text, re.M):
+            tail = spec.replace('.', '/') + '.java'
+            same = [p for p in by_repo_name.get((repo_path, tail.rsplit('/', 1)[-1]), []) if p.endswith(tail)]
+            if same:
+                found.append(same[0])
+    return [x for x in found if x and x != path], lost
+
+
+# ---- calls inside a file ----
+
+def same_file_calls(fn):
+    """[caller index, callee index] for each function in the file that names another one followed by (."""
+    lines = fn['_text'].split('\n')
+    names = defaultdict(list)
+    for p in fn['c']:
+        if p['k'] == 'fn':
+            names[p['n'].rsplit('.', 1)[-1]].append(p['i'])
+    out = set()
+    for p in fn['c']:
+        if p['k'] != 'fn':
+            continue
+        body = '\n'.join(lines[p['at']:p['at'] - 1 + p['v'][0]])  # without the first line, which names itself
+        body = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|#[^\n]*', ' ', body, flags=re.S)
+        for word in set(re.findall(r'(?<![\w.])([A-Za-z_]\w*)\s*\(', body)):
+            for j in names.get(word, []):
+                if j != p['i']:
+                    out.add((p['i'], j))
+    return sorted(out)
+
+
+# ---- edges: each pair goes to the deepest box that holds both ends ----
+
+def lineage(n):
+    out = []
+    while n is not None:
+        out.append(n)
+        n = n['parent']
+    return out[::-1]
+
+
+def place_edge(a, b, key, *weights):
+    if a is b:
+        return
+    pa, pb = lineage(a), lineage(b)
+    k = 0
+    while k < min(len(pa), len(pb)) and pa[k] is pb[k]:
+        k += 1
+    if k == 0 or k >= len(pa) or k >= len(pb):
+        return  # one holds the other
+    holder, x, y = pa[k - 1], pa[k], pb[k]
+    edges = holder.setdefault(key, {})
+    cur = edges.setdefault((x['i'], y['i']), [0] * len(weights))
+    for i, w in enumerate(weights):
+        cur[i] += w
+
+
+# ---- the recordings ----
+
+def find_piece(fnode, name):
+    """The piece of file fnode that a recording's name means: ns.fn, Type.method or a bare name."""
+    if fnode is None:
+        return None
+    tail = name.rsplit('.', 1)[-1]
+    best = None
+    for p in fnode['c']:
+        if p['n'] == name:
+            return p
+        if p['k'] == 'fn' and (p['n'] == tail or p['n'].endswith('.' + tail)) and best is None:
+            best = p
+        if p.get('m') and any(m[0] == tail for m in p['m']) and best is None:
+            best = p
+        if p['k'] in ('data', 'type') and p['n'] == tail and best is None:
+            best = p
+    if best is None and '.' in name:
+        # a method the compiler made for a type or a model's entity: the type's own piece
+        head = name.split('.')[0]
+        best = next((p for p in fnode['c'] if p['k'] == 'type' and p['n'] == head), None)
+    return best
+
+
+def main():
+    repos = repositories()
+    files = read_files(repos)
+    known = {f['path'] for f in files}
+    by_repo_name = defaultdict(list)
+    for f in files:
+        repo_path = f['path'][:-len(f['rel'])].rstrip('/')
+        by_repo_name[(repo_path, PurePosixPath(f['rel']).name)].append(f['path'])
+    root, by_path, unplaced = build_tree(files)
+    collapse(root)
+    text_of = {f['path']: f['text'] for f in files}
+    for p, fn in by_path.items():
+        fn['_text'] = text_of[p]
+
+    # namespaces and type names, for the recordings' names
+    ns_files, type_files, stem_files = defaultdict(list), defaultdict(list), defaultdict(list)
+    for p, fn in by_path.items():
+        m = re.search(r'^\s*namespace\s+(\w+)\s*;', fn['_text'], re.M)
+        if m:
+            ns_files[m.group(1)].append(fn)
+        stem = re.sub(r'(\.(unsafe|model|contract|dom))?\.mln$', '', PurePosixPath(p).name)
+        if p.endswith('.mln') and (not m or m.group(1) != stem):
+            stem_files[stem].append(fn)
+        for c in fn['c']:
+            if c['k'] == 'type':
+                type_files[c['n']].append(fn)
+
+    # imports between files
+    lost_imports = defaultdict(int)
+    for f in files:
+        targets, lost = imports_of(f, known, by_repo_name)
+        lost_imports[f['path'].split('/')[0] if '/' in f['path'] else '.'] += lost
+        a = by_path.get(f['path'])
+        for t in targets:
+            b = by_path.get(t)
+            if a is not None and b is not None:
+                place_edge(a, b, 'e', 1)
+
+    # calls inside each file
+    for fn in by_path.values():
+        for i, j in same_file_calls(fn):
+            place_edge(fn['c'][i], fn['c'][j], 'e', 1)
+
+    # bytes in kernel_linked.mbin
+    image = json.loads(IMAGE.read_text(encoding='utf-8'))
+    b_total = b_lost = 0
+    b_missing = defaultdict(int)
+    for entry in image['files']:
+        fnode = by_path.get(entry['path'])
+        if fnode is None and entry['path'] == '(アセンブリ)':
+            fnode = None
+        for name, size in entry['functions']:
+            b_total += size
+            target = find_piece(fnode, name) if fnode else None
+            if target is None and fnode is None:
+                # assembly: the label is in some .masm file
+                target = next((p for f2 in by_path.values() if f2['path'].endswith('.masm') for p in f2['c'] if p['n'] == name), None)
+            if target is None and fnode is not None:
+                fnode['_extra_b'] = fnode.get('_extra_b', 0) + size
+                continue
+            if target is None:
+                b_lost += size
+                b_missing[entry['path']] += size
+                continue
+            target['v'][1] += size
+    for name, module, layer, size in image['pieces']:
+        b_total += size
+        owners = ns_files.get(module, []) or stem_files.get(module, [])
+        target = None
+        for f2 in owners:
+            target = find_piece(f2, name)
+            if target:
+                break
+        if target is None and len(owners) == 1:
+            owners[0]['_extra_b'] = owners[0].get('_extra_b', 0) + size
+            continue
+        if target is None:
+            b_lost += size
+            b_missing[f'{module}.{name}'] += size
+            continue
+        target['v'][1] += size
+
+    # instructions while one key was typed
+    calls = json.loads(CALLS.read_text(encoding='utf-8'))
+    i_total, i_lost, i_folded = calls['tree']['v'], 0, 0
+    i_missing = defaultdict(int)
+    cache = {}
+    named = defaultdict(list)     # a piece's own name, such as Editor.retitle, across all files
+    owners_of = defaultdict(set)  # the files with pieces Type.something, by Type
+    for f2 in by_path.values():
+        for c in f2['c']:
+            named[c['n']].append(c)
+            if '.' in c['n']:
+                owners_of[c['n'].split('.')[0]].add(f2['path'])
+
+    def piece_for(name):
+        if name in cache:
+            return cache[name]
+        generic = re.match(r'__mlg_s_\d+_([A-Za-z]\w*?)_(?:[a-z]\d+_?)*.*?__(\w+)$', name)
+        if generic:   # a generic made for one type, Text<48>.append: the generic's own method
+            cache[name] = piece_for(f'{generic.group(1)}.{generic.group(2)}')
+            return cache[name]
+        found = None
+        head, _, tail = name.partition('.')
+        if len(named.get(name, [])) == 1:
+            cache[name] = found = named[name][0]
+            return found
+        if tail:
+            for f2 in ns_files.get(head, []) + type_files.get(head, []):
+                found = find_piece(f2, name if f2 in type_files.get(head, []) else tail)
+                if found:
+                    break
+        if found is None:
+            found = next((p for f2 in by_path.values() if f2['path'].endswith('.masm') for p in f2['c'] if p['n'] == name), None)
+        if found is None and head.endswith('_Iter'):
+            # a model relation's iterator, node_children_Iter: the relation Node … as children
+            want = head[:-5]
+            found = next((p for f2 in by_path.values() if f2['path'].endswith('.model.mln') for p in f2['c']
+                          if p['k'] == 'data' and '.' in p['n'] and
+                          f"{p['n'].split('.')[0].lower()}_{p['n'].split('.')[1]}" == want), None)
+        if found is None and tail:
+            owners = ns_files.get(head, []) or stem_files.get(head, []) or type_files.get(head, []) or \
+                [by_path[p2] for p2 in owners_of.get(head, ())]
+            if len(owners) == 1:
+                found = owners[0]   # code the compiler made from that file (a model's accessors, a view's update)
+        cache[name] = found
+        return found
+
+    def walk(n, caller):
+        nonlocal i_lost, i_folded
+        if n.get('rest'):
+            i_folded += n.get('s', 0)   # the recording folded calls too small to name into 「ほか」
+            return
+        here = piece_for(n['n'])
+        if here is not None and here['k'] == 'file':
+            here['_extra_i'] = here.get('_extra_i', 0) + n.get('s', 0)
+        elif here is not None:
+            here['v'][2] += n.get('s', 0)
+        if here is not None:
+            if caller is not None and caller is not here:
+                place_edge(caller, here, 'r', n.get('v', 0), n.get('k') or 1)
+        else:
+            i_lost += n.get('s', 0)
+            if n.get('s', 0):
+                i_missing[n['n']] += n.get('s', 0)
+        for c in n.get('c', []):
+            walk(c, here if here is not None else caller)
+
+    for c in calls['tree']['c']:
+        walk(c, None)
+
+    # the map's nodes and flows
+    from myatlas.check import load
+    from myatlas.project import Project, Report
+    rep = Report()
+    _index, _layers, anodes, flows, papers = load(Project(ROOT), rep)
+    atlas, flow_list = {}, []
+    for f in list(flows) + list(papers.values()):
+        ids = {b.get('node') for b in f.get('boxes', [])} | {s.get('ref') for s in f.get('steps', [])}
+        ids.discard(None)
+        film = FILMS.get(f['id'])
+        flow_list.append({'id': f['id'], 'tab': f.get('tab'), 'title': f.get('title') or f.get('tab'), 'film': film,
+                          'paper': f['id'] in papers, 'nodes': sorted(ids)})
+    a_placed = 0
+    for nid, an in anodes.items():
+        code = an.get('code')
+        atlas[nid] = [an.get('title', ''), an.get('layer', ''), an.get('kind', ''), re.sub(r'\[\[([^\]]+)\]\]', r'\1', an.get('text', '') or '')[:240]]
+        if not code:
+            continue
+        fnode = by_path.get(code[0])
+        if fnode is None:
+            continue
+        target = find_piece(fnode, code[1]) if len(code) > 1 and code[1] else None
+        (target or fnode).setdefault('a', []).append(nid)
+        a_placed += 1
+
+    # pages
+    pages = []
+    titles = {}
+    for folder in sorted((HERE.parent).iterdir()):
+        if (folder / 'page.html').is_file():
+            m = re.search(r'<title>(.*?)</title>', (folder / 'page.html').read_text(encoding='utf-8'), re.S)
+            d = re.search(r'<meta\s+name="description"\s+content="([^"]*)"', (folder / 'page.html').read_text(encoding='utf-8'))
+            titles[f'page/{folder.name}'] = (m.group(1).strip() if m else folder.name, d.group(1) if d else '')
+    for key, href, paths in PAGES:
+        if key not in titles:
+            print(f'  page {key} is not here, left out', file=sys.stderr)
+            continue
+        pages.append({'key': key, 'title': titles[key][0], 'desc': titles[key][1], 'href': href})
+        for p in paths:
+            target = by_path.get(p) or next((n for n in all_nodes(root) if n.get('base') == p), None) or part_at(root, p) or dir_node(root, p)
+            if target is None:
+                print(f'  page {key}: {p} is not in the map', file=sys.stderr)
+                continue
+            target.setdefault('p', []).append(len(pages) - 1)
+    for title, href, desc, paths in ELSEWHERE:
+        pages.append({'key': None, 'title': title, 'desc': desc, 'href': href})
+        for p in paths:
+            target = dir_node(root, p)
+            if target is not None:
+                target.setdefault('p', []).append(len(pages) - 1)
+
+    # sums
+    def total(n):
+        if 'c' not in n:
+            return n['v']
+        if n['k'] == 'file':
+            n['v'][1] = sum(c['v'][1] for c in n['c']) + n.pop('_extra_b', 0)
+            n['v'][2] = sum(c['v'][2] for c in n['c']) + n.pop('_extra_i', 0)
+            return n['v']
+        n['v'] = [0, 0, 0]
+        for c in n['c']:
+            v = total(c)
+            for k in range(3):
+                n['v'][k] += v[k]
+        return n['v']
+    total(root)
+
+    data = {
+        'title': '全体の地図',
+        'date': datetime.datetime.now().astimezone().isoformat(timespec='seconds'),
+        'sources': {(p or 'MyComputer'): sha[:7] for p, sha, _u in repos},
+        'repos': [{'path': p, 'sha': sha, 'url': u} for p, sha, u in repos],
+        'measures': {
+            'bytes': {'title': f"{image.get('image', 'kernel_linked.mbin')} の中身", 'sources': dict(image.get('sources') or {}),
+                      'total': b_total, 'lost': b_lost, 'stale': stale_of(image.get('sources'), repos),
+                      'missing': sorted(([k, v] for k, v in b_missing.items()), key=lambda x: -x[1])[:8]},
+            'instr': {'title': calls.get('title', ''), 'date': calls.get('date'), 'sources': dict(calls.get('sources') or {}),
+                      'total': i_total, 'lost': i_lost, 'folded': i_folded, 'stale': stale_of(calls.get('sources'), repos),
+                      'missing': sorted(([k, v] for k, v in i_missing.items()), key=lambda x: -x[1])[:8]},
+        },
+        'flows': flow_list,
+        'atlas': atlas,
+        'pages': pages,
+        'tree': export(root),
+    }
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+
+    count = defaultdict(int)
+    for n in all_nodes(root):
+        count[n['k']] += 1
+    print(f'wrote {OUT.relative_to(ROOT)} ({OUT.stat().st_size // 1024} KB): ' + ', '.join(f'{v} {k}' for k, v in sorted(count.items())))
+    print(f'  lines {root["v"][0]:,}; bytes {root["v"][1]:,} of {b_total:,} (lost {b_lost:,}); instructions {root["v"][2]:,} of {i_total:,} (folded {i_folded:,}, lost {i_lost:,})')
+    for key in ('bytes', 'instr'):
+        for repo, said, now in data['measures'][key]['stale']:
+            print(f'  {key} recorded from {repo} {said}, the code is at {now}: record again (make atlas-pages)')
+    print(f'  map nodes placed {a_placed} of {sum(1 for n in anodes.values() if n.get("code"))}; imports pointing at nothing here: {dict(lost_imports)}')
+    if unplaced:
+        print(f'  files in no part: {unplaced[:12]}{" …" if len(unplaced) > 12 else ""}')
+    for k, v in sorted(b_missing.items(), key=lambda x: -x[1])[:6]:
+        print(f'  bytes without code: {k} {v}')
+    for k, v in sorted(i_missing.items(), key=lambda x: -x[1])[:6]:
+        print(f'  instructions without code: {k} {v}')
+
+
+def part_at(root, path):
+    """The part whose only path is path."""
+    for key, _name, _g, _l, _d, prefixes in PARTS:
+        if len(prefixes) == 1 and prefixes[0][0] == path:
+            return next((c for c in root['c'] if c.get('key') == key), None)
+    return None
+
+
+# What goes into kernel_linked.mbin and runs while the key is typed: a recording of these at another commit
+# may no longer match the code. (The emulator only runs it.)
+GUEST = ('system/MyKernel', 'system/MyOS', 'system/MyAppFramework', 'system/MyFirmware', 'toolchain/MyStdLib')
+
+
+def stale_of(sources, repos):
+    """[repository, recorded commit, commit now] for each part of the guest the recording saw at another commit."""
+    pins = {p: sha for p, sha, _u in repos}
+    out = []
+    for repo, said in (sources or {}).items():
+        said = str(said).replace('+dirty', '')
+        if repo == 'MyComputer':
+            # of the root, only contracts/ goes into the image
+            try:
+                same = git(ROOT, 'rev-parse', f'{said}:contracts').strip() == git(ROOT, 'rev-parse', f"{pins['']}:contracts").strip()
+            except subprocess.CalledProcessError:
+                same = False
+            if not same:
+                out.append(['contracts', said, pins[''][:7]])
+        elif repo in GUEST and repo in pins and not pins[repo].startswith(said):
+            out.append([repo, said, pins[repo][:7]])
+    return out
+
+
+def all_nodes(n):
+    yield n
+    for c in n.get('c', []):
+        yield from all_nodes(c)
+
+
+def dir_node(root, path):
+    """The deepest box that holds exactly the files under path."""
+    files = [n for n in all_nodes(root) if n['k'] == 'file' and (n['path'] == path or n['path'].startswith(path + '/'))]
+    if not files:
+        return None
+    if len(files) == 1 and files[0]['path'] == path:
+        return files[0]
+    common = lineage(files[0])
+    for f in files[1:]:
+        lf = lineage(f)
+        k = 0
+        while k < min(len(common), len(lf)) and common[k] is lf[k]:
+            k += 1
+        common = common[:k]
+    box = common[-1]
+    # a box that also holds other files is too wide; then the page goes on each of the files' own boxes
+    held = [n for n in all_nodes(box) if n['k'] == 'file']
+    return box if len(held) == len(files) else (files[0] if len(files) == 1 else box)
+
+
+PIECE = {'fn': 'f', 'decl': 'p', 'type': 't', 'data': 'd'}
+
+
+def export(n):
+    """The node as the page reads it; a piece with nothing more to say is [name, kind, line, lines, bytes, instructions]."""
+    if n['k'] in PIECE and not any(n.get(k) for k in ('a', 'p', 'm', 'e', 'r')):
+        row = [n['n'], PIECE[n['k']], n['at'], *n['v']]
+        while row[-1] == 0 and len(row) > 4:
+            row.pop()
+        return row
+    out = {'n': n['n'], 'k': n['k'], 'v': n['v']}
+    for k in ('g', 'l', 'd', 'key', 'f', 'at', 'm', 'a', 'p', 'rest'):
+        if n.get(k) not in (None, [], ''):
+            out[k] = n[k]
+    for key in ('e', 'r'):
+        if n.get(key):
+            out[key] = [[i, j, *w] for (i, j), w in sorted(n[key].items())]
+    if 'c' in n:
+        out['c'] = [export(c) for c in n['c']]
+    return out
+
+
+if __name__ == '__main__':
+    main()
