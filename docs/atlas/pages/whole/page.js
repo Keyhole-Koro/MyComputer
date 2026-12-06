@@ -425,6 +425,7 @@ function kit(def, g, mode) {
     const was = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.ctl : null;
     render();
     setView(REST());
+    panel();
     if (was != null) { const el = svg.querySelector(`.scene [data-ctl="${was}"]`); if (el) el.focus({ preventScroll: true }); }
   };
   // a button inside the picture that is not code: it changes what the picture shows
@@ -490,6 +491,56 @@ function glyphOf(ch) {
   if (!src) return null;
   if (!glyphCache.has(ch)) glyphCache.set(ch, [...src.slice(0, 5), Uint8Array.from(atob(src[5]), (c) => c.charCodeAt(0))]);
   return glyphCache.get(ch);
+}
+
+// ---- following an event: a place can walk through one real event, step by step ----
+// def.tour = { title, summary, steps: [{ title, text, focus: [region keys], values: [[name, value]], code: [ids], mark(k, rects) }] }
+// (steps may be a function of the place's state); def.parts = { region key: { does, takes, gives, fns: [ids] } }.
+const tourOf = (def) => (def && def.tour ? def.tour : null);
+const stateOf = (def) => STATE[def.id] || (STATE[def.id] = {});
+const tourSteps = (def) => { const tr = tourOf(def); if (!tr) return []; return typeof tr.steps === 'function' ? tr.steps(stateOf(def)) : tr.steps; };
+const stepOf = (def) => (tourOf(def) ? Math.min(stateOf(def).step || 0, tourSteps(def).length) : 0);
+function setStep(n) {
+  const def = SCENES.get(focus);
+  if (!tourOf(def) || busy) return;
+  stateOf(def).step = clamp(n, 0, tourSteps(def).length);
+  render();
+  setView(REST());
+  panel();
+  writeHash();
+}
+// the places a step points at: a region with that key, or the one whose first box it is
+const regionsFor = (keys, regs) => (keys || []).map((key) => regs.find((r) => r.key === key) || regs.find((r) => r.at[0] === key)).filter(Boolean);
+// The step in the picture: everything dimmed but the places it is about, with its number, and what it draws itself.
+function drawTour(k, def) {
+  const i = stepOf(def);
+  if (!i) return;
+  const step = tourSteps(def)[i - 1];
+  const found = regionsFor(step.focus, k.regions);
+  if ((step.focus || []).length !== found.length) console.warn(`全体の地図: 「${def.name}」の手順 ${i} が指す場所が絵に無い`);
+  const rects = found.map((r) => r.rect);
+  const g = s('g', { class: 'spot', 'pointer-events': 'none' }, k.g);
+  const id = k.uid('spot'), pad = 6;
+  const mask = s('mask', { id, maskUnits: 'userSpaceOnUse', x: -W, y: -H, width: 3 * W, height: 3 * H }, s('defs', {}, g));
+  s('rect', { x: -W, y: -H, width: 3 * W, height: 3 * H, fill: 'white' }, mask);
+  rects.forEach((r) => s('rect', { x: r.x - pad, y: r.y - pad, width: r.w + 2 * pad, height: r.h + 2 * pad, rx: 10, fill: 'black' }, mask));
+  s('rect', { x: 0, y: 0, width: W, height: H, rx: 14, class: 'spot-dim', mask: `url(#${id})` }, g);
+  rects.forEach((r) => s('rect', { x: r.x - pad, y: r.y - pad, width: r.w + 2 * pad, height: r.h + 2 * pad, rx: 10, class: 'spot-ring' }, g));
+  if (rects[0]) {
+    const bx = clamp(rects[0].x - pad, 14, W - 14), by = clamp(rects[0].y - pad, 14, H - 14);
+    s('circle', { cx: bx, cy: by, r: 13, class: 'spot-badge' }, g);
+    s('text', { x: bx, y: by + 4.5, class: 'spot-num', 'text-anchor': 'middle' }, g, String(i));
+  }
+  if (step.mark) step.mark(k, rects, g);
+}
+// A card the step draws beside the places it points at, where the stage has room; returns its inside.
+function calloutNear(k, rects, w, hh, parent) {
+  const box = rects.length ? rects.reduce((a, r) => ({ x: Math.min(a.x, r.x), y: Math.min(a.y, r.y), x2: Math.max(a.x2, r.x + r.w), y2: Math.max(a.y2, r.y + r.h) }), { x: Infinity, y: Infinity, x2: -Infinity, y2: -Infinity }) : { x: W / 2, y: H / 2, x2: W / 2, y2: H / 2 };
+  const tries = [[box.x2 + 14, box.y], [box.x - w - 14, box.y], [box.x, box.y2 + 14], [box.x, box.y - hh - 14], [W - w - 12, H - hh - 12]];
+  const fits = ([x, y]) => x >= 8 && y >= 8 && x + w <= W - 8 && y + hh <= H - 8;
+  const [x, y] = tries.find(fits) || [clamp(box.x2 + 14, 8, W - w - 8), clamp(box.y, 8, H - hh - 8)];
+  s('rect', { x, y, width: w, height: hh, rx: 8, class: 'spot-card' }, parent);
+  return { x: x + 10, y: y + 10, w: w - 20, h: hh - 20 };
 }
 
 // A room's small picture of its inside: the place's own drawing, without text, scaled into the room.
@@ -592,6 +643,7 @@ function render(opts = {}) {
   const k = kit(def, sceneG, 'full');
   def.draw(k);
   regions = k.regions;
+  drawTour(k, def);
   let overlay = null;
   if (opts.overlay) {
     const r = miniOf(opts.overlay);
@@ -858,6 +910,12 @@ $('q').addEventListener('blur', () => setTimeout(() => { $('found').hidden = tru
 $('up').addEventListener('click', () => { const up = parentScene(focus); if (up != null) go(up); });
 document.addEventListener('keydown', (ev) => {
   if (ev.target.closest && ev.target.closest('input, textarea')) return;
+  const tdef = SCENES.get(focus);
+  if ((ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') && tourOf(tdef) && !busy && !ev.altKey && !ev.metaKey && !ev.ctrlKey) {
+    ev.preventDefault();
+    setStep(stepOf(tdef) + (ev.key === 'ArrowRight' ? 1 : -1));
+    return;
+  }
   const up = parentScene(focus);
   if ((ev.key === 'Escape' || ev.key === 'Backspace') && (sel || up != null) && !busy) {
     ev.preventDefault();
@@ -878,7 +936,9 @@ function panel() {
   h('h2', {}, side, reg ? reg.title : node ? node.name : def.name);
   const where = node ? pathOf(node) : ids.length === 1 && byId.get(ids[0]) && ids[0] !== '' ? pathOf(byId.get(ids[0])) : '';
   if (where) h('div', { class: 'path' }, side, where);
-  const text = reg ? reg.desc || reg.sub : node ? node.desc : def.lead;
+  if (reg && def.parts && def.parts[reg.key]) partSection(side, def, reg);
+  if (tourOf(def) && !node) tourSection(side, def);
+  const text = reg ? reg.desc || reg.sub : node ? node.desc : tourOf(def) ? '' : def.lead;
   if (text) h('p', {}, side, text);
   if (node && node.m) h('p', {}, side, `${node.m.length} 個：${node.m.map((x) => x[0]).join('、')}`);
   if (node) { const room = regions.find((r) => r.at.some((a) => lineage(node).some((x) => x.id === a))); if (room) h('p', { class: 'path' }, side, `この絵では「${room.title}」の中`); }
@@ -977,6 +1037,63 @@ function panel() {
   }
 }
 
+// The event, in words the picture cannot hold: the step, what happens and why, the values, the code.
+function codeName(n) { return n.parent && n.parent.kind === 'file' ? `${n.name}（${n.parent.name}）` : n.name; }
+function codeLinks(box, ids, label) {
+  const p = h('div', { class: 'tour-code' }, box);
+  h('span', { class: 'lab' }, p, label);
+  for (const id of ids) {
+    const n = byId.get(id);
+    if (!n) { console.warn(`全体の地図: 説明のコード ${id} が無い`); continue; }
+    const a = h('a', { href: codeLink(n) || '#', target: '_blank', rel: 'noopener', class: 'mono' }, p, codeName(n));
+    a.title = `${pathOf(n)}${n.at != null ? ` の ${n.at} 行目から` : ''}`;
+  }
+}
+function tourSection(side, def) {
+  const tr = tourOf(def), steps = tourSteps(def), i = stepOf(def);
+  const box = h('section', { class: 'tour', 'aria-label': '仕組み' }, side);
+  const head = h('div', { class: 'tour-head' }, box);
+  h('b', {}, head, '仕組み');
+  head.append(`：${tr.title}`);
+  const nav = h('div', { class: 'tour-nav', role: 'group', 'aria-label': '手順' }, box);
+  const btn = (label, n, aria) => { const b = h('button', { type: 'button', class: n === i ? 'on' : null, 'aria-pressed': String(n === i), 'aria-label': aria || label, title: aria || label }, nav, label); b.addEventListener('click', () => setStep(n)); };
+  btn('概要', 0, '概要');
+  steps.forEach((st, j) => btn(String(j + 1), j + 1, `${j + 1}：${st.title}`));
+  const pn = h('span', { class: 'tour-pn' }, nav);
+  const prev = h('button', { type: 'button', 'aria-label': '前の手順' }, pn, '‹');
+  prev.disabled = i === 0;
+  prev.addEventListener('click', () => setStep(i - 1));
+  const next = h('button', { type: 'button', 'aria-label': '次の手順' }, pn, '›');
+  next.disabled = i >= steps.length;
+  next.addEventListener('click', () => setStep(i + 1));
+  if (!i) {
+    for (const para of [].concat(typeof tr.summary === 'function' ? tr.summary(stateOf(def)) : tr.summary)) h('p', {}, box, para);
+    h('button', { type: 'button', class: 'go' }, box, '1 から順に追う（→ キーでも進む）').addEventListener('click', () => setStep(1));
+    return;
+  }
+  const st = steps[i - 1];
+  h('h3', { class: 'tour-title' }, box, `${i}. ${st.title}`);
+  for (const para of [].concat(st.text)) h('p', {}, box, para);
+  if (st.values && st.values.length) {
+    const dl = h('dl', { class: 'tour-values' }, box);
+    for (const [kk, vv] of st.values) { h('dt', {}, dl, kk); h('dd', {}, dl, vv); }
+  }
+  if (st.code && st.code.length) codeLinks(box, st.code, 'コード');
+}
+function partSection(side, def, reg) {
+  const pt = def.parts[reg.key];
+  const box = h('section', { class: 'part', 'aria-label': '部品の説明' }, side);
+  const dl = h('dl', { class: 'part-dl' }, box);
+  for (const [label, key] of [['何をする', 'does'], ['受け取る', 'takes'], ['渡す', 'gives']]) if (pt[key]) { h('dt', {}, dl, label); h('dd', {}, dl, pt[key]); }
+  if (pt.fns && pt.fns.length) codeLinks(box, pt.fns, '大事な関数');
+  const steps = tourSteps(def).map((st, j) => [st, j + 1]).filter(([st]) => regionsFor(st.focus, regions).some((r) => r.key === reg.key));
+  if (steps.length) {
+    const nav = h('div', { class: 'part-steps' }, box);
+    h('span', { class: 'lab' }, nav, `「${tourOf(def).title}」で出てくる手順`);
+    for (const [st, n] of steps) h('button', { type: 'button', class: 'link' }, nav, `${n}. ${st.title}`).addEventListener('click', () => { sel = null; setStep(n); crumbs(); });
+  }
+}
+
 // ---- the address: where we are, what is picked, what is counted ----
 function writeHash() {
   const p = new URLSearchParams();
@@ -984,6 +1101,8 @@ function writeHash() {
   if (sel && sel.region) p.set('sel', `r:${sel.region}`);
   if (sel && sel.node) p.set('sel', `n:${sel.node}`);
   if (M) p.set('m', MEASURES[M].key);
+  const tdef = SCENES.get(focus);
+  if (stepOf(tdef)) p.set('step', stepOf(tdef));
   const want = p.toString();
   if (location.hash.slice(1) === want) return;
   try { history.replaceState(null, '', want ? `#${want}` : location.pathname + location.search); } catch (e) { /* the frame refuses; the page still works */ }
@@ -1001,6 +1120,7 @@ function readHash() {
     if (named == null || !SCENES.has(at)) [at, pick] = placeOf(n); else pick = { node: n.id };   // no place named: the deepest that shows it
   } else if (s1.startsWith('r:')) pick = { region: s1.slice(2) };
   if (!SCENES.has(at)) { at = ''; pick = null; }
+  if (tourOf(SCENES.get(at))) stateOf(SCENES.get(at)).step = Math.max(0, Number(p.get('step')) || 0);
   return [at, pick];
 }
 
@@ -1507,6 +1627,91 @@ SCENE(P('os'), {
   },
 });
 
+// The counter's event: one OS_CALL REQUEST, the Editor's new title after x is typed, from the SDK to the DOM and the
+// reply back. Each step is in the code it links to (the SDK's transport, the kernel's syscall gate, MyOS's router,
+// gateway and request channel); the atlas's own steps for the gateway (os.gateway, os.submit) say the same.
+const OS = (...x) => `${P('os')}/${x.join('/')}`;
+const SDKF = (...x) => `${P('sdk')}/${x.join('/')}`;
+const COUNTER_TOUR = {
+  title: 'OS_CALL の要求 1 通',
+  summary: [
+    'アプリから MyOS への頼みごとは、すべて OS_CALL という 1 つのシステムコールで届く。番号（service）で行き先が決まり、画面への要求は窓口で写され、要求の列に並んで、画面係の service task が処理する。',
+    'Editor に x を打つと、Editor は最初の変更でタイトルの先頭に * を付ける。その新しいタイトルを MyOS に伝える要求 1 通を、10 の手順で追う。',
+  ],
+  steps: [
+    { title: 'アプリが要求を詰める', focus: ['door'],
+      text: () => ['Editor のハンドラが戻ると、SDK は変わった値だけを送る。タイトルの値は elements.send_text が要求 1 通に詰める：DOMAIN に UI、OP に SET_TEXT、A0 に窓のノード、S0 に新しいタイトルの文字。',
+        `要求は ${nf((F('os.request_names') || []).filter((x) => x !== 'REPLY_CHANNEL').length)} 語の構造体で、アプリのメモリに置かれる。文字列そのものは中に入れず、番地と長さ（S0 と S0_LEN）だけを入れる。`],
+      values: () => [['要求の語', (F('os.request_names') || []).filter((x) => x !== 'REPLY_CHANNEL').join('・')]],
+      code: [SDKF('elements.mln', 'send_text'), SDKF('runtime', 'transport.unsafe.mln', 'request')] },
+    { title: 'OS_CALL でカーネルへ', focus: ['door'],
+      text: () => ['app_transport.request は os_call を呼ぶ。os_call は r5 に service の番号（REQUEST）、r6 に要求の番地を入れたまま、r1 に 10（OS_CALL）を入れて syscall を実行する。',
+        'CPU は原因 SYSCALL で割り込み（カーネルの絵の手順 2〜4 と同じ道）、カーネルの syscall.dispatch が r1 を見る。OS_CALL なら呼んだプロセスの pid を付けて、MyOS が起動の時に登録した関数 router.handle を呼ぶ。'],
+      values: () => [['r1', '10（OS_CALL）'], ['r5', `${(F('os.services') || []).indexOf('REQUEST')}（REQUEST）`], ['r6', '要求の番地（アプリのメモリ）']],
+      code: [idOf(P('std'), 'platform/myos', 'syscall.masm', 'os_call'), `${P('kernel')}/kernel/syscall.unsafe.mln/dispatch`, `${P('kernel')}/kernel/syscall.unsafe.mln/set_os_handler`] },
+    { title: '番号で行き先を選ぶ', focus: ['board'],
+      text: () => ['router.handle は service の番号だけを見て行き先を選ぶ。REQUEST・REPLY・POLL は窓口、FS_* はファイル係、PROC_* はプロセス係、LOG はデバッグの 1 行。',
+        'この要求は REQUEST なので、窓口の request に渡る。'],
+      values: () => [['この要求', `${(F('os.services') || []).indexOf('REQUEST')} REQUEST → 窓口`]],
+      code: [OS('syscall', 'router.unsafe.mln', 'handle')] },
+    { title: '窓口が要求を読む', focus: ['gateway', 'copier'],
+      text: () => [`窓口はプロセスごとに 1 つ（${nf(F('os.gateway_slots'))} 個）。前の要求の返事をまだ受け取っていなければ、何も読まずに断る。1 つのプロセスが出せる要求は 1 度に 1 通。`,
+        '断らなければ、アプリのメモリから要求の語を写す。その番地が本当にそのアプリのものかは user_memory が確かめる。OWNER は、アプリが何を書いていても、呼んだプロセスの pid で上書きする。ほかのプロセスは名乗れない。'],
+      values: () => [['窓口', `${nf(F('os.gateway_slots'))}（プロセスの数だけ）`], ['1 度に出せる要求', '1 通']],
+      code: [OS('ipc', 'gateway.unsafe.mln', 'request'), OS('ipc', 'gateway.unsafe.mln', 'read_user_request'), OS('syscall', 'user_memory.unsafe.mln', 'copy_in')] },
+    { title: '文字列と結果の置き場を写す', focus: ['trays'],
+      text: () => [`S0（ここでは新しいタイトル）を窓口の置き場に写し、要求の S0 をその写しの番地に差し替える。S1 も同じ。結果の書き先も窓口の置き場に差し替え、アプリ側の元の場所を覚えておく。`,
+        'これから先、service task が見るのはアプリのメモリではなく、窓口に写した値だけ。アプリがあとで中身を書き換えても、処理中の要求は変わらない。'],
+      values: () => [['S0 の置き場', `${nf(F('os.s0_cap'))} B まで`], ['S1 の置き場', `${nf(F('os.s1_cap'))} B まで`], ['型の結果の置き場', `${nf(F('os.result_cap'))} B まで`]],
+      code: [OS('ipc', 'gateway.unsafe.mln', 'copy_request_strings'), OS('ipc', 'gateway.unsafe.mln', 'stage_request_outputs')] },
+    { title: '要求の列に並べる', focus: ['ring'],
+      text: () => [`submit は要求の 15 語に、返事を入れる列（その窓口の返事の列）の番号を足して ${nf(F('os.request_words'))} 語にし、要求の列に入れる。要求の列はカーネルの IPC の筒 1 本で、全部のアプリの要求がここに並ぶ。`,
+        '満杯なら REQUEST_SPACE の印を付けて 0 を返し、アプリは空きを待って出し直す。入ったら SERVICE を知らせて service task を起こし、窓口に「返事待ち」の印を付ける。'],
+      values: () => [['1 通', `${nf(F('os.request_words'))} 語`], ['列', `${nf((F('ipc.slots') || 1) - 1)} 通まで`]],
+      code: [OS('ipc', 'channel.unsafe.mln', 'submit'), `${P('kernel')}/kernel/ipc.unsafe.mln/send`, `${P('kernel')}/kernel/scheduler.unsafe.mln/notify_armed`] },
+    { title: 'アプリは返事を待つ', focus: ['door'],
+      text: () => ['OS_CALL は「並んだ」（1）を返して、アプリのスレッドに戻る。app_transport.request は続けて REPLY の OS_CALL を呼ぶが、返事はまだ無いので 0 が返る。',
+        'そこでアプリは REPLY の知らせを待って眠る。眠っている間、CPU はほかのスレッドが使う。'],
+      code: [SDKF('runtime', 'transport.unsafe.mln', 'request')] },
+    { title: 'service task が DOM を変える', focus: ['ring'],
+      text: () => ['SERVICE で起きた service task（コンポジタのスレッドで動く serve）が、要求の列から 1 通取り出す。列に空きができたので、待っているアプリのために REQUEST_SPACE を知らせる。',
+        'DOMAIN が UI なので ui_protocol.handle に渡し、SET_TEXT が窓のノードのタイトルを書き換える。変わった所は、あとで画面係が描き直す。'],
+      code: [OS('ipc', 'channel.unsafe.mln', 'serve'), OS('ui', 'protocol.unsafe.mln', 'handle')] },
+    { title: '返事を窓口の列に入れる', focus: ['ring', 'gateway'],
+      text: () => ['結果の語を、要求の 15 語目に書いてあった返事の列（その窓口の返事の列）に入れ、OWNER のプロセスに REPLY を知らせる。',
+        '返事はイベントの受け口を通らない。受け口は、ボタンが押された・文字が変わったなど、アプリに知らせる出来事のためのもの。'],
+      code: [OS('ipc', 'channel.unsafe.mln', 'serve'), `${P('kernel')}/kernel/scheduler.unsafe.mln/notify_pid`] },
+    { title: 'アプリが返事を受け取る', focus: ['gateway', 'door'],
+      text: () => ['REPLY で起きたアプリが、もう一度 REPLY の OS_CALL を呼ぶ。窓口の reply は返事の列から結果を取り出し、結果の値と、写しておいた結果をアプリのメモリに書き戻す。',
+        '「返事待ち」の印を下ろし、そのプロセスに REQUEST_SPACE を知らせる。これで app_transport.request が戻り、Editor は次の仕事に移る。'],
+      code: [OS('ipc', 'gateway.unsafe.mln', 'reply'), OS('syscall', 'user_memory.unsafe.mln', 'copy_out')] },
+  ],
+};
+for (const st of COUNTER_TOUR.steps) for (const key of ['text', 'values']) if (typeof st[key] === 'function') Object.defineProperty(st, key, { get: st[key] });
+const COUNTER_PARTS = {
+  door: { does: 'アプリの側の出入り口。SDK の transport が OS_CALL を呼び、REQUEST で並べ、REPLY で返事を待ち、POLL でイベントを受け取る。',
+    takes: 'アプリが詰めた要求', gives: 'OS_CALL（r1 = 10、r5 = service、r6 = 番地）',
+    fns: [SDKF('runtime', 'transport.unsafe.mln', 'request'), SDKF('runtime', 'transport.unsafe.mln', 'poll'), idOf(P('std'), 'platform/myos', 'syscall.masm', 'os_call')] },
+  board: { does: 'OS_CALL の受け口。service の番号で行き先を選ぶ。MyOS が起動の時にカーネルへ登録する。',
+    takes: 'pid・service・引数の番地', gives: '窓口・ファイル係・プロセス係・デバッグへ',
+    fns: [OS('syscall', 'router.unsafe.mln', 'handle'), `${P('kernel')}/kernel/syscall.unsafe.mln/set_os_handler`] },
+  gateway: { does: 'プロセスごとの窓口。要求を読み、OWNER を pid に、文字列と書き先を写してから要求の列へ。返事はこの窓口の返事の列で受け、REPLY で写し戻す。',
+    takes: 'アプリのメモリの要求', gives: '写した要求（要求の列へ）、写し戻した返事（アプリへ）',
+    fns: [OS('ipc', 'gateway.unsafe.mln', 'request'), OS('ipc', 'gateway.unsafe.mln', 'reply'), OS('ipc', 'gateway.unsafe.mln', 'poll')] },
+  trays: { does: '窓口 1 つの置き場。S0・S1 の文字列、読む結果、型の結果を、アプリのメモリから写して持つ。',
+    takes: 'アプリの文字列', gives: 'service task が読む写し',
+    fns: [OS('ipc', 'gateway.unsafe.mln', 'copy_request_strings'), OS('ipc', 'gateway.unsafe.mln', 'stage_request_outputs')] },
+  copier: { does: 'アプリの番地が、そのアプリのものか確かめてから写す。違えば写さず、OS_CALL は BadAddress で失敗する。',
+    takes: 'アプリの番地と長さ', gives: '写した中身',
+    fns: [OS('syscall', 'user_memory.unsafe.mln', 'copy_in'), OS('syscall', 'user_memory.unsafe.mln', 'copy_out')] },
+  ring: { does: '全部のアプリの要求が並ぶ 1 本の列（カーネルの IPC の筒）。submit が 24 語にして入れ、service task の serve が取り出して、画面係かシェルに渡す。',
+    takes: '24 語の要求', gives: '処理の結果（返事の列へ）',
+    fns: [OS('ipc', 'channel.unsafe.mln', 'submit'), OS('ipc', 'channel.unsafe.mln', 'serve')] },
+  boxes: { does: 'アプリごとのイベントの列。画面係が、そのアプリのノードで起きたこと（押された・文字が変わった・時間が来た）を入れる。アプリは POLL で受け取る。',
+    takes: '画面係からのイベント', gives: 'POLL への 1 通',
+    fns: [OS('ipc', 'events.unsafe.mln', 'push'), OS('ipc', 'events.unsafe.mln', 'bind')] },
+};
+
 // The counter of MyOS as a service hall. The board by the door is the router: every OS_CALL number MyOS answers,
 // and the desk it goes to. The windows are the gateway's slots, one per process, each with its four trays (shown
 // in a callout); a request copied in is put on the carousel, the request channel, as a plate of words, and the
@@ -1515,7 +1720,9 @@ SCENE('MyOS/受付', {
   name: '受付',
   covers: [P('os', 'syscall'), P('os', 'ipc')],
   parent: P('os'),
-  lead: 'OS_CALL の番号で行き先が決まる（案内板）。UI とシェルへの要求は呼んだプロセスの窓口に写され、24 語の 1 皿として回転台に載り、service task が取り出す。返事とイベントはアプリの受け口で POLL を待つ。',
+  tour: COUNTER_TOUR,
+  parts: COUNTER_PARTS,
+  lead: 'OS_CALL の番号で行き先が決まる（案内板）。画面とシェルへの要求は呼んだプロセスの窓口に写され、24 語の 1 通として要求の列に並び、service task が取り出す。返事はその窓口の返事の列に入り、アプリは REPLY で受け取る。イベントはアプリごとの受け口に入り、POLL で受け取る。',
   draw(k) {
     const f = (x) => P('os', x);
     k.css('counter', `
@@ -1550,11 +1757,22 @@ SCENE('MyOS/受付', {
       .cn-word { font: 500 10px var(--font-mono); fill: var(--text-2); }
     `);
     Object.assign(FONTS, { 'cn-word': `500 10px ${FONT_MONO}`, 'cn-svc': `600 10.5px ${FONT_MONO}`, 'cn-dest': `650 11px ${FONT_SANS}`, 'cn-destsub': `400 10px ${FONT_SANS}`, 'cn-small': `400 10px ${FONT_SANS}`, 'cn-name': `650 12.5px ${FONT_SANS}`, 'cn-boardtitle': `700 12px ${FONT_SANS}` });
-    k.caption('受付：番号で行き先を選び、要求は窓口から回転台へ、返事は受け口へ');
+    k.caption('受付：番号で行き先を選び、要求は窓口から要求の列へ。返事は窓口へ、イベントは受け口へ');
     const s = k.wide;
     const L = s
-      ? { board: k.at(0.015, 0.09, 0.255, 0.885), counter: k.at(0.3, 0.12, 0.68, 0.32), ring: k.at(0.3, 0.52, 0.34, 0.455), boxes: k.at(0.68, 0.52, 0.3, 0.455) }
-      : { board: k.at(0.03, 0.09, 0.94, 0.33), counter: k.at(0.03, 0.435, 0.94, 0.15), ring: k.at(0.03, 0.69, 0.5, 0.29), boxes: k.at(0.56, 0.69, 0.41, 0.29) };
+      ? { door: k.at(0.015, 0.09, 0.255, 0.085), board: k.at(0.015, 0.19, 0.255, 0.785), counter: k.at(0.3, 0.12, 0.68, 0.32), ring: k.at(0.3, 0.52, 0.34, 0.455), boxes: k.at(0.68, 0.52, 0.3, 0.455) }
+      : { door: k.at(0.03, 0.085, 0.94, 0.04), board: k.at(0.03, 0.132, 0.94, 0.322), counter: k.at(0.03, 0.465, 0.94, 0.15), ring: k.at(0.03, 0.725, 0.5, 0.26), boxes: k.at(0.56, 0.725, 0.41, 0.26) };
+    // the door the apps come in by: the SDK's transport and its OS_CALL
+    {
+      const Dr = L.door;
+      k.rect(Dr, 'cn-board', 6);
+      const dw = Math.min(26, Dr.h * 0.7), dx = Dr.x + 10, dy = Dr.y + (Dr.h - dw * 1.3) / 2;
+      k.rect({ x: dx, y: dy, w: dw, h: dw * 1.3 }, 'cn-copierglass', 2);
+      k.circle(dx + dw * 0.75, dy + dw * 0.7, 1.8, 'cn-slot');
+      k.text(dx + dw + 10, Dr.y + Dr.h / 2 - (Dr.h > 40 ? 3 : -4), 'アプリの入口', { cls: 'cn-name', max: Dr.w - dw - 24 });
+      if (Dr.h > 40) k.text(dx + dw + 10, Dr.y + Dr.h / 2 + 12, 'SDK の transport が OS_CALL を呼ぶ', { cls: 'cn-small', max: Dr.w - dw - 24 });
+      k.hit(Dr, { at: `${P('sdk')}/runtime/transport.unsafe.mln`, title: 'アプリの入口', sub: 'SDK の transport が OS_CALL を呼ぶ', key: 'door', rx: 6 });
+    }
     const arrow = (d, end, dir) => { k.path(d, 'cn-flow'); const [x, y] = end, [dx, dy] = dir; k.path(`M${x},${y} L${x - dx * 8 - dy * 4},${y - dy * 8 + dx * 4} L${x - dx * 8 + dy * 4},${y - dy * 8 - dx * 4} Z`, 'cn-flowhead'); };
 
     // --- the board: the router's table, every service number and where it goes
@@ -1571,7 +1789,7 @@ SCENE('MyOS/受付', {
     k.rect({ x: B.x, y: B.y, w: B.w, h: headH }, 'cn-boardhead', 6);
     k.rect({ x: B.x, y: B.y + headH - 6, w: B.w, h: 6 }, 'cn-boardhead', 0);
     k.text(B.x + 10, B.y + 17, 'ご案内　OS_CALL の番号と行き先', { cls: 'cn-boardtitle', max: B.w - 16 });
-    k.hit(B, { at: f('syscall/router.unsafe.mln'), title: '振り分け', sub: 'service の番号で係を選ぶ', rx: 6 });
+    k.hit(B, { at: f('syscall/router.unsafe.mln'), title: '振り分け', sub: 'service の番号で係を選ぶ', key: 'board', rx: 6 });
     const inner = { x: B.x + 8, y: B.y + headH + 6, w: B.w - 16, h: B.h - headH - 12 };
     // wide, one column; tall, the file desk's eleven in a column of their own
     const columns = s ? [[0, 1, 2, 3]] : [[0, 2, 3], [1]];
@@ -1617,13 +1835,14 @@ SCENE('MyOS/受付', {
       k.line(b.x + b.w * 0.25, b.y + b.h * 0.45, b.x + b.w * 0.75, b.y + b.h * 0.3, 'cn-glass');
     }
     k.rect({ x: C.x, y: deskY, w: wins.w, h: Math.max(10, C.h * 0.1) }, 'cn-counter', 3);
-    const gate = k.hit({ x: wins.x, y: wins.y, w: wins.w, h: deskY - wins.y + C.h * 0.1 }, { at: f('ipc/gateway.unsafe.mln'), title: '窓口', sub: 'pid を付け、文字列を窓口の置き場へ', rx: 4 });
+    const gate = k.hit({ x: wins.x, y: wins.y, w: wins.w, h: deskY - wins.y + C.h * 0.1 }, { at: f('ipc/gateway.unsafe.mln'), title: '窓口', sub: 'pid を付け、文字列を窓口の置き場へ', key: 'gateway', rx: 4 });
     // the callout: window 0's four trays, at their real sizes
     const caps = [['s0 文字列', F('os.s0_cap')], ['s1 文字列', F('os.s1_cap')], ['out 読む結果', F('os.out_cap')], ['result 型の結果', F('os.result_cap')]];
-    const co = s ? { x: wins.x + wins.w * 0.3, y: deskY + C.h * 0.16, w: wins.w * 0.7, h: C.h * 0.4 } : { x: C.x + 30, y: deskY + C.h * 0.14, w: C.w - 30, h: H * 0.085 };
+    const co = s ? { x: wins.x + wins.w * 0.37, y: deskY + C.h * 0.16, w: wins.w * 0.63, h: C.h * 0.4 } : { x: C.x + 30, y: deskY + C.h * 0.14, w: C.w - 30, h: H * 0.085 };
     k.path(`M${wins.x + ww * 0.5},${deskY + 4} L${co.x + 10},${co.y + 8}`, 'cn-lead');
     k.rect(co, 'cn-callout', 8);
     k.text(co.x + 10, co.y + 15, '窓口 1 つの置き場（面積はバイト数）', { cls: 'cn-small', max: co.w - 16 });
+    k.hit(co, { at: f('ipc/gateway.unsafe.mln'), title: '窓口の置き場', sub: 'S0・S1・結果の写し', key: 'trays', rx: 8 });
     {
       const maxCap = Math.max(...caps.map(([, c]) => c || 0)) || 1;
       const bw = (co.w - 20) / caps.length;
@@ -1640,13 +1859,13 @@ SCENE('MyOS/受付', {
     k.rect({ x: cp.x + 8, y: cp.y + 8, w: cp.w - 16, h: Math.min(18, cp.h * 0.2) }, 'cn-copierglass', 2);
     k.text(cp.x + cp.w / 2, cp.y + cp.h * 0.55, '写し取り', { cls: 'cn-name', anchor: 'middle', max: cp.w - 8 });
     if (cp.h > 70) k.lines(cp.x + cp.w / 2, cp.y + cp.h * 0.55 + 15, 'アプリのメモリを確かめて写す', cp.w - 10, { cls: 'cn-small', anchor: 'middle', n: 2, lh: 12 });
-    k.hit(cp, { at: f('syscall/user_memory.unsafe.mln'), title: '写し取り', sub: 'アプリのメモリを確かめて写す', rx: 6 });
+    k.hit(cp, { at: f('syscall/user_memory.unsafe.mln'), title: '写し取り', sub: 'アプリのメモリを確かめて写す', key: 'copier', rx: 6 });
 
     // --- the carousel: the request channel, plates of 24 words going round to the service task
     const Rg = L.ring;
     const slots = Math.max(1, (F('ipc.slots') || 32) - 1);
     const rcx = Rg.x + Rg.w / 2, rcy = Rg.y + Rg.h * 0.56, rr = Math.min(Rg.w * 0.4, Rg.h * 0.36);
-    k.text(Rg.x, Rg.y + 10, s ? `回転台：要求の列（1 皿 ${nf(F('os.request_words'))} 語、${slots} 皿まで）` : `要求の列 ${slots} 皿`, { cls: 'cn-name', max: Rg.w });
+    k.text(Rg.x, Rg.y + 10, s ? `要求の列（1 通 ${nf(F('os.request_words'))} 語、${slots} 通まで）` : `要求の列 ${slots} 通`, { cls: 'cn-name', max: Rg.w });
     k.circle(rcx, rcy, rr + 12, 'cn-track');
     k.circle(rcx, rcy, rr - 12, 'cn-track');
     k.circle(rcx, rcy, rr - 18, 'cn-hub');
@@ -1658,21 +1877,29 @@ SCENE('MyOS/受付', {
     if (rr > 70 && names.length) {
       const gw = (rr - 20) * 1.5, colsN = 3, rowsN = Math.ceil(names.length / colsN), lh = 12.5;
       const gx = rcx - gw / 2, gy = rcy - (rowsN * lh) / 2 + 4;
-      k.text(rcx, gy - 10, '1 皿（要求）の語', { cls: 'cn-small', anchor: 'middle' });
+      k.text(rcx, gy - 10, '1 通の語', { cls: 'cn-small', anchor: 'middle' });
       names.forEach((nm, i) => k.text(gx + (i % colsN) * (gw / colsN), gy + 10 + Math.floor(i / colsN) * lh, nm, { cls: 'cn-word', max: gw / colsN - 3 }));
     }
-    k.hit({ x: rcx - rr - 14, y: rcy - rr - 14, w: 2 * rr + 28, h: 2 * rr + 28 }, { at: f('ipc/channel.unsafe.mln'), title: '要求の列', sub: `1 通 ${nf(F('os.request_words'))} 語。service task が取り出す`, rx: rr });
+    k.hit({ x: rcx - rr - 14, y: rcy - rr - 14, w: 2 * rr + 28, h: 2 * rr + 28 }, { at: f('ipc/channel.unsafe.mln'), title: '要求の列', sub: `1 通 ${nf(F('os.request_words'))} 語。service task が取り出す`, key: 'ring', rx: rr });
     // in from the windows, out to the desks
     const inAt = [rcx + rr * Math.cos(-1.1), rcy + rr * Math.sin(-1.1)];
     void inAt;
-    if (s) { const x0 = wins.x + wins.w * 0.16, top = [rcx, rcy - rr - 14]; arrow(`M${x0},${deskY + C.h * 0.1 + 2} C${x0},${top[1] - 30} ${top[0]},${top[1] - 40} ${top[0]},${top[1] - 2}`, [top[0], top[1]], [0, 1]); k.text(x0 + 8, deskY + C.h * 0.1 + 26, '並べる', { cls: 'cn-small' }); }
+    if (s) {
+      const x0 = wins.x + wins.w * 0.12, top = [rcx - 10, rcy - rr - 14];
+      arrow(`M${x0},${deskY + C.h * 0.1 + 2} C${x0},${top[1] - 30} ${top[0]},${top[1] - 40} ${top[0]},${top[1] - 2}`, [top[0], top[1]], [0, 1]);
+      k.text(x0 - 6, deskY + C.h * 0.1 + 26, '並べる', { cls: 'cn-small', anchor: 'end' });
+      // the answer goes back up into the caller's own window
+      const x1 = wins.x + wins.w * 0.24, from = [rcx + 14, rcy - rr - 14];
+      arrow(`M${from[0]},${from[1]} C${from[0]},${from[1] - 40} ${x1},${deskY + C.h * 0.1 + 40} ${x1},${deskY + C.h * 0.1 + 4}`, [x1, deskY + C.h * 0.1 + 2], [0, -1]);
+      k.text(x1 + 6, deskY + C.h * 0.1 + 26, '返事は窓口へ', { cls: 'cn-small' });
+    }
     const outAt = [rcx - rr - 16, rcy];
     k.text(Rg.x + 2, rcy + rr + 26 > Rg.y + Rg.h ? Rg.y + Rg.h - 2 : rcy + rr + 26, s ? 'service task が取り出し、画面係・シェルへ' : '→ 画面係・シェル', { cls: 'cn-small', max: Rg.w });
     void outAt;
 
     // --- the post boxes: one per app's binding, emptied by POLL
     const Bx = L.boxes, nb = F('os.event_bindings') || 16;
-    k.text(Bx.x, Bx.y + 10, s ? `受け口：返事とイベント（${nb}）` : `受け口 ${nb}`, { cls: 'cn-name', max: Bx.w });
+    k.text(Bx.x, Bx.y + 10, s ? `イベントの受け口（${nb}）` : `イベント ${nb}`, { cls: 'cn-name', max: Bx.w });
     const gcols = 4, grows = Math.ceil(nb / gcols);
     const grid = { x: Bx.x, y: Bx.y + 22, w: Bx.w, h: Bx.h - 22 - (s ? 22 : 4) };
     const bw = grid.w / gcols, bh = grid.h / grows;
@@ -1682,10 +1909,8 @@ SCENE('MyOS/受付', {
       k.rect({ x: b.x + b.w * 0.25, y: b.y + b.h * 0.28, w: b.w * 0.5, h: Math.max(1.5, b.h * 0.07) }, 'cn-slot', 1);
       if (b.h > 26) k.text(b.x + 6, b.y + b.h - 6, String(i), { cls: 'cn-small' });
     }
-    k.hit({ x: grid.x, y: grid.y, w: grid.w, h: grid.h }, { at: f('ipc/events.unsafe.mln'), title: '返事とイベントの受け口', sub: `受け口 ${nf(nb)}。POLL で取りに来る`, rx: 4 });
-    if (s) k.text(Bx.x, Bx.y + Bx.h - 4, 'アプリは REPLY と POLL で、窓口を通して受け取る', { cls: 'cn-small', max: Bx.w });
-    if (s) arrow(`M${rcx + rr + 16},${rcy + rr * 0.3} C${rcx + rr + 60},${rcy + rr * 0.3} ${grid.x - 40},${grid.y + grid.h * 0.6} ${grid.x - 6},${grid.y + grid.h * 0.6}`, [grid.x - 4, grid.y + grid.h * 0.6], [1, 0]);
-    if (s) k.text((rcx + rr + grid.x) / 2 + 6, grid.y + grid.h * 0.6 - 18, '結果と REPLY', { cls: 'cn-small', anchor: 'middle' });
+    k.hit({ x: grid.x, y: grid.y, w: grid.w, h: grid.h }, { at: f('ipc/events.unsafe.mln'), title: 'イベントの受け口', sub: `${nf(nb)} 個。画面係が入れ、アプリが POLL で取る`, key: 'boxes', rx: 4 });
+    if (s) k.text(Bx.x, Bx.y + Bx.h - 4, '画面係が CLICK・CHANGE などを入れ、アプリは POLL で取る', { cls: 'cn-small', max: Bx.w });
     void gate;
   },
 });
@@ -2560,11 +2785,131 @@ SCENE(P('build'), {
 
 
 
+// The kernel's event: one timer interrupt, from the tick to another thread running on. Every claim below is in the
+// code it links to (myemu's timer and interrupt entry, the kernel's trampoline, dispatcher and scheduler).
+const hex8 = (x) => (x == null ? '?' : `0x${(x >>> 0).toString(16).padStart(8, '0')}`);
+const KF = (...x) => `${P('kernel')}/${x.join('/')}`;
+const EMU = (...x) => `${P('machine')}/MyEmulator（Rust）/${x.join('/')}`;
+const CAUSES = ['タイマー', 'マウス', 'シリアル', 'SSD', 'SYSCALL', 'ページ違反', '権限違反', 'キー', '不正命令', '自動操作'];
+const KERNEL_TOUR = {
+  title: 'タイマーの割り込み 1 回',
+  summary: [
+    '割り込みは、CPU が今の仕事を止めてカーネルを呼ぶ仕組み。タイマーの割り込みは 1 ms ごとに来て、そのたびにカーネルは次にどのスレッドを走らせるかを決め直す。1 つの CPU を何本ものスレッドが交代で使えるのはこのため。',
+    'その 1 回を、タイマーが鳴ってから、選ばれたスレッドが続きを走り出すまで、8 つの手順で追う。',
+  ],
+  steps: [
+    { title: 'タイマーが鳴る', focus: ['arch'],
+      text: () => [`myemu のタイマーは実時間で ${nf((F('emu.timer_period_us') || 0) / 1000)} ms ごとに鳴る。ただし CPU が命令を実行している間は、前に鳴ってから ${nf(F('emu.tick'))} 命令たつまで待つ。重い仕事の最中でも、割り込みの合間にほかの仕事が進むようにするため。`,
+        '鳴ると、割り込みの装置の「原因の語」のビット 0（タイマー）を立てる。CPU はまだ止まらず、次の命令の切れ目で気づく。'],
+      values: () => [['周期', `${nf(F('emu.timer_period_us'))} µs（--timer-interval で変えられる）`], ['間をあける最小', `${nf(F('emu.tick'))} 命令`], ['記録した 23 秒で鳴った回数', nf(((k0) => k0 && k0.counts && k0.counts.irq && k0.counts.irq.timer)(DATA.extras && DATA.extras.cpu))]],
+      code: [EMU('machine', 'timer.rs', 'TimerDevice.service')] },
+    { title: 'CPU が入口へ飛ぶ', focus: ['arch'],
+      text: () => [`CPU は命令を取る前に、待っている割り込みがあり割り込みが許されていれば、今の PC（次に実行する番地）と SR（状態）をスタックに積む。アプリが動いていた時は、先にカーネル用のスタックへ切り替える。`,
+        `そしてユーザモードと割り込み許可を落とし、${hex8(F('kernel.irq_vector'))} に書いてある番地へ飛ぶ。その番地はカーネルが起動の時に書いた irq_dispatch.entry。`],
+      values: () => [['飛び先の置き場', hex8(F('kernel.irq_vector'))], ['CPU が積むもの', 'PC、SR の 2 語']],
+      code: [EMU('machine', 'interrupts.rs', 'Machine.try_dispatch_irq'), KF('arch', 'irq.unsafe.mln', 'set_handler')] },
+    { title: 'レジスタを枠に残す', focus: ['arch'],
+      text: () => ['entry は最初に irq_trampoline を呼ぶ。irq_trampoline は r0〜r7 を積み、CPU と entry が積んだ分と合わせて 16 語の「枠」を作る。',
+        'この枠の番地（sp）が、割り込まれたスレッドそのものを表す。スレッドを切り替える時は、この番地を取り替えるだけでよい。'],
+      values: () => [['枠の大きさ', `${(F('kernel.frame') || []).length * 4} バイト（${(F('kernel.frame') || []).length} 語）`]],
+      code: [KF('kernel', 'irq_dispatch.unsafe.mln', 'entry'), KF('arch', 'irq_trampoline.masm', 'irq_trampoline'), KF('arch', 'irq_frame.unsafe.mln', 'complete')],
+      mark(k, rects, g) {
+        const fr = F('kernel.frame') || [];
+        if (!fr.length) return;
+        const rows = 8, w = 250, hh = 26 + rows * 15;
+        const c = calloutNear(k, rects, w, hh, g);
+        s('text', { x: c.x, y: c.y + 8, class: 'spot-t' }, g, `枠：${fr.length} 語（上が sp）`);
+        fr.forEach(([off, name], j) => {
+          const x = c.x + Math.floor(j / rows) * (c.w / 2), y = c.y + 26 + (j % rows) * 15;
+          const by = off >= 56 ? 'CPU' : off >= 48 ? 'entry' : off >= 40 ? '写し' : off >= 32 ? '' : 'tramp';
+          s('rect', { x, y: y - 10, width: c.w / 2 - 6, height: 13, rx: 2, class: `spot-cell${off >= 56 ? ' on' : ''}` }, g);
+          s('text', { x: x + 4, y, class: 'spot-m' }, g, `+${off} ${name}`);
+          if (by) s('text', { x: x + c.w / 2 - 10, y, class: 'spot-s', 'text-anchor': 'end' }, g, by === 'tramp' ? '' : by);
+        });
+      } },
+    { title: '原因の語を読んで振り分ける', focus: ['dispatch'],
+      text: () => [`dispatch は原因の語（${hex8(F('kernel.irq_cause'))}）を読み、同じ値を書き戻す。書き戻すと装置はそのビットを消すので、同じ割り込みが二度来ない。`,
+        'キーやマウスなら装置の列からカーネルの列へ移し、SYSCALL ならシステムコールへ。タイマーのビットがあれば scheduler.tick を呼ぶ。'],
+      values: () => [['原因の語の置き場', hex8(F('kernel.irq_cause'))], ['タイマー', 'ビット 0（= 1）'], ['キー', 'ビット 7（= 128）']],
+      code: [KF('kernel', 'irq_dispatch.unsafe.mln', 'dispatch')],
+      mark(k, rects, g) {
+        const w = 300, hh = 92, c = calloutNear(k, rects, w, hh, g);
+        s('text', { x: c.x, y: c.y + 8, class: 'spot-t' }, g, `原因の語 ${hex8(F('kernel.irq_cause'))}`);
+        const cw = c.w / CAUSES.length;
+        CAUSES.forEach((nm, j) => {
+          const x = c.x + (CAUSES.length - 1 - j) * cw;
+          s('rect', { x: x + 1, y: c.y + 18, width: cw - 2, height: 22, rx: 3, class: `spot-cell${j === 0 ? ' on' : ''}` }, g);
+          s('text', { x: x + cw / 2, y: c.y + 33, class: 'spot-m', 'text-anchor': 'middle' }, g, j === 0 ? '1' : '0');
+          s('text', { x: x + cw / 2, y: c.y + 52, class: 'spot-s', 'text-anchor': 'middle' }, g, String(j));
+        });
+        s('text', { x: c.x, y: c.y + 68, class: 'spot-s' }, g, 'ビット 0 = タイマーだけが立っている');
+      } },
+    { title: '走っていた時間を足す', focus: ['strip'],
+      text: () => ['tick は時計の tick 数を追いつかせて reschedule を呼ぶ。reschedule は最初に時計を読み、前に足した時からの時間を、それまで走っていたもの（そのプロセス、カーネル、idle のどれか）に足す。',
+        `Task Manager の CPU % は、この足し算から出る。時計は 1 tick を ${nf(2 ** (F('kernel.clock_shift') || 8))} に刻んでいる。`],
+      values: () => [['時計の置き場', hex8(F('kernel.timer_addr'))], ['時計の読み', `tick × ${nf(2 ** (F('kernel.clock_shift') || 8))} ＋ 進み`]],
+      code: [KF('kernel', 'scheduler.unsafe.mln', 'tick'), KF('kernel', 'scheduler.unsafe.mln', 'charge_elapsed'), KF('kernel', 'scheduler.unsafe.mln', 'charge')] },
+    { title: '次のスレッドを選ぶ', focus: ['seats'],
+      text: () => ['離れるスレッドの枠の番地を、そのスレッドの表に保存する（switch_out）。眠りの期限が来たスレッドを起こしてから、離れるスレッドの次の席から一周して、走れるスレッドを探す（find_next_runnable）。',
+        '一周するので、どのスレッドにも順番が回ってくる。走れるものが無ければ idle になる。'],
+      values: () => {
+        const cpu = DATA.extras && DATA.extras.cpu;
+        const ran = ((cpu && cpu.lanes) || []).filter(([key]) => /^t\d+$/.test(key)).map(([key, label]) => `#${key.slice(1)} ${label}`).join('・');
+        return [['席', `${nf(F('kernel.max_threads'))}`], ['記録した 23 秒で切り替えた回数', nf(cpu && cpu.counts && cpu.counts.switch)], ['そのとき CPU を使ったスレッド', ran]];
+      },
+      code: [KF('kernel', 'scheduler.unsafe.mln', 'reschedule'), KF('kernel', 'thread.unsafe.mln', 'switch_out'), KF('kernel', 'scheduler.unsafe.mln', 'find_next_runnable')] },
+    { title: 'そのスレッドのメモリに替える', focus: ['procs', 'mem'],
+      text: () => [`選んだスレッドがアプリのものなら、そのプロセスのページ表の番地を MMU（${hex8(F('kernel.pdbr_addr'))}）に、そのスレッドのユーザスタックを ${hex8(F('kernel.ksp_addr'))} に書く。カーネルのスレッドなら、カーネルのページ表に替える。`,
+        'これで、戻った先から見えるメモリが、そのプロセスのものになる。最後に、これから走る時間の足し先をこのスレッドにする（charge_to）。'],
+      values: () => [['ページ表の置き場（MMU）', hex8(F('kernel.pdbr_addr'))], ['ユーザスタックの置き場', hex8(F('kernel.ksp_addr'))]],
+      code: [KF('kernel', 'process.mln', 'get_pdbr'), KF('kernel', 'scheduler.unsafe.mln', 'install_kernel_space'), KF('kernel', 'thread.unsafe.mln', 'make_running')] },
+    { title: '枠から戻って続きを走る', focus: ['arch', 'seats'],
+      text: () => ['reschedule が返した枠の番地を irq_resume に渡す。irq_resume は r7〜r0・bp・lr を枠から戻し、最後の iret が SR と PC を戻す。',
+        'SR の割り込み許可も戻るので、選ばれたスレッドは割り込まれた所から、何もなかったように続きを走る。別のスレッドが選ばれていれば、CPU はそのスレッドの続きにいる。'],
+      values: () => [['最後の命令', 'iret（SR と PC を戻す）']],
+      code: [KF('arch', 'irq_trampoline.masm', 'irq_resume')] },
+  ],
+};
+// steps' texts and values may read the recordings when shown
+for (const st of KERNEL_TOUR.steps) {
+  for (const key of ['text', 'values']) if (typeof st[key] === 'function') Object.defineProperty(st, key, { get: st[key] });
+}
+const KERNEL_PARTS = {
+  arch: { does: 'CPU が割り込みで飛んでくる入口。レジスタを 16 語の枠に残し、終わったらその枠から戻る（iret）。',
+    takes: 'CPU が積んだ PC と SR', gives: '枠の番地（sp）を振り分けへ',
+    fns: [KF('kernel', 'irq_dispatch.unsafe.mln', 'entry'), KF('arch', 'irq_trampoline.masm', 'irq_trampoline'), KF('arch', 'irq_trampoline.masm', 'irq_resume'), KF('arch', 'irq.unsafe.mln', 'set_handler')] },
+  dispatch: { does: '原因の語を読んで書き戻し、原因ごとの係を呼ぶ。キー・マウス・シリアルは列へ、違反はプロセスを終わらせ、SYSCALL はシステムコールへ、タイマーは scheduler.tick へ。',
+    takes: '原因の語（割り込みの装置）', gives: '次に戻る枠の番地',
+    fns: [KF('kernel', 'irq_dispatch.unsafe.mln', 'dispatch')] },
+  seats: { does: 'スレッドの表（席）。切り替えのたびに、離れるスレッドの枠を保存し、次の席から一周して走れるスレッドを選ぶ。',
+    takes: '割り込まれたスレッドの枠', gives: '次に走るスレッドの枠',
+    fns: [KF('kernel', 'scheduler.unsafe.mln', 'reschedule'), KF('kernel', 'scheduler.unsafe.mln', 'find_next_runnable'), KF('kernel', 'thread.unsafe.mln', 'switch_out'), KF('kernel', 'thread.unsafe.mln', 'make_running')] },
+  strip: { does: '切り替えのたびに時計を読み、前回からの時間を、走っていたプロセス・カーネル・idle に足す。記録紙は、その足し先を時間の順に並べたもの。',
+    takes: '時計（タイマーの装置）', gives: 'プロセスごとの CPU 時間（Task Manager が読む）',
+    fns: [KF('kernel', 'scheduler.unsafe.mln', 'charge_elapsed'), KF('kernel', 'scheduler.unsafe.mln', 'charge'), KF('kernel', 'scheduler.unsafe.mln', 'charge_to')] },
+  io: { does: 'キー・マウス・シリアルの出来事を、装置の列からカーネルの列へ移す。OS の service task がそこから 1 つずつ取り出す。',
+    takes: '装置のレジスタ', gives: 'カーネルの列と、INPUT・SERIAL の知らせ' },
+  procs: { does: 'プロセスの表。.mbin を読み込み、プロセスごとのページ表を持つ。切り替えでは、そのページ表を MMU に入れる。',
+    takes: 'ディスクの .mbin', gives: 'ページ表の番地（get_pdbr）',
+    fns: [KF('kernel', 'process.mln', 'get_pdbr')] },
+  calls: { does: 'システムコールの窓。r1 の番号で振り分け、r5・r6・r7 を引数にし、結果を r1（状態）と r2（値）に書く。OS_CALL は、MyOS が起動時に登録した関数へ渡す。',
+    takes: '枠の r1・r5・r6・r7', gives: '枠の r1・r2',
+    fns: [KF('kernel', 'syscall.unsafe.mln', 'dispatch'), KF('kernel', 'syscall.unsafe.mln', 'set_os_handler')] },
+  ipc: { does: 'プロセスやスレッドのあいだで 24 語の手紙を送る筒。1 本ごとに決まった数の枠のリングを持ち、空きがあれば写し、無ければ断る。',
+    takes: '24 語', gives: '24 語（受け取る側へ）',
+    fns: [KF('kernel', 'ipc.unsafe.mln', 'send'), KF('kernel', 'ipc.unsafe.mln', 'recv')] },
+  mem: { does: '仮想アドレスを 10・10・12 ビットに分けて 2 段のページ表を引く仕組みと、ページ枠とカーネルのヒープ。',
+    takes: 'プロセスやカーネルの頼み', gives: 'ページ枠・ページ表・ヒープのメモリ' },
+  cfg: { does: '上限の数（kernel_config）、デバッグ出力、見本のユーザプログラム。' },
+};
+
 // MyKernel: an instrument panel. The lamps and counters are the interrupts the CPU-time recording counted in its
 // 23 seconds; the paper strip is who had the CPU then, replayed by a moving pen; the LED board is the thread table
 // with the threads that ran lit; the toggles are the system calls, up where the gate answers; the cabinet, the
 // tubes and the address register are the processes, the IPC channels and the memory.
 SCENE(P('kernel'), {
+  tour: KERNEL_TOUR,
+  parts: KERNEL_PARTS,
   lead: `カーネルの計器盤。灯りと数字は CPU 時間の記録（23 秒）で数えた割り込み、記録紙はそのあいだ CPU を使ったスレッド。スレッドの席は ${nf(F('kernel.max_threads'))}、プロセスの引き出しは ${nf(F('kernel.max_procs'))}、システムコールは ${nf(F('syscalls'))} 番まで（OS_CALL は MyOS へ渡す）。`,
   draw(k) {
     const kd = (...x) => idOf(P('kernel'), ...x);
@@ -2628,7 +2973,7 @@ SCENE(P('kernel'), {
     // --- the interrupt lamps: cause bits 0..9, with the recording's counts
     const irq = (cpu && cpu.counts && cpu.counts.irq) || {};
     const causes = [['タイマー', irq.timer], ['マウス', irq.mouse], ['シリアル'], ['SSD', null, true], ['SYSCALL', irq.syscall], ['ページ\n違反'], ['権限違反'], ['キー', irq.keyboard], ['不正命令'], ['自動操作']];
-    const lc = mod(L.lamps, '割り込み（原因の語の 10 ビット）', { at: kd('arch'), title: '割り込みの入口', sub: '原因の語を読み、枠に保存して戻る' });
+    const lc = mod(L.lamps, '割り込み（原因の語の 10 ビット）', { at: kd('arch'), title: '割り込みの入口', sub: '原因の語を読み、枠に保存して戻る', key: 'arch' });
     const perRow = s ? 10 : 5, lrows = Math.ceil(causes.length / perRow);
     const cw = lc.w / perRow, rowH = lc.h / lrows;
     causes.forEach(([name, n, unwired], i) => {
@@ -2647,7 +2992,7 @@ SCENE(P('kernel'), {
     });
 
     // --- the dispatcher: a selector switch, turned to the cause that came most often
-    const kc = mod(L.knob, '振り分け', { at: kd('kernel', 'irq_dispatch.unsafe.mln'), title: '振り分け', sub: '原因ごとに装置を読み、時を進める' });
+    const kc = mod(L.knob, '振り分け', { at: kd('kernel', 'irq_dispatch.unsafe.mln'), title: '振り分け', sub: '原因ごとに装置を読み、時を進める', key: 'dispatch' });
     {
       const r = Math.min(kc.w, kc.h) * 0.3, cx = kc.x + kc.w / 2, cy = kc.y + kc.h / 2 + 4;
       const stops = ['タイマー', 'マウス', 'SYSCALL', 'キー', 'ほか'];
@@ -2658,13 +3003,15 @@ SCENE(P('kernel'), {
         if (r > 16) k.text(cx + Math.cos(a) * (r + 10), cy + Math.sin(a) * (r + 10) + 3, nm, { cls: 'kp-note', anchor: Math.cos(a) < -0.2 ? 'end' : Math.cos(a) > 0.2 ? 'start' : 'middle' });
       });
       k.circle(cx, cy, r, 'kp-knob');
-      const a = Math.PI * (0.8 + (2 / 4) * 1.4);
+      // at rest it points at the cause that came most often; while the timer's interrupt is followed, at the timer
+      const timerShown = k.mode === 'full' && stepOf(SCENES.get(P('kernel'))) >= 4;
+      const a = Math.PI * (0.8 + ((timerShown ? 0 : 2) / 4) * 1.4);
       k.line(cx, cy, cx + Math.cos(a) * r * 0.82, cy + Math.sin(a) * r * 0.82, 'kp-pointer');
-      if (kc.h > 90) k.text(cx, kc.y + kc.h - 2, '最多の SYSCALL に', { cls: 'kp-note', anchor: 'middle', max: kc.w });
+      if (kc.h > 90) k.text(cx, kc.y + kc.h - 2, timerShown ? 'タイマーへ' : '最多の SYSCALL に', { cls: 'kp-note', anchor: 'middle', max: kc.w });
     }
 
     // --- the threads' seats: an LED board, the threads that had the CPU in the recording lit
-    const sc = mod(L.seats, `スレッドの席 ${nf(F('kernel.max_threads'))}`, { at: [kd('kernel', 'thread.unsafe.mln'), kd('kernel', 'scheduler.unsafe.mln')], title: 'スレッドの席', sub: `${nf(F('kernel.max_threads'))} 席・1 プロセス ${nf(F('kernel.threads_per_proc'))} まで。順に回す` });
+    const sc = mod(L.seats, `スレッドの席 ${nf(F('kernel.max_threads'))}`, { at: [kd('kernel', 'thread.unsafe.mln'), kd('kernel', 'scheduler.unsafe.mln')], title: 'スレッドの席', sub: `${nf(F('kernel.max_threads'))} 席・1 プロセス ${nf(F('kernel.threads_per_proc'))} まで。順に回す`, key: 'seats' });
     {
       const ran = new Map(((cpu && cpu.lanes) || []).filter(([key]) => /^t\d+$/.test(key)).map(([key, label]) => [Number(key.slice(1)), label]));
       const n = F('kernel.max_threads') || 256, side = Math.round(Math.sqrt(n));
@@ -2684,7 +3031,7 @@ SCENE(P('kernel'), {
     }
 
     // --- the device queues: three jacks
-    const ic = mod(L.io, '装置の受け口', { at: kd('io'), title: '装置の受け口', sub: 'キー・マウス・シリアル' });
+    const ic = mod(L.io, '装置の受け口', { at: kd('io'), title: '装置の受け口', sub: 'キー・マウス・シリアル', key: 'io' });
     {
       const names = ['キー', 'マウス', 'シリアル'];
       if (!ic.short) names.forEach((nm, i) => {
@@ -2737,7 +3084,7 @@ SCENE(P('kernel'), {
     }
 
     // --- the processes: a cabinet of drawers, the Task Manager's processes tagged
-    const pc = mod(L.procs, s ? `プロセスの引き出し ${nf(F('kernel.max_procs'))}` : `プロセス ${nf(F('kernel.max_procs'))}`, { at: [kd('kernel', 'process.mln'), kd('kernel', 'loader.unsafe.mln')], title: 'プロセスの引き出し', sub: '.mbin を載せ、ページ表を持つ' });
+    const pc = mod(L.procs, s ? `プロセスの引き出し ${nf(F('kernel.max_procs'))}` : `プロセス ${nf(F('kernel.max_procs'))}`, { at: [kd('kernel', 'process.mln'), kd('kernel', 'loader.unsafe.mln')], title: 'プロセスの引き出し', sub: '.mbin を載せ、ページ表を持つ', key: 'procs' });
     {
       const n = F('kernel.max_procs') || 16, cols = 2, rows = Math.ceil(n / cols);
       const dw = pc.w / cols, dh = Math.min(pc.h / rows, 30);
@@ -2756,7 +3103,7 @@ SCENE(P('kernel'), {
     }
 
     // --- the system calls: a row of toggles, up where the gate answers the number
-    const yc = mod(L.calls, `システムコール ${nf(F('syscalls'))}（上がっているのは答える番号）`, { at: [kd('kernel', 'syscall.unsafe.mln'), kd('kernel', 'user_access.unsafe.mln')], title: 'システムコールの窓', sub: `${nf(F('syscalls'))} の番号。OS_CALL は MyOS へ` });
+    const yc = mod(L.calls, `システムコール ${nf(F('syscalls'))}（上がっているのは答える番号）`, { at: [kd('kernel', 'syscall.unsafe.mln'), kd('kernel', 'user_access.unsafe.mln')], title: 'システムコールの窓', sub: `${nf(F('syscalls'))} の番号。OS_CALL は MyOS へ`, key: 'calls' });
     {
       const names = F('syscall.names') || [], handled = new Set(F('syscall.handled') || []);
       const toggle = (cx, top, bw, bh, on, os) => {
@@ -2787,7 +3134,7 @@ SCENE(P('kernel'), {
     }
 
     // --- the IPC channels: a rack of glass tubes
-    const tc = mod(L.ipc, `IPC の筒 ${nf(F('ipc.channels'))}`, { at: kd('kernel', 'ipc.unsafe.mln'), title: 'IPC の筒', sub: `${nf(F('ipc.channels'))} 本 × ${nf((F('ipc.slots') || 1) - 1)} 通 × 24 語` });
+    const tc = mod(L.ipc, `IPC の筒 ${nf(F('ipc.channels'))}`, { at: kd('kernel', 'ipc.unsafe.mln'), title: 'IPC の筒', sub: `${nf(F('ipc.channels'))} 本 × ${nf((F('ipc.slots') || 1) - 1)} 通 × 24 語`, key: 'ipc' });
     {
       const n = F('ipc.channels') || 40, rows = 2, per = Math.ceil(n / rows), tw = tc.w / per, th = (tc.h - 18) / rows;
       for (let i = 0; i < n; i++) k.rect({ x: tc.x + (i % per) * tw + tw * 0.2, y: tc.y + Math.floor(i / per) * th + 2, w: tw * 0.6, h: th - 6 }, 'kp-tube', tw * 0.3);
@@ -2795,7 +3142,7 @@ SCENE(P('kernel'), {
     }
 
     // --- memory: the 32 bits of an address cut 10 / 10 / 12
-    const mc = mod(L.mem, s ? 'メモリ：アドレスの 32 ビット' : 'メモリ', { at: kd('mm'), title: 'メモリ', sub: `2 段のページ表・空き枠・ヒープ ${MiB(F('kernel.heap'))}` });
+    const mc = mod(L.mem, s ? 'メモリ：アドレスの 32 ビット' : 'メモリ', { at: kd('mm'), title: 'メモリ', sub: `2 段のページ表・空き枠・ヒープ ${MiB(F('kernel.heap'))}`, key: 'mem' });
     {
       const cell = mc.w / 32;
       [[0, 10, '1 段目の表'], [10, 10, '2 段目の表'], [20, 12, 'ページの中']].forEach(([from, n, nm], j) => {
@@ -2806,7 +3153,7 @@ SCENE(P('kernel'), {
     }
 
     // --- the rest: the limits, the debug log and the sample program
-    const fc = mod(L.cfg, '設定・記録・見本', { at: [kd('kernel', 'kernel_config.mln'), kd('debug'), kd('user')], title: '設定・記録・見本', sub: 'kernel_config.mln・debug/・user/' });
+    const fc = mod(L.cfg, '設定・記録・見本', { at: [kd('kernel', 'kernel_config.mln'), kd('debug'), kd('user')], title: '設定・記録・見本', sub: 'kernel_config.mln・debug/・user/', key: 'cfg' });
     if (!fc.short) k.text(fc.x, fc.y + 10, 'kernel_config・debug/・user/', { cls: 'kp-mono', max: fc.w });
   },
 });
@@ -2952,9 +3299,9 @@ SCENE(P('machine'), {
     // the timer: a crystal can
     const tx = B.x + B.w * 0.05 + devs.length * pitch, tr = { x: tx, y: devY + devH * 0.15, w: pitch * 0.7, h: devH * 0.7 };
     k.rect(tr, 'pcb-can', tr.h / 2);
-    k.hit({ x: tr.x - 3, y: tr.y - 3, w: tr.w + 6, h: tr.h + 6 }, { at: mc('timer.rs'), title: 'タイマー', sub: `原因 1・${nf(F('emu.tick'))} 命令ごと`, layer: 'emu' });
+    k.hit({ x: tr.x - 3, y: tr.y - 3, w: tr.w + 6, h: tr.h + 6 }, { at: mc('timer.rs'), title: 'タイマー', sub: `原因 1・実時間 ${nf((F('emu.timer_period_us') || 0) / 1000)} ms ごと（前から ${nf(F('emu.tick'))} 命令はあける）`, layer: 'emu' });
     silk(tr.x, devY + devH + 15, 'タイマー', { cls: 'pcb-silk2', max: pitch - 2 });
-    if (s) silk(tr.x, devY + devH + 27, `${man(F('emu.tick') || 0, '命令')}ごと`, { cls: 'pcb-silk2', max: pitch + 6 });
+    if (s) silk(tr.x, devY + devH + 27, `${nf((F('emu.timer_period_us') || 0) / 1000)} ms ごと`, { cls: 'pcb-silk2', max: pitch + 6 });
     k.line(tr.x + tr.w * 0.75, tr.y + tr.h, tr.x + tr.w * 0.75, irqLine, 'pcb-trace');
     via(tr.x + tr.w * 0.75, irqLine);
     silk(tr.x + tr.w * 0.75 + 4, irqLine - 4, '1', { cls: 'pcb-silk2' });
@@ -3029,7 +3376,7 @@ SCENE(P('machine'), {
 // through the one slot in the wall (OS_CALL, movi r1, 10). Events come back as cards sorted into a rack of handler
 // pigeonholes; the watch list sends a bound value again only when it changed; the app goes round its loop.
 SCENE(P('sdk'), {
-  lead: `SDK は郵便室。アプリの書く部品（Editor の本物の画面）は判子の 1 つになり、判子 1 つで要求 1 通（${nf((F('os.request_names') || []).filter((x) => x !== 'REPLY_CHANNEL').length || 15)} 語）の封筒ができ、OS_CALL の口 1 つから出ていく。返事とイベントは戻ってきて ${nf(F('sdk.handlers'))} の受け棚に仕分けられ、見張る値（${nf(F('sdk.bindings'))}）は変わった時だけ送り直す。`,
+  lead: `SDK は郵便室。アプリの書く部品（Editor の本物の画面）は判子の 1 つになり、判子 1 つで要求 1 通（${nf((F('os.request_names') || []).filter((x) => x !== 'REPLY_CHANNEL').length || 15)} 語）の封筒ができ、OS_CALL の口 1 つから出ていく。返事は同じ口から REPLY で受け取り、イベントは POLL で受け取って ${nf(F('sdk.handlers'))} の受け棚に仕分ける。見張る値（${nf(F('sdk.bindings'))}）は変わった時だけ送り直す。`,
   draw(k) {
     const sd = (...x) => idOf(P('sdk'), ...x);
     k.css('sdk', `
@@ -3195,18 +3542,135 @@ SCENE(P('sdk'), {
       arrow(`M${Ev.x + Ev.w + 2},${Ev.y + Ev.h * 0.6} H${Wl.x - 4}`, [Wl.x - 2, Ev.y + Ev.h * 0.6], [1, 0], '出す', [(Ev.x + Ev.w + Wl.x) / 2, Ev.y + Ev.h * 0.6 - 7]);
       const out = [Wl.x + Wl.w / 2, Wl.y + Wl.h + 2];
       const into = [Hl.x + Hl.w - 40, Hl.y - 3];
-      arrow(`M${out[0]},${out[1]} C${out[0]},${into[1] - 34} ${into[0]},${into[1] - 40} ${into[0]},${into[1]}`, into, [0, 1], 'POLL：イベントと返事', [(out[0] + into[0]) / 2, into[1] - 30]);
+      arrow(`M${out[0]},${out[1]} C${out[0]},${into[1] - 34} ${into[0]},${into[1] - 40} ${into[0]},${into[1]}`, into, [0, 1], 'POLL：イベント（返事は REPLY）', [(out[0] + into[0]) / 2, into[1] - 30]);
       arrow(`M${Hl.x - 2},${Hl.y + Hl.h * 0.5} H${Lp.x + Lp.w + 4}`, [Lp.x + Lp.w + 2, Hl.y + Hl.h * 0.5], [-1, 0], 'ハンドラ', [(Hl.x + Lp.x + Lp.w) / 2, Hl.y + Hl.h * 0.5 - 7]);
       k.text(Wl.x + Wl.w / 2, Wl.y - 2, '→ MyOS の受付', { cls: 'ml-note', anchor: 'middle' });
     }
   },
 });
 
+// The compiler's event: the line picked on the left, through the stations in the order the driver runs them
+// (run_frontend: lex, parse and the ten rewrites, check; then emit_output prints). What each station shows is the
+// recorded compile; the words for each instruction follow the CPU as myemu runs it (cpu_exec.rs).
+const MLC = (...x) => idOf(P('mlc'), ...x);
+const mlcLine = (st) => { const ls = (DATA.extras.compile && DATA.extras.compile.lines) || []; return ls.find((l) => l.line === (st.line == null ? 10 : st.line)) || ls[0] || { line: 0, text: '', tokens: [], tree: [], masm: [], words: [] }; };
+// where each local lives: the frame offset the declaration's store uses, from the recorded assembly
+function mlcLocals() {
+  const out = {};
+  for (const l of (DATA.extras.compile && DATA.extras.compile.lines) || []) {
+    const name = (l.tree.find(([, t]) => /^Name: /.test(t)) || [])[1];
+    const off = l.masm.map((m) => /^addis r3, (-\d+)$/.exec(m)).find(Boolean);
+    if (name && off && l.tree[0] && /^VarDecl/.test(l.tree[0][1])) out[off[1]] = name.slice(6);
+  }
+  return out;
+}
+// one instruction in words, as the CPU runs it
+function mlcGloss(asm, prev, locals) {
+  const parts = asm.split(/[\s,]+/).filter(Boolean), op = parts[0], a = parts[1], b = parts[2];
+  const jump = { jg: '大きければ（符号付き）', jl: '小さければ（符号付き）', ja: '大きければ（符号なし）', jb: '小さければ（符号なし）', jz: '等しければ', jnz: '等しくなければ' };
+  if (op === 'push') return a === 'lr' ? '戻り先（lr）をスタックに積む' : a === 'bp' ? '呼んだ側の bp を積む' : `${a} をスタックに積む`;
+  if (op === 'pop') return `スタックの上を ${a} に取る`;
+  if (op === 'mov') return a === 'bp' && b === 'sp' ? '今の sp を、この関数の bp にする' : `${a} に ${b} を写す`;
+  if (op === 'movi') return `${a} に ${b} を入れる`;
+  if (op === 'addis') {
+    if (a === 'sp') return `sp を ${-Number(b)} バイト下げて、ローカル変数の場所を取る`;
+    if (prev === `mov ${a}, bp` && locals[b]) return `${a} を bp${b} にする（= ${locals[b]} の場所）`;
+    return `${a} に ${b} を足す`;
+  }
+  if (op === 'load') return `${b} の番地から 1 語読んで ${a} に`;
+  if (op === 'store') return `${a} の番地に ${b} を書く`;
+  if (op === 'cmp') return `${a} と ${b} を比べる（フラグだけ変わる）`;
+  if (jump[op]) return `${jump[op]} ${a} へ飛ぶ`;
+  if (op === 'jmp') return `${a} へ飛ぶ`;
+  if (op === 'call') return `${a} を呼ぶ（戻り先を lr に）`;
+  if (op === 'lui') return `${a} に ${b} の番地の上 21 ビットを入れる`;
+  if (op === 'add') return `${a} に ${b} を足す`;
+  if (op === 'sub') return `${a} から ${b} を引く`;
+  if (op === 'syscall') return 'カーネルを呼ぶ';
+  return '';
+}
+// the functions of each station that deal with this kind of line
+function mlcKind(cur) {
+  const top = (cur.tree[0] || [])[1] || '', inner = cur.tree.map(([, t]) => t).join(' ');
+  if (/^VarDecl/.test(top)) return { name: '変数の宣言', parse: MLC('frontend', 'parser', 'parser_stmt.c', 'parse_variable_declaration'), check: MLC('semantic', 'semantic_check.c', 'semantic_check_initializer_type') };
+  if (/^While/.test(top)) return { name: 'while 文', parse: MLC('frontend', 'parser', 'parser_stmt.c', 'parse_while_stmt'), check: MLC('semantic', 'semantic_check.c', 'semantic_check_condition_type'), gen: MLC('backend/codegen', 'codegen_loops.c', 'gen_while') };
+  if (/^Return/.test(top)) return { name: 'return 文', parse: MLC('frontend', 'parser', 'parser_stmt.c', 'parse_return_stmt'), check: MLC('semantic', 'semantic_check.c', 'semantic_check_return_type') };
+  if (/Assign/.test(inner)) return { name: '代入', parse: MLC('frontend', 'parser', 'parser_expr_binop.c', 'parse_assign_expr'), check: MLC('semantic', 'semantic_check.c', 'semantic_check_assignment_type'), gen: MLC('backend/codegen', 'codegen_assign.c', 'gen_assign') };
+  if (/Call:/.test(inner)) return { name: '関数の呼び出し', check: MLC('semantic', 'semantic_check.c', 'semantic_check_call_signature'), gen: MLC('backend/codegen', 'codegen_call.c', 'gen_call') };
+  if (/^Function/.test(top)) return { name: '関数の始まり' };
+  return { name: '閉じかっこ' };
+}
+const MLC_TOUR = {
+  title: '1 行が機械語になるまで',
+  summary: (st) => {
+    const cur = mlcLine(st);
+    return [`左の count.mln の main から 1 行を選ぶと（今は ${cur.line} 行目「${cur.text.trim()}」）、その行が mlc の中を通る順に、それぞれの工程での姿と、そこで何をしているかを追える。`,
+      '見えている字句・木・アセンブリ・語は、コンパイラの断面のページが記録した本物。木は 10 段の書き換えのあとに書き出したもの。'];
+  },
+  steps: (st) => {
+    const cur = mlcLine(st), kind = mlcKind(cur), locals = mlcLocals();
+    const calls = cur.tree.map(([, t]) => /^Call: (\w+)/.exec(t)).filter(Boolean).map((m) => m[1]);
+    const lines = (DATA.extras.compile && DATA.extras.compile.lines) || [];
+    const prevWithWords = [...lines].reverse().find((l) => l.line < cur.line && (l.words || []).length);
+    const asmPairs = cur.masm.map((m, i) => [m, mlcGloss(m, cur.masm[i - 1], locals)]);
+    return [
+      { title: '入口：mlc がファイルを読む', focus: ['source', 'st-src'],
+        text: ['mlc（driver）は count.mln を丸ごと読み、字句 → 構文（最後に 10 段の書き換え）→ 検査 → 印字の順に、1 本ずつ通す。',
+          '--check は印字まで通すが何も書き出さず、誤りだけを返す（エディタの誤りの表示に使う）。--serve は標準入力の 1 行ごとに 1 本ずつコンパイルし、import したモジュールを次の 1 本のためにとっておく。'],
+        values: [['ファイル', (DATA.extras.compile && DATA.extras.compile.source) || ''], ['この行', `${cur.line} 行目・${cur.text.length} 文字・${kind.name}`]],
+        code: [MLC('driver', 'driver_compile.c', 'compile_one'), MLC('driver', 'driver_compile.c', 'run_frontend')] },
+      { title: '字句：文字をトークンに切る', focus: ['st-tok'],
+        text: [`lexer は文字を左から読み、空白とコメントを飛ばして、意味の 1 つずつ（トークン）に切る。キーワードは決まった種類（I32・WHILE・RETURN など）に、名前は IDENTIFIER に、数は NUMBER に、記号はそれぞれの種類になる。`,
+          cur.tokens.length ? `この行は ${cur.tokens.length} 個：${cur.tokens.map(([kk, v]) => `${v}（${kk}）`).join('、')}。` : 'この行にトークンは無い。'],
+        values: [['トークンの種類', `${nf(F('mlc.tokens'))} 種類`]],
+        code: [MLC('frontend', 'lexer', 'lexer.c', 'lexer_next_token'), MLC('frontend', 'lexer', 'lexer.c', 'isReservedWord')] },
+      { title: '構文：トークンを木にする', focus: ['st-tree'],
+        text: [`parser はトークンの並びを文法に当てはめ、木を組む。この行は「${kind.name}」の枝になる。`,
+          cur.tree.length ? `記録の木：${cur.tree.slice(0, 6).map(([, t]) => t.replace(/\s+/g, ' ').trim()).join(' ／ ')}${cur.tree.length > 6 ? ' …' : ''}` : ''],
+        values: [['節の種類', `${nf(F('mlc.ast'))} 種類`]],
+        code: [MLC('frontend', 'pipeline', 'frontend_pipeline.c', 'parse_program'), ...(kind.parse ? [kind.parse] : [])] },
+      { title: '書き換え：木を平らにする', focus: ['st-pass'],
+        text: [`parse_program の最後に、lower_program が木を ${(F('mlc.passes') || []).length} 段で書き換える。総称・注釈・DOM の部品・クロージャ・メソッドの呼び出しなど、印字が知らない書き方を、ふつうの関数と呼び出しに直す。`,
+          calls.length ? `記録の木では、この行の呼び出しは ${calls.join('・')} という 1 つの名前になっている（書き方は「モジュール.関数」）。` : 'この行は書き換えの要らない形なので、木はほぼそのまま通る。'],
+        values: [['段', (F('mlc.passes') || []).join(' → ')]],
+        code: [MLC('frontend', 'pipeline', 'frontend_pipeline.c', 'lower_program')] },
+      { title: '検査：型と借用を確かめる', focus: ['st-check'],
+        text: ['semantic は木を見て、型が合うか、名前が分かるか、借用の決まりを守っているかを確かめる。誤りがあればここで止まり、エディタにも同じ誤りが出る。',
+          `この行（${kind.name}）は、記録では誤り無しで通った。`],
+        values: [['誤りの種類', `${nf(F('mlc.diagnostics'))} 種類（E と W）`]],
+        code: kind.check ? [kind.check] : [] },
+      { title: '印字：命令の列にする', focus: ['st-asm'],
+        text: cur.masm.length
+          ? ['codegen は木を .masm（アセンブリ）に打つ。ローカル変数は bp からの場所に置き（' + Object.entries(locals).map(([o, n]) => `${n} は bp${o}`).join('、') + '）、式はスタックに push と pop をしながら計算する。',
+            'この行の命令を、CPU が実際にすることで読むと次のとおり。あとで myas がこれを 1 行ずつ 32 ビットの語にする。']
+          : [calls.length && prevWithWords ? `この行の命令は、行の表（count.mbin.lines）では ${prevWithWords.line} 行目の分に数えられている。呼び出しの文には .loc が付かないため。` : 'この行だけの命令は無い（閉じかっこなど）。'],
+        values: asmPairs.length ? asmPairs.slice(0, 10).map(([m, g2]) => [m, g2]) : [],
+        code: [MLC('backend/codegen', 'codegen_stmt.c', 'gen_stmt'), ...(kind.gen ? [kind.gen] : [])] },
+    ];
+  },
+};
+const MLC_PARTS = {
+  'st-src': { does: 'mlc の入口。ファイルを読み、各工程を順に呼び、.masm と依存の一覧を書き出す。--check（書き出さずに誤りだけ）と --serve（1 行に 1 本、モジュールはとっておく）もここで切り替える。',
+    takes: '.mln のファイル', gives: '.masm（myas へ）', fns: [MLC('driver', 'driver_compile.c', 'compile_one'), MLC('driver', 'driver_compile.c', 'run_frontend'), MLC('driver', 'driver_compile.c', 'emit_output')] },
+  'st-tok': { does: '文字の並びを、種類の付いたトークンの並びに切る。コメントと空白は捨てる。', takes: '文字', gives: 'トークン（種類・値・行・桁）',
+    fns: [MLC('frontend', 'lexer', 'lexer.c', 'lexer_next_token'), MLC('frontend', 'lexer', 'lexer.c', 'isReservedWord'), MLC('frontend', 'lexer', 'lexer.c', 'isIdentifier')] },
+  'st-tree': { does: 'トークンの並びを文法に当てはめて、節の木を組む。import した先は、モジュールの棚から 1 度だけ読む。', takes: 'トークン', gives: '節の木',
+    fns: [MLC('frontend', 'pipeline', 'frontend_pipeline.c', 'parse_program'), MLC('frontend', 'parser', 'parser_stmt.c', 'parse_block')] },
+  'st-pass': { does: '木を 10 段で書き換え、印字が知らない書き方をふつうの関数と呼び出しに直す。', takes: '組んだばかりの木', gives: '平らな木',
+    fns: [MLC('frontend', 'pipeline', 'frontend_pipeline.c', 'lower_program')] },
+  'st-check': { does: '型・名前・借用を確かめ、誤りを E と W の番号で出す。エディタの誤りの表示も、ここが出したもの。', takes: '平らな木', gives: '確かめた木、または誤り',
+    fns: [MLC('semantic', 'semantic_check.c', 'semantic_check_initializer_type'), MLC('semantic', 'semantic_check.c', 'semantic_check_call_signature')] },
+  'st-asm': { does: '木を .masm の命令の列にする。ローカル変数を bp からの場所に置き、式をスタックで計算し、行の場所（.loc）を添える。', takes: '確かめた木', gives: '.masm',
+    fns: [MLC('backend/codegen', 'codegen_stmt.c', 'gen_stmt'), MLC('backend/codegen', 'codegen_expr.c', 'gen_expr'), MLC('backend/codegen', 'codegen_call.c', 'gen_call')] },
+};
+
 // MyLangCompiler as an X-ray of one line. On the left, the real main of count.mln; pick a line and watch it go down
 // the line of stations: the characters the driver reads, the tokens the lexer cuts, the tree the parser builds, the
 // ten rewrites in the order the front end runs them, the checker, and the assembly the code generator prints, with
 // the words myas makes of it. Everything shown for the line is from the compiler page's recorded compile.
 SCENE(P('mlc'), {
+  tour: MLC_TOUR,
+  parts: MLC_PARTS,
   lead: `mlc は流れ作業。左の count.mln（本物）の行を押すと、その行が字句（${nf(F('mlc.tokens'))} 種類のトークン）・構文（${nf(F('mlc.ast'))} 種類の節）・${nf((F('mlc.passes') || []).length || 10)} 段の書き換え・検査・印字を通って、どう変わるかが見える。どれも記録した本物のコンパイル。`,
   draw(k) {
     const m = (...x) => idOf(P('mlc'), ...x), fe = (...x) => m('frontend', ...x), inc = (x) => m('inc/mylang', x);
@@ -3262,6 +3726,7 @@ SCENE(P('mlc'), {
     // --- the source, its lines pressable
     const Sr = L.src;
     k.rect(Sr, 'xr-src', 8);
+    k.hit(Sr, { at: P('apps', 'コマンド/count.mln'), title: 'count.mln', sub: 'シェルの count コマンド（本物）', key: 'source', rx: 8 });
     k.text(Sr.x + 10, Sr.y + 16, `${(comp && comp.source || '').split('/').pop()} の main（本物）`, { cls: 'xr-srcno', max: Sr.w - 20 });
     const shown = s ? lines : (() => { const i = Math.max(0, lines.indexOf(cur)); const a = Math.max(0, Math.min(lines.length - 5, i - 2)); return lines.slice(a, a + 5); })();
     const la = { x: Sr.x + 6, y: Sr.y + 24, w: Sr.w - 12 - (s ? 0 : 40), h: Sr.h - 30 - (s ? 30 : 0) };
@@ -3309,8 +3774,8 @@ SCENE(P('mlc'), {
       k.rect({ x: st.x + 8, y: st.y + 8, w: st.w - 16, h: 22 }, 'xr-plate', 3);
       k.text(st.x + st.w / 2, st.y + 23, name, { cls: 'xr-platetext', anchor: 'middle', max: st.w - 20 });
       if (st.h > 52) k.lines(st.x + 8, st.y + 46, sub, st.w - 14, { cls: 'xr-note', n: st.h > 74 ? 2 : 1, lh: 13 });
-      k.hit(st, { at: ids, title: name, sub, key: `st-${kind}`, rx: 6 });
       const wnd = { x: r.x + sw + 14, y: r.y, w: r.w - sw - 14, h: r.h };
+      k.hit({ x: r.x, y: r.y, w: r.w, h: r.h }, { at: ids, title: name, sub, key: `st-${kind}`, rx: 6 });
       k.rect(wnd, 'xr-window', 6);
       k.path(`M${st.x + st.w},${st.y + st.h / 2} H${wnd.x}`, 'xr-arrow');
       const pad = 10, inner = k.inset(wnd, pad, 8);
@@ -4373,6 +4838,7 @@ addEventListener('hashchange', () => {
   const [at, pick] = readHash();
   if (M !== was) { measures(); render(); setView(REST()); legend(); panel(); }
   if (at !== focus || JSON.stringify(pick) !== JSON.stringify(sel)) go(at, pick, { noHash: true });
+  else if (tourOf(SCENES.get(focus)) && !busy) { render(); setView(REST()); panel(); }
 });
 if (D.map) { $('back').hidden = false; $('map-link').href = D.map; }
 $('footer').textContent = `${D.title || ''} · 手描きのページ`;

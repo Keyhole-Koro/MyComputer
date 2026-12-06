@@ -197,6 +197,15 @@ FACTS = {
     'sdk.example': ('system/MyOS', 'src/apps/editor.dom.mln', markup),
     'test.example': ('toolchain/MyStdLib', 'tests/annotations_in_image.unsafe.test.mln', first_test),
     'os.services': ('', 'contracts/myos/services.contract.mln', mln_enum('OsService')),
+    # what the kernel's interrupt path uses: the frame's words, the device addresses, the timer's period
+    'kernel.frame': ('system/MyKernel', 'src/arch/irq_frame.unsafe.mln', lambda text: [[int(o), n, d.strip()] for o, n, d in re.findall(r'^//\s+\+(\d+)\s+(\S+)[ \t]*(.*)$', text, re.M)] or None),
+    'kernel.irq_vector': ('system/MyKernel', 'src/arch/irq.unsafe.mln', value(r'IRQ_VECTOR_ADDR\s*=\s*(0x[0-9A-Fa-f]+)')),
+    'kernel.irq_cause': ('system/MyKernel', 'src/kernel/irq_dispatch.unsafe.mln', value(r'IRQ_CAUSE_ADDR\s*=\s*(0x[0-9A-Fa-f]+)')),
+    'kernel.timer_addr': ('system/MyKernel', 'src/kernel/scheduler.unsafe.mln', value(r'TIMER_ADDR\s*=\s*(0x[0-9A-Fa-f]+)')),
+    'kernel.pdbr_addr': ('system/MyKernel', 'src/kernel/scheduler.unsafe.mln', value(r'MMU_PDBR_ADDR\s*=\s*(0x[0-9A-Fa-f]+)')),
+    'kernel.ksp_addr': ('system/MyKernel', 'src/kernel/scheduler.unsafe.mln', value(r'KERNEL_SP_ADDR\s*=\s*(0x[0-9A-Fa-f]+)')),
+    'kernel.clock_shift': ('system/MyKernel', 'src/kernel/scheduler.unsafe.mln', value(r'CLOCK_SHIFT\s*=\s*(\d+)')),
+    'emu.timer_period_us': ('runtime/MyEmulator', 'src/machine/timer.rs', value(r'period: Some\(Duration::from_micros\((\d+)\)\)')),
     # the rewrites the front end runs, in order: the calls in lower_program but its checks and set-up
     'mlc.passes': ('toolchain/MyLangCompiler', 'src/frontend/pipeline/frontend_pipeline.c', lambda text: (lambda m: [f for f in re.findall(r'^\s*(\w+)\(context, program', m.group(1), re.M)
                    if not f.startswith(('ensure_', 'dom_lowering_', 'append_'))] if m else None)(re.search(r'static void lower_program\(.*?\{(.*?)\n\}', text, re.S))),

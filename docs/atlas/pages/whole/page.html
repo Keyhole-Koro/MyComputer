@@ -118,6 +118,26 @@ footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--tex
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .panel .go { margin: var(--space-1) 0 var(--space-2); }
 .chips a, .chips span { font-size: var(--text-xs); border: 1px solid var(--border-strong); border-radius: 999px; padding: 0 var(--space-2); text-decoration: none; white-space: nowrap; }
+/* the event, step by step, and a part's explanation */
+.tour, .part { margin: var(--space-3) 0; padding: var(--space-3); border-radius: var(--radius-sm); background: var(--surface-2); }
+.part { border-left: 3px solid var(--accent); }
+.tour-head { font-size: var(--text-sm); color: var(--text-2); margin-bottom: var(--space-2); }
+.tour-head b { color: var(--text); }
+.tour-nav { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: var(--space-2); }
+.tour-nav button { padding: 0 var(--space-2); min-width: 2em; font-size: var(--text-xs); line-height: 1.9; }
+.tour-pn { margin-left: auto; display: inline-flex; gap: 4px; }
+.tour-pn button { min-width: 2.4em; font-size: var(--text-sm); }
+.tour-pn button:disabled { opacity: 0.4; cursor: default; }
+.tour-title { font-size: var(--text-md) !important; color: var(--text) !important; margin: var(--space-2) 0 var(--space-1) !important; letter-spacing: 0 !important; }
+.tour p, .part p { margin: var(--space-1) 0 var(--space-2); font-size: var(--text-sm); }
+.tour-values, .part-dl { display: grid; grid-template-columns: minmax(4em, max-content) minmax(0, 1fr); gap: 4px var(--space-3); margin: var(--space-2) 0; font-size: var(--text-sm); line-height: 1.5; }
+.tour-values dt, .part-dl dt { color: var(--text-2); max-width: 8.5em; }
+.tour-values dd, .part-dl dd { margin: 0; min-width: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.tour-values dt { font-family: var(--font-mono); font-size: var(--text-xs); padding-top: 1px; }
+.part-dl dt { font-weight: 600; }
+.tour-code, .part-steps { display: flex; flex-wrap: wrap; gap: 2px var(--space-2); font-size: var(--text-xs); align-items: baseline; }
+.tour-code .lab, .part-steps .lab { color: var(--text-2); width: 100%; }
+.part-steps .link { font-size: var(--text-xs); }
 
 /* ---- what the pictures are drawn with ---- */
 .scene-bg { fill: var(--surface-2); stroke: var(--border-strong); }
@@ -178,6 +198,17 @@ footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--tex
 .control .ctl { font: 600 12px var(--font-sans); fill: var(--text); pointer-events: none; }
 .control.on .ctl { fill: var(--accent-text); }
 .glyph rect { fill: var(--text); }
+/* a step of an event: everything dimmed but what the step is about */
+.spot-dim { fill: var(--bg); opacity: 0.7; }
+.spot-ring { fill: none; stroke: var(--accent); stroke-width: 2.5; }
+.spot-badge { fill: var(--accent); }
+.spot-num { font: 700 13px var(--font-sans); fill: var(--accent-text); }
+.spot-card { fill: var(--surface); stroke: var(--accent); stroke-width: 1.5; }
+.spot-t { font: 650 12px var(--font-sans); fill: var(--text); }
+.spot-s { font: 400 10.5px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
+.spot-m { font: 600 10.5px var(--font-mono); fill: var(--text); }
+.spot-cell { fill: var(--surface-2); stroke: var(--border-strong); }
+.spot-cell.on { fill: color-mix(in srgb, var(--accent) 30%, var(--surface)); stroke: var(--accent); }
 .press { cursor: pointer; outline: none; }
 .press > rect { fill: transparent; stroke: transparent; stroke-width: 1.5; }
 .press:hover > rect, .press:focus-visible > rect { stroke: var(--accent); }
