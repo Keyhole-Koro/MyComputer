@@ -196,6 +196,18 @@ FACTS = {
     'myas.op.call': ('toolchain/MyAssembler', 'src/instructions.c', value(r'\{"call",\s*(0x[0-9A-Fa-f]+)\}')),
     'sdk.example': ('system/MyOS', 'src/apps/editor.dom.mln', markup),
     'test.example': ('toolchain/MyStdLib', 'tests/annotations_in_image.unsafe.test.mln', first_test),
+    'os.services': ('', 'contracts/myos/services.contract.mln', mln_enum('OsService')),
+    # the rewrites the front end runs, in order: the calls in lower_program but its checks and set-up
+    'mlc.passes': ('toolchain/MyLangCompiler', 'src/frontend/pipeline/frontend_pipeline.c', lambda text: (lambda m: [f for f in re.findall(r'^\s*(\w+)\(context, program', m.group(1), re.M)
+                   if not f.startswith(('ensure_', 'dom_lowering_', 'append_'))] if m else None)(re.search(r'static void lower_program\(.*?\{(.*?)\n\}', text, re.S))),
+    'fw.prints': ('system/MyFirmware', 'src/fw/main.unsafe.mln', lambda text: [x.replace('\\n', '') for x in re.findall(r'print_str\("([^"]*)"\)', text)] or None),
+    'fw.start': ('system/MyFirmware', 'src/boot/stub.masm', lambda text: [l.rstrip() for l in text.split('\n') if l.strip() and not l.startswith('import')][:4] or None),
+    'os.s0_cap': ('system/MyOS', 'src/ipc/gateway.unsafe.mln', value(r'S0_CAP\s*=\s*(\d+)')),
+    'os.s1_cap': ('system/MyOS', 'src/ipc/gateway.unsafe.mln', value(r'S1_CAP\s*=\s*(\d+)')),
+    'os.out_cap': ('system/MyOS', 'src/ipc/gateway.unsafe.mln', value(r'OUT_CAP\s*=\s*(\d+)')),
+    'os.result_cap': ('system/MyOS', 'src/ipc/gateway.unsafe.mln', value(r'RESULT_CAP\s*=\s*(\d+)')),
+    'os.request_names': ('system/MyOS', 'src/ipc/channel.unsafe.mln', mln_enum('RequestWord')),
+    'lsp.methods': ('tools/MyLangServerProtocol', 'src/mylang_lsp/protocol/server.py', lambda text: list(dict.fromkeys(re.findall(r'method == "([^"]+)"', text))) or None),
     'syscalls': ('', 'contracts/myos/syscall.contract.mln', lambda text: (lambda m: len([x for x in re.sub(r'//[^\n]*', '', m.group(1)).split(',') if x.strip()]) if m else None)(re.search(r'enum Syscall \{(.*?)\}', text, re.S))),
 }
 
@@ -220,11 +232,13 @@ def facts(repos):
         out['syscall.handled'] = [n for n in out.get('syscall.names', []) if f'Syscall::{n}' in gate]
     except (subprocess.CalledProcessError, KeyError):
         print('  fact syscall.handled: the kernel gate could not be read', file=sys.stderr)
-    tests = 0
+    tests = []
     for path, sha, _u in repos:
         for line in git(ROOT / path if path else ROOT, 'ls-tree', '-rz', '--name-only', sha).split('\0'):
-            tests += line.endswith('.test.mln')
-    out['test.files'] = tests
+            if line.endswith('.test.mln'):
+                tests.append(f'{path}/{line}' if path else line)
+    out['test.files'] = len(tests)
+    out['test.names'] = sorted(tests)
     return out
 
 
@@ -893,6 +907,7 @@ def main():
         'threads': [[t['n'], t['v']] for t in calls['tree'].get('c', [])],
         'facts': facts(repos),
         'desktop': desktop(),
+        'extras': extras(),
         'tree': export(root),
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
@@ -927,6 +942,96 @@ def desktop():
     wins = [[n['name'], n.get('text', ''), *(round(n['bounds'][x] / k) for x in ('x', 'y', 'width', 'height'))]
             for n in d['nodes'] if n.get('role') == 'window' and n.get('visible')]
     return {'title': d.get('title'), 'sources': d.get('sources'), 'windows': wins}
+
+
+def extras():
+    """What the other hand-drawn pages recorded, cut down to what the pictures here draw: the screen page's DOM,
+    the boot page's lanes, the disk page's entries, a few of the glyph page's real glyphs, the CPU-time page's
+    counts, and the compiler page's real compile of count.mln's main, line by line."""
+    import base64
+    here, out = HERE.parent, {}
+    def load(name):
+        f = here / name
+        return json.loads(f.read_text(encoding='utf-8')) if f.is_file() else None
+    dom = load('screen/data/dom.json')
+    if dom:
+        k = dom.get('scale') or 1
+        out['dom'] = {'title': dom['title'], 'nodes': [[n['id'], n['role'], n['name'], n['parent'], *(round(n['bounds'][x] / k) for x in ('x', 'y', 'width', 'height'))] for n in dom['nodes']]}
+    boot = load('boot/data/boot.json')
+    if boot:
+        out['boot'] = {'end': boot['end'], 'lanes': [[l['key'], l['name'], l['layer'], l['total'], l['runs'][0][0] if l['runs'] else None] for l in boot['lanes']],
+                       # the firmware's calls, in the order they ran: [function, first instruction, last, depth]
+                       'fw': [[boot['fns'][c[1]][0], c[2], c[3], c[4]] for c in boot['calls'] if c[0] == 'firmware']}
+    disk = load('disk/data/disk.json')
+    if disk:
+        out['disk'] = {'entries': [[e['path'], bool(e.get('dir')), e['first'], e['size'], e.get('chain') or []] for e in disk['entries']],
+                       'kernel': {x: disk['kernel'][x] for x in ('block', 'blocks', 'max_blocks', 'bytes')},
+                       'image': {x: disk['image'][x] for x in ('bytes', 'host_bytes')},
+                       'geometry': {x: disk['geometry'][x] for x in ('BLOCK_SIZE', 'BLOCK_COUNT', 'SB_BLOCK', 'ENTRY_BLOCK', 'BITMAP_BLOCK', 'DATA_START', 'MAX_FILES')},
+                       'used': disk['bitmap']['count']}
+    cpu = load('cpu-time/data/trace.json')
+    if cpu:
+        out['cpu'] = {'counts': cpu['counts'], 'lanes': [[l['key'], l['label'], l['layer']] for l in cpu['lanes']], 'title': cpu['title']}
+    if cpu:
+        seg, marks = cpu['seg'], cpu['marks']
+        runs = []   # [account, instructions], consecutive segments of one account merged
+        for a, i in zip(seg['a'], seg['i']):
+            if runs and runs[-1][0] == a:
+                runs[-1][1] += i
+            else:
+                runs.append([a, i])
+        at = [0]
+        for i in seg['i']:
+            at.append(at[-1] + i)
+        place = lambda j: at[min(j, len(at) - 1)]
+        out['cpu'].update({
+            'runs': runs, 'instructions': at[-1], 'steps': cpu['run']['steps'], 'typed': cpu['run']['text'],
+            'ticks': [place(j) for j in marks['ticks']], 'switches': [place(j) for j in marks['switches']],
+            'requests': [place(j) for j, _what in marks['requests']], 'summary': cpu['shown'].get('summary'),
+            'tasks': [{x: row.get(x) for x in ('name', 'pid', 'threads', 'memory', 'state')} for row in cpu['shown'].get('list') or []],
+        })
+    font = load('glyphs/data/font.json')
+    if font:
+        cov = base64.b64decode(font['coverage'])
+        face = font['faces'][0]
+        chars = {}
+        for ch in 'MyComputer x':
+            adv, bx, top, w, h, off = face['glyphs'][ord(ch) - font['first']]
+            chars[ch] = [adv, bx, top, w, h, base64.b64encode(cov[off:off + w * h]).decode()]
+        out['glyphs'] = {'face': face['name'], 'px': face['px'], 'ascent': face['ascent'], 'line_h': face['line_h'], 'chars': chars}
+    comp = load('compiler/data/compiler.json')
+    if comp:
+        lines = []
+        table = comp['lineTable']
+        for ln in range(comp['range'][0], comp['range'][1] + 1):
+            text = comp['lines'][ln - 1]
+            toks = [[x['kind'], x['v']] for x in comp['tokens'] if x['line'] == ln]
+            spans = [(e['a'], table[i + 1]['a'] if i + 1 < len(table) else comp['end']) for i, e in enumerate(table) if e['line'] == ln]
+            words = [i for i, w in enumerate(comp['words']) if any(a <= w['a'] < b for a, b in spans)]
+            wset = set(words)
+            masm = [m['text'] for m in comp['masm'] if m.get('kind') == 'instr' and wset & set(m.get('words') or [])]
+            mine = {tk['i'] for tk in comp['tokens'] if tk['line'] == ln}
+            nodes = [n for n in comp['tree'] if mine & set(n.get('own') or [])]
+            top = min((n['d'] for n in nodes), default=None)
+            tree = [[n['d'] - top, n['text']] for n in nodes][:8] if nodes else []
+            ws = [[comp['words'][i]['asm'], [[f['k'], f['hi'], f['lo'], f['v'], f.get('name', '')] for f in comp['words'][i]['fields']], comp['words'][i]['w'], comp['words'][i]['a'], bool(comp['words'][i].get('fixup')), comp['words'][i]['o']] for i in words]
+            lines.append({'line': ln, 'text': text, 'tokens': toks, 'tree': tree, 'masm': masm, 'words': ws})
+        out['compile'] = {'source': comp['source'], 'function': comp['function'], 'lines': lines, 'title': comp['title'],
+                          # where the linked program's pieces landed: the entry stub, main, the library functions it calls, its strings
+                          'layout': {'base': comp['base'], 'entry': [len(comp['entry']) * 4, [w['asm'] for w in comp['entry']]], 'main': [comp['start'], comp['end']],
+                                     'callees': sorted([[name, c['a'], c['size'], c['file']] for name, c in comp['callees'].items()], key=lambda x: x[1]),
+                                     'strings': sorted([[name, s['addr'], s['len'], s['text']] for name, s in comp['strings'].items()], key=lambda x: x[1]),
+                                     'exit': comp.get('entryCall')},
+                          # a label's address is the first word after it
+                          'labels': [[m['text'].rstrip(':'), next((comp['words'][x['words'][0]]['a'] for x in comp['masm'][i + 1:] if x.get('words')), None)]
+                                     for i, m in enumerate(comp['masm']) if m.get('kind') == 'label'],
+                          'fixups': [[w['a'], w['asm'], w['o'], w['w']] for w in comp['words'] if w.get('fixup')],
+                          'isa': {'ops': {int(n): name for n, name in comp['isa']['ops'].items()}, 'regs': comp['isa']['regs']},
+                          # one word of each encoding the CPU reads, from the program itself: [asm, fields, word, address]
+                          'forms': [next(([w['asm'], [[f['k'], f['hi'], f['lo'], f['v'], f.get('name', '')] for f in w['fields']], w['w'], w['a']]
+                                         for w in comp['words'] if [f['k'] for f in w['fields']] == shape), None)
+                                    for shape in (['op', 'ra', 'rb', 'pad'], ['op', 'ra', 'imm'], ['op', 'off'])]}
+    return out
 
 
 def part_at(root, path):

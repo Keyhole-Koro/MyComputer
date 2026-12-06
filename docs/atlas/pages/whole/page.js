@@ -256,8 +256,10 @@ function kit(def, g, mode) {
     if (!textOn || str == null || str === '') return null;
     const cls = o.cls || 'label';
     const t = o.max ? fit(String(str), o.max, FONTS[cls] || FONTS.label) : String(str);
-    return t ? s('text', { x, y, class: cls, 'text-anchor': o.anchor || null, ...deco }, o.parent || k.g, t) : null;
+    return t ? s('text', { x, y, class: cls, 'text-anchor': o.anchor || null, transform: o.rotate ? `rotate(${o.rotate} ${x} ${y})` : null, ...deco }, o.parent || k.g, t) : null;
   };
+  k.textOn = textOn;
+  k.live = live;
   k.lines = (x, y, str, max, o = {}) => {
     if (!textOn || !str) return 0;
     const cls = o.cls || 'note';
@@ -339,7 +341,14 @@ function kit(def, g, mode) {
     const ids = [].concat(o.at || []);
     const grp = s('g', { class: `hit ${o.layer ? `l-${o.layer}` : layerOf(ids)}${M && ids.length && !sumOf(ids)[M] ? ' dim' : ''}` }, o.parent || k.g);
     s('rect', { x: r.x, y: r.y, width: Math.max(1, r.w), height: Math.max(1, r.h), rx: o.rx ?? 6 }, grp);
-    return region(r, o, grp);
+    const reg = region(r, o, grp);
+    if (o.mini && reg.scene) {
+      const box = o.mini, kk = Math.min(box.w / W, box.h / H);
+      const ax = o.miniAlign === 'left' ? 0 : o.miniAlign === 'right' ? 1 : 0.5, ay = o.miniAlignY === 'top' ? 0 : o.miniAlignY === 'bottom' ? 1 : 0.5;
+      reg.mini = { x: box.x + (box.w - W * kk) * ax, y: box.y + (box.h - H * kk) * ay, w: W * kk, h: H * kk };
+      if (mode !== 'measure' && mode !== 'ctx' && mode !== 'mini') { const mg = s('g', { class: 'hit-mini', ...deco }); grp.before(mg); drawMini(mg, reg.scene, reg.mini); }
+    }
+    return reg;
   };
   // A small labelled tag for one piece of code inside a picture (a tool on a shelf, a command in a list).
   k.chip = (r, o = {}) => {
@@ -390,10 +399,97 @@ function kit(def, g, mode) {
     return { mid, start: [x1, y1], end: [x2, y2] };
   };
   k.textWidth = (str, cls = 'label') => { ctx2d.font = FONTS[cls] || FONTS.label; return ctx2d.measureText(String(str)).width; };
+  // a place in the picture that is not code but changes what the picture shows (a line to look at, a step)
+  k.press = (r, o = {}) => {
+    const grp = s('g', { class: `press${o.on ? ' on' : ''}` }, o.parent || k.g);
+    s('rect', { x: r.x, y: r.y, width: Math.max(1, r.w), height: Math.max(1, r.h), rx: o.rx ?? 4 }, grp);
+    if (live && o.onPress) {
+      grp.dataset.ctl = controls.length;
+      controls.push(o.onPress);
+      grp.setAttribute('tabindex', 0);
+      grp.setAttribute('role', 'button');
+      grp.setAttribute('aria-label', o.aria || '');
+      if (o.on != null) grp.setAttribute('aria-pressed', String(!!o.on));
+    }
+    return grp;
+  };
+  // any SVG element the picture needs (gradients, patterns, markers, animateMotion…), drawing only
+  k.el = (tag, attrs, parent) => s(tag, { ...deco, ...(attrs || {}) }, parent || k.g);
+  k.uid = (prefix = 'u') => `${prefix}-${++uidSeq}`;
+  // movement only where it is watched, and never for a reader who asked for less motion
+  k.motion = (mode === 'full' || mode === 'overlay') && !REDUCED;
+  // what a picture remembers between its drawings (a step it is on, a choice made with a control)
+  k.state = STATE[def.id] || (STATE[def.id] = {});
+  k.redraw = () => {
+    if (!live || busy) return;
+    const was = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.ctl : null;
+    render();
+    setView(REST());
+    if (was != null) { const el = svg.querySelector(`.scene [data-ctl="${was}"]`); if (el) el.focus({ preventScroll: true }); }
+  };
+  // a button inside the picture that is not code: it changes what the picture shows
+  k.control = (r, o = {}) => {
+    const grp = s('g', { class: `control${o.on ? ' on' : ''}` }, o.parent || k.g);
+    s('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: o.rx ?? r.h / 2 }, grp);
+    if (textOn) s('text', { x: r.x + r.w / 2, y: r.y + r.h / 2 + 4, 'text-anchor': 'middle', class: 'ctl' }, grp, fit(o.label || '', r.w - 10, FONTS.label));
+    if (live && o.onPress) {
+      grp.dataset.ctl = controls.length;
+      controls.push(o.onPress);
+      grp.setAttribute('tabindex', 0);
+      grp.setAttribute('role', 'button');
+      grp.setAttribute('aria-label', o.aria || o.label || '');
+      if (o.on != null) grp.setAttribute('aria-pressed', String(!!o.on));
+    }
+    return grp;
+  };
+  // style rules a picture brings along (scoped by its own class names; colours from the tokens)
+  k.css = (id, text) => {
+    if (document.getElementById(`css-${id}`)) return;
+    const st = document.createElement('style');
+    st.id = `css-${id}`;
+    st.textContent = text;
+    document.head.append(st);
+  };
+  // one of the real glyphs the glyph page recorded (font_sans), as its coverage pixels; returns its advance
+  k.glyph = (ch, x, y, scale = 1, cls = 'glyph') => {
+    const g = glyphOf(ch);
+    if (!g) return 0;
+    const [adv, bx, top, w, h, cov] = g;
+    const grp = s('g', { class: cls, ...deco }, k.g);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const a = cov[j * w + i];
+      if (a) s('rect', { x: x + (bx + i) * scale, y: y + (top + j) * scale, width: scale, height: scale, opacity: (a / 255).toFixed(2) }, grp);
+    }
+    return adv * scale;
+  };
+  k.extras = DATA.extras || {};
+  // a number in seven-segment digits (an instrument's counter): h is the digit's height
+  k.seg7 = (x, y, str, hh, cls = 'seg-on', off = 'seg-off') => {
+    const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg', '-': 'g', ' ': '' };
+    const w = hh * 0.52, t2 = Math.max(1.2, hh * 0.11), gap = hh * 0.2;
+    const grp = s('g', { ...deco }, k.g);
+    [...String(str)].forEach((ch, i) => {
+      const ox = x + i * (w + gap), on = SEG[ch] ?? '';
+      const segs = { a: [ox + t2, y, w - 2 * t2, t2], b: [ox + w - t2, y + t2, t2, hh / 2 - 1.5 * t2], c: [ox + w - t2, y + hh / 2 + t2 / 2, t2, hh / 2 - 1.5 * t2],
+        d: [ox + t2, y + hh - t2, w - 2 * t2, t2], e: [ox, y + hh / 2 + t2 / 2, t2, hh / 2 - 1.5 * t2], f: [ox, y + t2, t2, hh / 2 - 1.5 * t2], g: [ox + t2, y + hh / 2 - t2 / 2, w - 2 * t2, t2] };
+      for (const [nm, [sx, sy, sw, sh]] of Object.entries(segs)) s('rect', { x: sx, y: sy, width: sw, height: sh, rx: t2 / 2, class: on.includes(nm) ? cls : off }, grp);
+    });
+    return String(str).length * (w + gap) - gap;
+  };
   k.flow = (id) => FLOWS.find((f) => f.id === id) || null;
   k.picture = (name) => D.data[name] || null;
   k.atlasNode = (id) => nodeOfAtlas.get(id) || null;
   return k;
+}
+
+let uidSeq = 0, controls = [];
+const STATE = {};
+const glyphCache = new Map();
+function glyphOf(ch) {
+  const src = DATA.extras && DATA.extras.glyphs && DATA.extras.glyphs.chars[ch];
+  if (!src) return null;
+  if (!glyphCache.has(ch)) glyphCache.set(ch, [...src.slice(0, 5), Uint8Array.from(atob(src[5]), (c) => c.charCodeAt(0))]);
+  return glyphCache.get(ch);
 }
 
 // A room's small picture of its inside: the place's own drawing, without text, scaled into the room.
@@ -491,6 +587,7 @@ function render(opts = {}) {
   sceneG = s('g', { class: 'scene' }, world);
   s('rect', { class: 'scene-bg', x: 0, y: 0, width: W, height: H, rx: 14 }, sceneG);
   miniBudget = 40;
+  controls = [];
   const def = SCENES.get(focus);
   const k = kit(def, sceneG, 'full');
   def.draw(k);
@@ -622,12 +719,16 @@ function regionAt(ev) {
 svg.addEventListener('click', (ev) => {
   if (busy) return;
   if (ev.target.closest('.ctx')) { const up = parentScene(focus); if (up != null) go(up); return; }
+  const ctl = ev.target.closest && ev.target.closest('.scene [data-ctl]');
+  if (ctl) { const run = controls[Number(ctl.dataset.ctl)]; if (run) run(); return; }
   const reg = regionAt(ev);
   if (reg) { if (reg.scene) go(reg.scene); else pickHere({ region: reg.key }); return; }
   if (sel) { pickHere(null); return; }
   if (!ev.target.closest('.scene')) { const up = parentScene(focus); if (up != null) go(up); }   // the margin outside the picture
 });
 svg.addEventListener('keydown', (ev) => {
+  const ctl = ev.target.closest && ev.target.closest('[data-ctl]');
+  if (ctl && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); const run = controls[Number(ctl.dataset.ctl)]; if (run) run(); return; }
   const el = ev.target.closest && ev.target.closest('[data-r]');
   if (!el || busy) return;
   if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); byKeys = true; el.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
@@ -954,7 +1055,7 @@ function sources() {
   const item = (bits) => { const li = h('li', {}, ul); li.append(...bits); };
   const code = (t) => h('code', {}, null, t);
   const repos = REPOS.map((r) => `${r.path || 'MyComputer'} ${r.sha.slice(0, 7)}`).join('、');
-  item(['絵：場所ごとに、その中身に合う形で手で描いた（page.js の SCENE）。部屋の中の数と、部屋が指すフォルダやファイルは記録から取る。絵の無い所は、横のパネルにファイルと関数の一覧を出す。']);
+  item(['絵：場所ごとに、その中身に合う形で手で描いた（page.js の SCENE）。全体は断面図、MyOS は平面図、カーネルは計器盤、機械は基板、MyStdLib は周期表、決まりは国境の地図、ファームウェアは絵コンテ、コンパイラは 1 行の透視図、アセンブラはデータシート、リンカは線路図、SDK は郵便室、MyProfiler はレシート、エディタの支えは交換台。押せる所が指すフォルダやファイルと、絵の中の数は記録から取る。絵の無い所は、横のパネルにファイルと関数の一覧を出す。']);
   item([`構成と行数：${DATA.date.slice(0, 10)} に、ルートの HEAD と、それが指す各リポジトリのコミットから数えた（${repos}）。テスト（tests/ や *.test.mln、Rust の #[cfg(test)]）と文書は数えない。`]);
   item(['つながり：MyLang とアセンブリの ', code('import … from'), '、C の ', code('#include "…"'), '、Rust の ', code('use crate::'), ' と ', code('mod'), '、Python・JavaScript・Java の import を読んだ。「使っている所」はそれを import しているファイルの数。']);
   item(['関数の切り分け：波かっこ、字下げ、ラベルで読んでいる（コンパイラの構文解析ではない）。行数は必ず合うが、変わった書き方では名前がずれることがある。']);
@@ -963,6 +1064,15 @@ function sources() {
   item([`バイト：カーネルの地図の記録（${b.title}、${Object.entries(b.sources).map(([k, v]) => `${k} ${v}`).join('、')}）。${KB(b.total)} のうち ${KB(b.total - b.lost)} が今のコードの名前に合った。「全体の何%」はこの記録の全体に対する割合。`]);
   item([`命令：描く仕事の内訳の記録（${i.title}、${(i.date || '').slice(0, 10)}、${Object.entries(i.sources).map(([k, v]) => `${k} ${v}`).join('、')}）。${man(i.total, '命令')}のうち、記録が「ほか」にまとめた小さな呼び出し ${man(i.folded || 0, '命令')}（${pct(i.folded || 0, i.total)}）は、どの関数か分からないので地図に入れていない。${i.lost ? `名前が今のコードに見つからなかった分が ${man(i.lost, '命令')}（${pct(i.lost, i.total)}）。` : ''}${i.truncated ? '記録は途中で切れている。' : ''}`]);
   if (DATA.desktop) item([`デスクトップの絵：画面と DOM の記録（${DATA.desktop.title}）。`]);
+  // what the pictures take from the other hand-drawn pages' recordings
+  const ex = DATA.extras || {}, got = [];
+  if (ex.dom) got.push(`画面係の分解図の層と木（画面と DOM の記録、${ex.dom.nodes.length} ノード）`);
+  if (ex.cpu) got.push(`計器盤の灯りの数と記録紙（CPU 時間の数え方の記録、${man(ex.cpu.instructions, '命令')}）`);
+  if (ex.boot) got.push(`絵コンテの時間（起動の録画の記録、firmware ${fmt.format((ex.boot.fw[0] || [])[2] || 0)} 命令）`);
+  if (ex.disk) got.push(`/bin と /apps の大きさと disk.img のブロック（ディスクの中身の記録、使っている ${ex.disk.used} ブロック）`);
+  if (ex.glyphs) got.push(`拡大鏡の字の画素（1 文字の描き方の記録、${ex.glyphs.face}）`);
+  if (ex.compile) got.push(`1 行の透視図・データシート・線路図の語と番地（コンパイラの断面の記録、${ex.compile.source.split('/').pop()} の main）`);
+  if (got.length) item([`ほかのページの記録から：${got.join('、')}。どれもそのページの記録をそのまま使い、作り直していない。`]);
   item(['作り方：', code('python3 docs/atlas/pages/whole/record.py'), ' が data/whole.json を書き、', code('make atlas'), ' がこのページにする。バイトと命令の記録は ', code('make atlas-pages'), ' で取り直す。']);
 }
 
@@ -992,1069 +1102,3240 @@ const F = (name) => (DATA.facts && DATA.facts[name] != null ? DATA.facts[name] :
 const nf = (x) => (x == null ? '?' : fmt.format(x));
 const MiB = (x) => (x == null ? '?' : `${fmt.format(Math.round(x / 1048576))} MB`);
 
+// MyComputer as a cross-section. In the middle, the tower of what runs in the machine, a floor per layer: apps on
+// top, then the SDK, MyOS, the kernel, the firmware at the ground floor and the machine in the basement; the
+// contracts are the stairs between the floors and MyStdLib the pipes that reach every floor, each with its head
+// on the roof. The factory with a sawtooth roof makes the images (compiler, assembler, linker, build, tests) and
+// sends disk.img into the basement under the ground; the observatory looks at the tower, and the machine's
+// recordings reach it by a cable under the ground.
 SCENE('', {
   name: 'MyComputer',
   covers: [''],
-  lead: '作る道具、中で動くもの、調べる道具。ソースは .masm、.mobj、.mbin になり、組み立てが disk.img に詰め、機械がそれを起動する。',
+  lead: '真ん中は機械の中で動くものの塔（上からアプリ、SDK、MyOS、カーネル、地上階にファームウェア、地下に機械）。工場はそれを作って disk.img を地下へ送り、観測所は動いた記録を受け取って調べる。部屋を押すと中へ入る。',
   draw(k) {
-    const wide = k.wide;
-    const frames = wide
-      ? { make: k.at(0.008, 0.015, 0.25, 0.97), run: k.at(0.272, 0.015, 0.47, 0.97), see: k.at(0.756, 0.015, 0.236, 0.97) }
-      : { make: k.at(0.015, 0.006, 0.97, 0.29), run: k.at(0.015, 0.306, 0.97, 0.47), see: k.at(0.015, 0.79, 0.97, 0.204) };
-    for (const [g, r] of Object.entries(frames)) {
-      k.rect(r, 'frame', 14);
-      k.text(r.x + 14, r.y + 18, GROUP[g], { cls: 'label' });
+    k.css('root', `
+      .rt-earth { fill: color-mix(in srgb, var(--kraft) 30%, var(--surface-2)); }
+      .rt-hatch { stroke: color-mix(in srgb, var(--kraft-2) 55%, transparent); stroke-width: 1; }
+      .rt-ground { stroke: var(--text-2); stroke-width: 2.2; }
+      .rt-wall { fill: none; stroke: var(--text-2); stroke-width: 2; stroke-linejoin: round; }
+      .rt-slab { fill: var(--text-2); }
+      .rt-room { fill: color-mix(in srgb, var(--k, var(--l-other)) 13%, var(--surface)); stroke: color-mix(in srgb, var(--k, var(--l-other)) 40%, var(--border-strong)); stroke-width: 1; }
+      .rt-room.dim { fill: color-mix(in srgb, var(--k, var(--l-other)) 4%, var(--surface)); }
+      .rt-shaft { fill: color-mix(in srgb, var(--k, var(--l-other)) 9%, var(--surface)); stroke: var(--border-strong); }
+      .rt-stair { fill: none; stroke: color-mix(in srgb, var(--text-3) 85%, transparent); stroke-width: 1.3; }
+      .rt-pipe { fill: none; stroke: color-mix(in srgb, var(--l-lib) 70%, var(--text-3)); stroke-width: 3; stroke-linecap: round; }
+      .rt-pipe2 { fill: none; stroke: color-mix(in srgb, var(--l-lib) 45%, var(--text-3)); stroke-width: 2; }
+      .rt-roof { fill: color-mix(in srgb, var(--k, var(--l-other)) 22%, var(--surface)); stroke: var(--text-2); stroke-width: 2; stroke-linejoin: round; }
+      .rt-glass { fill: color-mix(in srgb, var(--accent) 12%, var(--surface)); stroke: var(--text-2); stroke-width: 1.2; }
+      .rt-dome { fill: color-mix(in srgb, var(--g-see) 22%, var(--surface)); stroke: var(--text-2); stroke-width: 2; }
+      .rt-slit { fill: var(--text-2); opacity: 0.5; }
+      .rt-scope { stroke: var(--text-2); stroke-width: 7; stroke-linecap: round; }
+      .rt-scope2 { stroke: var(--text-2); stroke-width: 4; stroke-linecap: round; }
+      .rt-cable { fill: none; stroke: color-mix(in srgb, var(--g-see) 70%, var(--text-3)); stroke-width: 3; stroke-linecap: round; }
+      .rt-tunnel { fill: none; stroke: color-mix(in srgb, var(--kraft-2) 70%, var(--text-3)); stroke-width: 12; stroke-linecap: round; opacity: 0.55; }
+      .rt-belt { fill: none; stroke: var(--text-2); stroke-width: 1.6; stroke-dasharray: 7 5; }
+      .rt-crate { fill: var(--kraft); stroke: var(--kraft-2); }
+      .rt-cratetext { font: 700 10px var(--font-mono); fill: var(--text); }
+      .rt-sign { font: 700 12px var(--font-sans); fill: var(--text-2); letter-spacing: 0.12em; }
+      .rt-head { font: 650 13px var(--font-sans); fill: var(--text); }
+    `);
+    Object.assign(FONTS, { 'rt-head': `650 13px ${FONT_SANS}`, 'rt-sign': `700 12px ${FONT_SANS}`, 'rt-cratetext': `700 10px ${FONT_MONO}` });
+    const s = k.wide;
+    const yy = (f) => f * H, xx = (f) => f * W;
+    // where everything stands: wide, the factory | the tower | the observatory side by side; tall, the factory
+    // above the tower and the observatory beside it
+    const G = s
+      ? { ground: 0.705, tower: [0.305, 0.695], shaft: 0.042, roof: 0.15, floors: [0.16, 0.25, 0.32, 0.5, 0.655], base: [0.725, 0.975],
+          factory: [0.012, 0.29, 0.25, 0.705], obs: [0.728, 0.33, 0.26, 0.705] }
+      : { ground: 0.805, tower: [0.02, 0.655], shaft: 0.065, roof: 0.41, floors: [0.415, 0.485, 0.54, 0.665, 0.77], base: [0.82, 0.985],
+          factory: [0.02, 0.095, 0.96, 0.3], obs: [0.685, 0.505, 0.27, 0.805] };
+    const gy = yy(G.ground);
+    const dim = (id) => (M && !k.v(id)[M] ? ' dim' : '');
+    const layerCls = (key) => colorClass(byId.get(P(key)) || ROOT);
+    // the earth, hatched, under the ground line
+    const hatch = k.uid('hatch');
+    const pat = k.el('pattern', { id: hatch, width: 9, height: 9, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(35)' }, k.el('defs', {}));
+    k.el('line', { x1: 0, y1: 0, x2: 0, y2: 9, class: 'rt-hatch' }, pat);
+    const earth = { x: 6, y: gy, w: W - 12, h: H - gy - 6 };
+    k.rect(earth, 'rt-earth', 10);
+    k.el('rect', { x: earth.x, y: earth.y, width: earth.w, height: earth.h, rx: 10, fill: `url(#${hatch})` });
+    k.line(6, gy, W - 6, gy, 'rt-ground');
+
+    // a room of the cross-section: its tint, its name, its size in the measure, and its inside drawn small
+    const place = (r, key, o = {}) => {
+      const id = P(key), layer = o.layer ? `l-${o.layer}` : layerCls(key);
+      k.rect(r, `rt-room ${layer}${dim(id)}`, 3);
+      const head = o.head || (r.w / r.h > 1.6 ? 'left' : 'top');
+      const pad = 8, n = byId.get(id);
+      let mini, tw;
+      if (head === 'left') {
+        const hw = Math.min(o.hw ?? r.w * 0.42, r.w - 40);
+        tw = hw - pad;
+        mini = { x: r.x + hw, y: r.y + 5, w: r.w - hw - 5, h: r.h - 10 };
+      } else {
+        const hh = o.hh ?? Math.min(50, r.h * 0.42);
+        tw = r.w - 2 * pad;
+        mini = { x: r.x + 5, y: r.y + hh, w: r.w - 10, h: r.h - hh - 5 };
+      }
+      const room = head === 'left' ? r.h : mini.y - r.y;
+      let y = r.y + 17;
+      k.text(r.x + pad, y, o.title || (n && n.name) || key, { cls: o.big ? 'rt-head' : 'label', max: tw });
+      if (o.sub && room > 30) { y += 14; k.text(r.x + pad, y, o.sub, { cls: 'note', max: tw }); }
+      if (room > (o.sub ? 52 : 36)) {
+        y += 15;
+        const v = k.v(id)[M];
+        k.text(r.x + pad, y, v ? MEASURES[M].say(v) : MEASURES[M].none, { cls: 'num', max: tw });
+        k.meter(r.x + pad, y + 5, Math.min(tw, 110), k.frac(id, ''));
+      }
+      return k.hit(r, { at: id, title: o.title, sub: o.sub, mini: mini.w > 22 && mini.h > 16 ? mini : null, miniAlign: head === 'left' ? 'right' : 'center', rx: 3 });
+    };
+
+    // ---- the tower ----
+    const T = { x0: xx(G.tower[0]), x1: xx(G.tower[1]) }, sw = xx(G.shaft);
+    const fx0 = T.x0 + sw, fx1 = T.x1 - sw;
+    const [fa, fb, fc, fd, fe] = G.floors;
+    const floors = [['apps', fa, fb, 'Editor・Files・Tasks・Terminal', 'アプリ'], ['sdk', fb, fc, 'アプリがリンクする SDK', 'SDK'],
+      ['os', fc, fd, '画面・ファイル・プロセス・シェル'], ['kernel', fd, fe, 'スレッド・メモリ・割り込み'], ['firmware', fe, G.ground, '電源で最初に動く', s ? null : 'ファームウェア']];
+    // the roof heads of the two shafts
+    const ph = s ? yy(0.105) : yy(0.075), pw = s ? (fx1 - fx0) * 0.42 : (T.x1 - T.x0) * 0.46;
+    k.rect({ x: T.x0 - 4, y: yy(G.roof) - 3, w: T.x1 - T.x0 + 8, h: 6 }, 'rt-slab', 1);
+    place({ x: T.x0, y: yy(G.roof) - ph - 3, w: pw, h: ph }, 'contracts', { title: '決まり', sub: '階をまたぐ階段', head: 'top', hh: 22, layer: 'other' });
+    place({ x: T.x1 - pw, y: yy(G.roof) - ph - 3, w: pw, h: ph }, 'std', { title: 'MyStdLib', sub: 'どの階にも通る配管', head: 'top', hh: 22, layer: 'lib' });
+    for (const [key, a, b2, sub, short] of floors) {
+      const r = { x: fx0, y: yy(a) + 2, w: fx1 - fx0, h: yy(b2) - yy(a) - 4 };
+      place(r, key, { sub, title: short || undefined, big: key === 'os' || key === 'kernel', head: 'left', hw: s ? 150 : Math.min(104, r.w * 0.55) });
+      k.rect({ x: T.x0 - 2, y: yy(b2) - 2, w: T.x1 - T.x0 + 4, h: 4 }, 'rt-slab', 1);
     }
-    const at = wide
-      ? { mlc: [0.018, 0.07, 0.23, 0.25], myas: [0.018, 0.335, 0.23, 0.12], ld: [0.018, 0.47, 0.23, 0.12], build: [0.018, 0.605, 0.23, 0.19], test: [0.018, 0.81, 0.23, 0.165],
-        apps: [0.282, 0.07, 0.315, 0.11], sdk: [0.282, 0.195, 0.315, 0.085], os: [0.282, 0.295, 0.315, 0.26], kernel: [0.282, 0.57, 0.315, 0.17], firmware: [0.282, 0.755, 0.315, 0.07], machine: [0.282, 0.84, 0.315, 0.135],
-        contracts: [0.607, 0.07, 0.125, 0.3], std: [0.607, 0.385, 0.125, 0.355], atlas: [0.766, 0.07, 0.216, 0.3], lsp: [0.766, 0.385, 0.216, 0.25], profiler: [0.766, 0.65, 0.216, 0.325] }
-      : { mlc: [0.03, 0.036, 0.455, 0.078], myas: [0.515, 0.036, 0.455, 0.078], build: [0.03, 0.124, 0.455, 0.078], ld: [0.515, 0.124, 0.455, 0.078], test: [0.03, 0.212, 0.455, 0.078],
-        apps: [0.03, 0.338, 0.6, 0.06], sdk: [0.03, 0.404, 0.6, 0.048], os: [0.03, 0.458, 0.6, 0.11], kernel: [0.03, 0.574, 0.6, 0.078], firmware: [0.03, 0.658, 0.6, 0.042], machine: [0.03, 0.706, 0.6, 0.064],
-        contracts: [0.645, 0.338, 0.325, 0.16], std: [0.645, 0.504, 0.325, 0.266], atlas: [0.03, 0.82, 0.3, 0.164], lsp: [0.35, 0.82, 0.3, 0.164], profiler: [0.67, 0.82, 0.3, 0.164] };
-    const sub = { mlc: '.mln を .masm にする', myas: '.masm を .mobj にする', ld: '.mobj をつないで .mbin に', build: 'make build と mkfs', test: 'mytest と TestKit',
-      apps: 'Editor・Files・Tasks・Terminal とコマンド', sdk: 'アプリがリンクする SDK', os: '画面・ファイル・プロセス・シェル', kernel: 'スレッド・メモリ・割り込み', firmware: '電源で最初に動く',
-      machine: 'myemu と cpu.v', contracts: '層のあいだの型', std: 'どの層も使う道具', atlas: '文書マップとこの地図', lsp: '言語サーバと構文エンジン', profiler: '命令を数える' };
-    const room = {};
-    for (const [key, r] of Object.entries(at)) room[key] = k.room(k.at(...r), { at: P(key), sub: sub[key], big: true });
-    const made = wide
-      ? [['mlc', 'myas', '.masm', 'b', 't'], ['myas', 'ld', '.mobj', 'b', 't'], ['ld', 'build', '.mbin', 'b', 't'], ['build', 'machine', 'disk.img', 'r', 'l'], ['apps', 'mlc', '.mln', 'l', 'r'], ['machine', 'profiler', '記録', 'r', 'l']]
-      : [['mlc', 'myas', '.masm', 'r', 'l'], ['myas', 'ld', '.mobj', 'b', 't'], ['ld', 'build', '.mbin', 'l', 'r'], ['machine', 'profiler', '記録', 'b', 't']];
-    for (const [a, b, label, from, to] of made) k.pipe(room[a], room[b], { label, from, to, kind: 'made', dx: from === 'b' ? 22 : 0, dy: from === 'b' ? 4 : -6 });
+    // the shafts: switchback stairs on the left, pipes on the right
+    const shaftL = { x: T.x0 + 2, y: yy(fa) + 2, w: sw - 4, h: yy(fe) - yy(fa) - 4 };
+    const shaftR = { x: T.x1 - sw + 2, y: yy(fa) + 2, w: sw - 4, h: yy(fe) - yy(fa) - 4 };
+    k.rect(shaftL, 'rt-shaft l-other', 2);
+    k.rect(shaftR, 'rt-shaft l-lib', 2);
+    [fa, fb, fc, fd].forEach((a, i) => {
+      const top = yy(a) + 6, bot = yy(G.floors[i + 1]) - 6, l = shaftL.x + 4, r = shaftL.x + shaftL.w - 4, up = i % 2 === 0;
+      const n = Math.max(3, Math.floor((bot - top) / 8));
+      let d = `M${up ? l : r},${bot}`;
+      for (let j = 0; j < n; j++) { const x = (up ? l : r) + (up ? 1 : -1) * ((j + 1) * (r - l)) / n, y = bot - ((j + 1) * (bot - top)) / n; d += ` V${y} H${x}`; }
+      k.path(d, 'rt-stair');
+    });
+    for (let i = 0; i < 3; i++) k.line(shaftR.x + (i + 1) * (shaftR.w / 4), yy(G.roof) - 4, shaftR.x + (i + 1) * (shaftR.w / 4), shaftR.y + shaftR.h, i === 1 ? 'rt-pipe' : 'rt-pipe2');
+    k.hit(shaftL, { at: P('contracts'), title: '決まり', sub: '階をまたぐ型と番号', rx: 2 });
+    k.hit(shaftR, { at: P('std'), title: 'MyStdLib', sub: 'どの階も使う道具', rx: 2 });
+    k.path(`M${T.x0},${yy(G.roof)} V${gy} M${T.x1},${yy(G.roof)} V${gy}`, 'rt-wall');
+    // the basement under the ground
+    const base = { x: T.x0 + sw * 0.5, y: yy(G.base[0]), w: T.x1 - T.x0 - sw, h: yy(G.base[1]) - yy(G.base[0]) };
+    place(base, 'machine', { sub: 'myemu と cpu.v', big: true, head: 'left', hw: s ? 150 : Math.min(104, base.w * 0.48), layer: 'emu' });
+
+    // ---- the factory: a sawtooth roof; the line runs down the left, across, and down the right to the tunnel ----
+    const Fa = { x: xx(G.factory[0]), y: yy(G.factory[1]), w: xx(G.factory[2]), h: yy(G.factory[3]) - yy(G.factory[1]) };
+    const teeth = s ? 6 : 8, tw = Fa.w / teeth, th = s ? yy(0.045) : yy(0.03);
+    let roof = `M${Fa.x},${Fa.y}`;
+    for (let i = 0; i < teeth; i++) roof += ` L${Fa.x + i * tw},${Fa.y - th} L${Fa.x + (i + 1) * tw},${Fa.y}`;
+    k.path(`${roof} Z`, 'rt-roof g-make');
+    for (let i = 0; i < teeth; i++) k.path(`M${Fa.x + i * tw + 3},${Fa.y - th + 5} L${Fa.x + i * tw + 3},${Fa.y - 3} L${Fa.x + (i + 1) * tw - 6},${Fa.y - 3} Z`, 'rt-glass');
+    k.rect(Fa, 'rt-wall', 2);
+    k.text(Fa.x + 4, Fa.y - th - 8, '作る道具', { cls: 'rt-sign' });
+    const fin = k.inset(Fa, 7);
+    let mlc, myas, ld, build, test;
+    if (s) {
+      const rows = k.col(fin, 3, 26, [1.5, 1, 1]);
+      const r2 = k.row(rows[1], 2, 24), r3 = k.row(rows[2], 2, 24);
+      mlc = place(rows[0], 'mlc', { sub: '.mln → .masm', big: true, head: 'top', hh: 50 });
+      myas = place(r2[0], 'myas', { sub: '.masm → .mobj', head: 'top', hh: 34 });
+      ld = place(r2[1], 'ld', { sub: '.mobj → .mbin', head: 'top', hh: 34 });
+      test = place(r3[0], 'test', { sub: 'mytest と TestKit', head: 'top', hh: 34 });
+      build = place(r3[1], 'build', { sub: 'disk.img に詰める', head: 'top', hh: 34 });
+    } else {
+      const rows = k.col(fin, 2, 22, [1, 1]);
+      const r1 = k.row(rows[0], 3, 22, [1.5, 1, 1]), r2 = k.row(rows[1], 2, 22);
+      mlc = place(r1[0], 'mlc', { title: 'mlc', sub: 'コンパイラ', head: 'top', hh: 34 });
+      myas = place(r1[1], 'myas', { title: 'myas', head: 'top', hh: 20 });
+      ld = place(r1[2], 'ld', { title: 'mllinker', head: 'top', hh: 20 });
+      test = place(r2[0], 'test', { sub: 'mytest', head: 'left', hw: 70 });
+      build = place(r2[1], 'build', { title: '組み立て', sub: 'disk.img', head: 'left', hw: 70 });
+    }
+    // what passes between the bays, as crates on the belt
+    const crate = (x, y, label) => {
+      if (!k.textOn) return;
+      const w = k.textWidth(label, 'rt-cratetext') + 10;
+      k.rect({ x: x - w / 2, y: y - 8, w, h: 16 }, 'rt-crate', 2);
+      k.text(x, y + 3.5, label, { cls: 'rt-cratetext', anchor: 'middle' });
+    };
+    const R = (g) => g.rect, cxOf = (g) => R(g).x + R(g).w / 2, cyOf = (g) => R(g).y + R(g).h / 2;
+    if (s) {
+      const x1 = R(myas).x + R(myas).w * 0.5;
+      k.path(`M${x1},${R(mlc).y + R(mlc).h} V${R(myas).y}`, 'rt-belt');
+      crate(x1, (R(mlc).y + R(mlc).h + R(myas).y) / 2, '.masm');
+      k.path(`M${R(myas).x + R(myas).w},${cyOf(myas)} H${R(ld).x}`, 'rt-belt');
+      crate((R(myas).x + R(myas).w + R(ld).x) / 2, cyOf(myas), '.mobj');
+      k.path(`M${cxOf(ld)},${R(ld).y + R(ld).h} V${R(build).y}`, 'rt-belt');
+      crate(cxOf(ld), (R(ld).y + R(ld).h + R(build).y) / 2, '.mbin');
+    } else {
+      k.path(`M${R(mlc).x + R(mlc).w},${cyOf(mlc)} H${R(myas).x}`, 'rt-belt');
+      k.path(`M${R(myas).x + R(myas).w},${cyOf(myas)} H${R(ld).x}`, 'rt-belt');
+      k.path(`M${cxOf(ld)},${R(ld).y + R(ld).h} V${R(build).y}`, 'rt-belt');
+    }
+    // disk.img goes under the ground into the basement
+    const tunnel = s
+      ? `M${cxOf(build)},${R(build).y + R(build).h} V${gy + 26} C${cxOf(build)},${base.y + base.h * 0.5} ${base.x - 70},${base.y + base.h * 0.5} ${base.x - 4},${base.y + base.h * 0.5}`
+      : `M${xx(0.975)},${Fa.y + Fa.h} V${gy + 14} C${xx(0.975)},${base.y + 20} ${base.x + base.w + 30},${base.y + 16} ${base.x + base.w + 4},${base.y + base.h * 0.3}`;
+    k.path(tunnel, 'rt-tunnel');
+    k.path(tunnel, k.motion ? 'rt-belt march' : 'rt-belt');
+    if (s) crate(cxOf(build) - 2, gy + 40, 'disk.img');
+    else crate(xx(0.975) - 30, gy + 34, 'disk.img');
+    // the source the factory reads: the code of the tower
+    if (s) {
+      k.pipe([T.x0, yy(fc) + 26], [R(mlc).x + R(mlc).w, R(mlc).y + 30], { kind: 'faint', label: '' });
+      k.text((Fa.x + Fa.w + T.x0) / 2 + 1, yy(fc) + 16, 'ソース', { cls: 'plabel', anchor: 'middle' });
+    } else {
+      k.pipe([xx(0.5), yy(G.roof) - ph - 5], [xx(0.5), Fa.y + Fa.h + 2], { kind: 'faint', straight: true, arrow: true });
+      k.text(xx(0.5) + 7, (Fa.y + Fa.h + yy(G.roof) - ph) / 2 + 4, 'ソース .mln', { cls: 'plabel' });
+    }
+
+    // ---- the observatory: a dome with a telescope on the tower, and its rooms ----
+    const Ob = { x: xx(G.obs[0]), y: yy(G.obs[1]), w: xx(G.obs[2]), h: yy(G.obs[3]) - yy(G.obs[1]) };
+    const dr = Math.min(Ob.w * 0.36, s ? yy(0.1) : yy(0.045));
+    const dc = [Ob.x + Ob.w * 0.58, Ob.y];
+    k.path(`M${dc[0] - dr},${dc[1]} A${dr},${dr} 0 0 1 ${dc[0] + dr},${dc[1]} Z`, 'rt-dome');
+    k.path(`M${dc[0] - 4},${dc[1] - dr + 2} L${dc[0] + 4},${dc[1] - dr + 2} L${dc[0] + 6},${dc[1] - 2} L${dc[0] - 6},${dc[1] - 2} Z`, 'rt-slit');
+    // the telescope looks across at the tower
+    const tA = [dc[0] - dr * 0.1, dc[1] - dr * 0.45], tB = [dc[0] - dr * 1.25, dc[1] - dr * 0.62];
+    k.line(tA[0], tA[1], tB[0], tB[1], 'rt-scope');
+    k.line(tB[0], tB[1], tB[0] - dr * 0.18, tB[1] - dr * 0.03, 'rt-scope2');
+    k.rect(Ob, 'rt-wall', 2);
+    k.text(s ? Ob.x + 4 : Ob.x + 2, Ob.y - (s ? dr + 10 : dr + 8), '調べる道具', { cls: 'rt-sign' });
+    const oin = k.inset(Ob, 7);
+    const orr = k.col(oin, 3, 8);
+    const hw = (r) => Math.min(96, r.w * 0.5);
+    const prof = place(orr[0], 'profiler', { sub: '命令を数える', head: s ? 'top' : 'top', hh: s ? 34 : 18, title: s ? undefined : 'Profiler', hw: hw(orr[0]) });
+    place(orr[1], 'atlas', { sub: '文書マップとこの地図', head: 'top', hh: s ? 34 : 18, title: s ? undefined : 'Atlas' });
+    place(orr[2], 'lsp', { sub: '言語サーバと構文エンジン', head: 'top', hh: s ? 34 : 18, title: s ? undefined : 'エディタ' });
+    // the recordings come up from the machine by a cable under the ground
+    const cab = s
+      ? `M${base.x + base.w + 4},${base.y + base.h * 0.35} C${base.x + base.w + 60},${base.y + base.h * 0.35} ${Ob.x + Ob.w * 0.3},${gy + 50} ${Ob.x + Ob.w * 0.3},${Ob.y + Ob.h}`
+      : `M${base.x + base.w + 4},${base.y + base.h * 0.7} C${Ob.x + Ob.w * 0.5},${base.y + base.h * 0.7} ${Ob.x + Ob.w * 0.5},${gy + 30} ${Ob.x + Ob.w * 0.5},${Ob.y + Ob.h}`;
+    k.path(cab, 'rt-cable');
+    if (s) k.text(Ob.x + Ob.w * 0.3 + 8, gy + 22, '記録（命令の足跡）', { cls: 'plabel' });
+    else k.text(Ob.x + Ob.w * 0.5 + 6, gy + 18, '記録', { cls: 'plabel' });
+    void prof;
   },
 });
 
-// MyOS: a floor plan of an office. The apps' requests come in at the counter as OS_CALLs, wait in a queue and
-// are handed to the desk that serves them; the screen desk is by far the largest hall. A key comes up from the
-// kernel into the screen desk and goes back out to the app as a CHANGE.
+// MyOS as an architect's floor plan. Each room's floor area is its share of MyOS's lines, so the screen desk's hall
+// takes most of the floor; walls, doors, a corridor, the stairs down to the kernel, and the routes a request and a
+// key take are drawn the way plans draw them; a title block names the drawing and its scale.
 SCENE(P('os'), {
-  lead: 'アプリの要求は受付で OS_CALL として受け取られ、列に並び、係ごとに配られる。いちばん広いのは画面係。キーはカーネルから画面係に入り、CHANGE としてアプリへ戻る。',
+  lead: 'MyOS の平面図。部屋の広さは行数に比例し、画面係の広間が床の 7 割を占める。アプリの要求は玄関から受付に入り、廊下を通って係へ。キーは階段でカーネルから上がってくる。',
   draw(k) {
     const os = (x) => P('os', x);
-    k.caption('MyOS の見取り図：アプリの要求は受付から係へ。いちばん広いのは画面係');
-    const L = k.wide
-      ? { door: k.at(0.015, 0.13, 0.07, 0.17), desk: k.at(0.1, 0.1, 0.52, 0.24), ui: k.at(0.03, 0.42, 0.62, 0.54),
-          fs: k.at(0.69, 0.1, 0.29, 0.19), proc: k.at(0.69, 0.32, 0.29, 0.19), shell: k.at(0.69, 0.54, 0.29, 0.19),
-          boot: k.at(0.69, 0.77, 0.14, 0.19), meta: k.at(0.84, 0.77, 0.14, 0.19) }
-      : { door: k.at(0.03, 0.1, 0.94, 0.05), desk: k.at(0.03, 0.18, 0.94, 0.17), ui: k.at(0.03, 0.38, 0.94, 0.33),
-          fs: k.at(0.03, 0.74, 0.46, 0.11), proc: k.at(0.51, 0.74, 0.46, 0.11), shell: k.at(0.03, 0.87, 0.46, 0.11),
-          boot: k.at(0.51, 0.87, 0.22, 0.11), meta: k.at(0.75, 0.87, 0.22, 0.11) };
-    k.rect(L.door, 'ghost', 10);
-    k.text(L.door.x + L.door.w / 2, L.door.y + L.door.h / 2 + (k.wide ? -3 : 4), k.wide ? 'アプリ' : 'アプリから', { cls: 'label', anchor: 'middle' });
-    if (k.wide) k.text(L.door.x + L.door.w / 2, L.door.y + L.door.h / 2 + 13, 'から', { cls: 'note', anchor: 'middle' });
-    const desk = k.room(L.desk, { at: [os('syscall'), os('ipc')], title: '受付', sub: 'OS_CALL を受け、要求を列に並べて係を起こす', scene: 'MyOS/受付', big: true });
-    const ui = k.room(L.ui, { at: os('ui'), title: '画面係', sub: 'DOM を書き換え、描いて、画面に合成する', big: true });
-    const fs = k.room(L.fs, { at: os('fs'), title: 'ファイル係', sub: 'ディスクのファイルとフォルダ' });
-    const proc = k.room(L.proc, { at: os('proc'), title: 'プロセス係', sub: 'コンソールと Task Manager の数' });
-    const shell = k.room(L.shell, { at: os('shell'), title: 'シェル', sub: 'アプリの起動とインストール' });
-    k.room(L.boot, { at: os('boot'), title: '起動', sub: 'OS の main' });
-    k.room(L.meta, { at: os('meta'), title: '自動操作', sub: 'テストからの操作' });
-    const side = k.wide ? ['r', 'l'] : ['b', 't'];
-    k.pipe(L.door, desk, { label: 'OS_CALL', from: side[0], to: side[1] });
-    k.pipe(desk, ui, { label: 'UI の要求', from: 'b', to: 't', dx: k.wide ? 34 : 40 });
-    if (k.wide) {
-      k.pipe(desk, fs, { label: 'FS_*', from: 'r', to: 'l', kind: 'faint' });
-      k.pipe(desk, proc, { label: 'PROC_*', from: 'r', to: 'l', kind: 'faint' });
-      k.pipe(desk, shell, { label: 'シェルの要求', from: 'r', to: 'l', kind: 'faint', labelAt: 0.7 });
+    k.css('myos', `
+      .pl-sheet { fill: var(--surface); stroke: var(--border-strong); }
+      .pl-grid { stroke: color-mix(in srgb, var(--text-3) 34%, transparent); stroke-width: 0.6; }
+      .pl-floor { fill: color-mix(in srgb, var(--k, var(--l-os)) 7%, var(--surface)); }
+      .pl-wall { fill: none; stroke: var(--text); stroke-width: 3; stroke-linejoin: miter; }
+      .pl-outer { fill: none; stroke: var(--text); stroke-width: 7; stroke-linejoin: miter; }
+      .pl-gap { fill: var(--surface); }
+      .pl-door { fill: none; stroke: var(--text-2); stroke-width: 1; }
+      .pl-leaf { stroke: var(--text); stroke-width: 1.6; }
+      .pl-name { font: 700 13px var(--font-sans); fill: var(--text); }
+      .pl-dir { font: 500 10px var(--font-mono); fill: var(--text-2); }
+      .pl-area { font: 400 10.5px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
+      .pl-route { fill: none; stroke: var(--l-os); stroke-width: 2; stroke-dasharray: 1 5; stroke-linecap: round; }
+      .pl-key { fill: none; stroke: var(--l-kernel); stroke-width: 2; stroke-dasharray: 1 5; stroke-linecap: round; }
+      .pl-head-os { fill: var(--l-os); } .pl-head-k { fill: var(--l-kernel); }
+      .pl-stair { fill: none; stroke: var(--text-2); stroke-width: 1; }
+      .pl-tb { fill: var(--surface); stroke: var(--text); stroke-width: 1.4; }
+      .pl-tbline { stroke: var(--text); stroke-width: 0.8; }
+      .pl-tbtitle { font: 700 14px var(--font-sans); fill: var(--text); }
+      .pl-tbtext { font: 400 10.5px var(--font-sans); fill: var(--text-2); }
+      .pl-tbmono { font: 500 9.5px var(--font-mono); fill: var(--text-2); }
+      .pl-label { font: 500 10.5px var(--font-sans); fill: var(--text-2); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+    `);
+    Object.assign(FONTS, { 'pl-name': `700 13px ${FONT_SANS}`, 'pl-dir': `500 10px ${FONT_MONO}`, 'pl-area': `400 10.5px ${FONT_SANS}`, 'pl-tbtext': `400 10.5px ${FONT_SANS}`, 'pl-tbmono': `500 9.5px ${FONT_MONO}`, 'pl-label': `500 10.5px ${FONT_SANS}` });
+    k.caption('MyOS の平面図：部屋の広さは行数に比例。要求は玄関から受付、廊下を通って係へ');
+    const s = k.wide;
+    const lines = (ids) => k.v(ids)[0];
+    const R = { desk: [os('syscall'), os('ipc')], fs: os('fs'), shell: os('shell'), proc: os('proc'), boot: os('boot'), meta: os('meta'), ui: os('ui') };
+    const L = Object.fromEntries(Object.entries(R).map(([key, ids]) => [key, lines(ids) || 1]));
+    const small = L.desk + L.fs + L.shell + L.proc + L.boot + L.meta;
+    // the sheet, the plan on it, and the title block
+    const sheet = s ? k.at(0.015, 0.085, 0.97, 0.895) : k.at(0.03, 0.085, 0.94, 0.9);
+    k.rect(sheet, 'pl-sheet', 4);
+    const tbW = s ? Math.min(190, sheet.w * 0.19) : 0, tbH = s ? 0 : 92;
+    const plan = s ? { x: sheet.x + 22, y: sheet.y + 22, w: sheet.w - tbW - 44, h: sheet.h - 44 } : { x: sheet.x + 14, y: sheet.y + 16, w: sheet.w - 28, h: sheet.h - tbH - 30 };
+    const corridor = s ? 36 : 26, vest = s ? 64 : 0;
+    const floorH = plan.h - corridor, topH = (floorH * small) / (small + L.ui), hallH = floorH - topH;
+    // rooms: wide, one row of offices along the top; tall, two rows; widths by lines
+    const rooms = {};
+    const rowOf = (keys, x, y, w, h) => {
+      const sum = keys.reduce((a, key) => a + (key === 'bm' ? L.boot + L.meta : L[key]), 0);
+      let at = x;
+      for (const key of keys) {
+        const ww = (w * (key === 'bm' ? L.boot + L.meta : L[key])) / sum;
+        if (key === 'bm') { const hb = (h * L.boot) / (L.boot + L.meta); rooms.boot = { x: at, y, w: ww, h: hb }; rooms.meta = { x: at, y: y + hb, w: ww, h: h - hb }; }
+        else rooms[key] = { x: at, y, w: ww, h };
+        at += ww;
+      }
+    };
+    let entrance;
+    if (s) {
+      entrance = { x: plan.x, y: plan.y, w: vest, h: topH };
+      rowOf(['desk', 'fs', 'shell', 'proc', 'bm'], plan.x + vest, plan.y, plan.w - vest, topH);
+    } else {
+      const sum2 = L.shell + L.proc + L.boot + L.meta, h1 = (topH * sum2) / small;
+      entrance = { x: plan.x, y: plan.y, w: 0, h: 0 };
+      rowOf(['shell', 'proc', 'bm'], plan.x, plan.y, plan.w, h1);
+      rowOf(['desk', 'fs'], plan.x, plan.y + h1, plan.w, topH - h1);
     }
-    // a key: up from the kernel into the screen desk, then back out to the app
-    const keyIn = k.wide ? [L.ui.x + L.ui.w * 0.72, H - 2] : [L.ui.x + L.ui.w * 0.86, L.fs.y - 4];
-    k.pipe(keyIn, [keyIn[0], L.ui.y + L.ui.h], { kind: 'flow', straight: true, label: 'キー（カーネルから）', anchor: k.wide ? 'start' : 'end', dx: k.wide ? 8 : -8, dy: k.wide ? -2 : 12 });
-    if (k.wide) k.pipe([L.ui.x + 24, L.ui.y], [L.door.x + L.door.w / 2, L.door.y + L.door.h], { kind: 'flow', label: 'CHANGE', dx: -4 });
+    const hall = { x: plan.x, y: plan.y + topH + corridor, w: plan.w, h: hallH };
+    rooms.ui = hall;
+    const corr = { x: plan.x, y: plan.y + topH, w: plan.w, h: corridor };
+    // the grid: one square is 200 lines of floor
+    const per = 200, cell = Math.sqrt((plan.w - vest) * floorH / ((small + L.ui) / per));
+    const gid = k.uid('grid');
+    const pat = k.el('pattern', { id: gid, width: cell, height: cell, patternUnits: 'userSpaceOnUse', x: plan.x, y: plan.y }, k.el('defs', {}));
+    k.el('path', { d: `M${cell},0 H0 V${cell}`, class: 'pl-grid', fill: 'none' }, pat);
+    // floors, then walls, then doors, then labels
+    const layerOf2 = { desk: 'l-os', fs: 'l-os', shell: 'l-os', proc: 'l-os', boot: 'l-os', meta: 'l-os', ui: 'l-os' };
+    for (const [key, r] of Object.entries(rooms)) { k.rect(r, `pl-floor ${layerOf2[key]}`, 0); k.el('rect', { x: r.x, y: r.y, width: r.w, height: r.h, fill: `url(#${gid})` }); }
+    k.rect(corr, 'pl-floor l-other', 0);
+    if (s) k.rect(entrance, 'pl-floor l-app', 0);
+    for (const r of Object.values(rooms)) k.rect(r, 'pl-wall', 0);
+    if (s) k.rect(entrance, 'pl-wall', 0);
+    k.rect(plan, 'pl-outer', 0);
+    // a door: an opening in a wall, the leaf and its swing
+    const door = (x, y, along, w, swing) => {
+      if (along === 'h') {
+        k.rect({ x, y: y - 4, w, h: 8 }, 'pl-gap', 0);
+        const sy = swing > 0 ? 1 : -1;
+        k.line(x, y, x, y + sy * w, 'pl-leaf');
+        k.path(`M${x},${y + sy * w} A${w},${w} 0 0 ${sy > 0 ? 0 : 1} ${x + w},${y}`, 'pl-door');
+      } else {
+        k.rect({ x: x - 4, y, w: 8, h: w }, 'pl-gap', 0);
+        const sx = swing > 0 ? 1 : -1;
+        k.line(x, y, x + sx * w, y, 'pl-leaf');
+        k.path(`M${x + sx * w},${y} A${w},${w} 0 0 ${sx > 0 ? 1 : 0} ${x},${y + w}`, 'pl-door');
+      }
+    };
+    const dw = s ? 22 : 15;
+    for (const key of ['desk', 'fs', 'shell', 'proc']) { const r = rooms[key]; if (r.y + r.h >= corr.y - 1) door(r.x + r.w * 0.5 - dw / 2, r.y + r.h, 'h', dw, -1); }
+    if (!s) { door(rooms.shell.x + rooms.shell.w * 0.5, rooms.shell.y + rooms.shell.h, 'h', dw * 0.8, 1); door(rooms.proc.x + rooms.proc.w * 0.3, rooms.proc.y + rooms.proc.h, 'h', dw * 0.8, 1); }
+    door(hall.x + hall.w * (s ? 0.18 : 0.3), hall.y, 'h', dw * 1.4, 1);
+    if (s) { door(entrance.x, entrance.y + entrance.h * 0.35, 'v', dw * 1.2, 1); door(entrance.x + entrance.w, entrance.y + entrance.h * 0.55, 'v', dw, 1); }
+    else door(rooms.desk.x, rooms.desk.y + rooms.desk.h * 0.3, 'v', dw, 1);
+    // the stairs down to the kernel, in the hall's corner
+    const st = s ? { x: hall.x + hall.w - 112, y: hall.y + hall.h - 88, w: 100, h: 76 } : { x: hall.x + hall.w - 74, y: hall.y + hall.h - 62, w: 64, h: 52 };
+    k.rect(st, 'pl-wall', 0);
+    const treads = 9;
+    for (let i = 1; i < treads; i++) k.line(st.x + (i * st.w) / treads, st.y, st.x + (i * st.w) / treads, st.y + st.h, 'pl-stair');
+    k.line(st.x + 4, st.y + st.h / 2, st.x + st.w - 8, st.y + st.h / 2, 'pl-leaf');
+    k.path(`M${st.x + st.w - 8},${st.y + st.h / 2 - 4} l7,4 l-7,4 Z`, 'pl-head-k');
+    k.text(st.x + st.w / 2, st.y + st.h + (s ? -st.h - 6 : 13), s ? 'カーネルへの階段' : '', { cls: 'pl-label', anchor: 'middle' });
+    // the labels: name, folder and floor area, at each room's centre
+    const label = (r, name, dir, ids, o = {}) => {
+      const cx = r.x + r.w / 2, cy = o.top ? r.y + 22 : r.y + r.h / 2 - (r.h > 50 ? 8 : 0);
+      const fits = r.w > 46;
+      k.text(o.left ? r.x + 10 : cx, cy, name, { cls: r.w < 66 ? 'pl-area' : 'pl-name', anchor: o.left ? null : 'middle', max: r.w - 6 });
+      if (r.h > 44 && fits) k.text(o.left ? r.x + 10 : cx, cy + 14, dir, { cls: 'pl-dir', anchor: o.left ? null : 'middle', max: r.w - 8 });
+      if (r.h > 60 && fits) { const v = k.v(ids)[M]; k.text(o.left ? r.x + 10 : cx, cy + 28, v ? MEASURES[M].say(v) : MEASURES[M].none, { cls: 'pl-area', anchor: o.left ? null : 'middle', max: r.w - 8 }); }
+    };
+    // the screen desk's hall holds its own picture, small, like a model on a table
+    const hallMini = { x: hall.x + hall.w * (s ? 0.3 : 0.08), y: hall.y + (s ? 24 : 52), w: hall.w * (s ? 0.52 : 0.84), h: hall.h - (s ? 48 : 120) };
+    const hallReg = k.hit(hall, { at: R.ui, title: '画面係', sub: 'DOM を書き換え、描いて、画面に合成する', mini: hallMini, rx: 0 });
+    label(hall, '画面係の広間', 'ui/', R.ui, { top: true, left: true });
+    const dr0 = rooms.desk;
+    k.hit(dr0, { at: R.desk, title: '受付', sub: 'OS_CALL を受け、要求を列に並べて係を起こす', scene: 'MyOS/受付', mini: { x: dr0.x + 8, y: dr0.y + 58, w: dr0.w - 16, h: dr0.h - 64 }, rx: 0 });
+    label(rooms.desk, '受付', 'syscall/ ipc/', R.desk, { top: true });
+    const plain = [['fs', 'ファイル係', 'fs/', 'ディスクのファイルとフォルダ'], ['shell', 'シェル', 'shell/', 'アプリの起動とインストール'], ['proc', 'プロセス係', 'proc/', 'コンソールと Task Manager の数'], ['boot', '起動', 'boot/', 'OS の main'], ['meta', '自動操作', 'meta/', 'テストからの操作']];
+    for (const [key, name, dir, sub] of plain) { k.hit(rooms[key], { at: R[key], title: name, sub, rx: 0 }); label(rooms[key], name, dir, R[key]); }
+    if (s) { k.text(entrance.x + entrance.w / 2, entrance.y + 22, '玄関', { cls: 'pl-name', anchor: 'middle' }); k.text(entrance.x + entrance.w / 2, entrance.y + 36, 'アプリから', { cls: 'pl-dir', anchor: 'middle' }); }
+    k.text(corr.x + corr.w - 10, corr.y + corr.h / 2 + 4, '廊下', { cls: 'pl-label', anchor: 'end' });
+    // the routes: a request from the door to the counter, down the corridor to the desks; a key up the stairs
+    const arrowAt = (x, y, dx, dy, cls) => { const L2 = Math.hypot(dx, dy) || 1, ux = dx / L2, uy = dy / L2; k.path(`M${x},${y} L${x - ux * 8 - uy * 4},${y - uy * 8 + ux * 4} L${x - ux * 8 + uy * 4},${y - uy * 8 - ux * 4} Z`, cls); };
+    const cy = corr.y + corr.h / 2;
+    const deskDoor = rooms.desk.x + rooms.desk.w / 2;
+    if (s) {
+      const ey = entrance.y + entrance.h * 0.35 + dw * 0.6;
+      k.path(`M${entrance.x - 18},${ey} H${entrance.x + entrance.w - 14} V${entrance.y + entrance.h * 0.55 + dw / 2} H${rooms.desk.x + 24}`, 'pl-route');
+      arrowAt(rooms.desk.x + 26, entrance.y + entrance.h * 0.55 + dw / 2, 1, 0, 'pl-head-os');
+      k.text(entrance.x + 6, entrance.y + entrance.h - 10, 'OS_CALL', { cls: 'pl-label' });
+    } else {
+      k.path(`M${rooms.desk.x - 14},${rooms.desk.y + rooms.desk.h * 0.3 + dw / 2} H${rooms.desk.x + 22}`, 'pl-route');
+      arrowAt(rooms.desk.x + 24, rooms.desk.y + rooms.desk.h * 0.3 + dw / 2, 1, 0, 'pl-head-os');
+    }
+    const uiDoor = hall.x + hall.w * (s ? 0.18 : 0.3) + dw * 0.7;
+    k.path(`M${deskDoor},${rooms.desk.y + rooms.desk.h - 6} V${cy} H${uiDoor} V${hall.y + 26}`, 'pl-route');
+    arrowAt(uiDoor, hall.y + 28, 0, 1, 'pl-head-os');
+    k.text(uiDoor + 8, hall.y + 22, 'UI の要求', { cls: 'pl-label' });
+    const lastDoor = rooms.proc.x + rooms.proc.w / 2;
+    if (s) {
+      k.path(`M${deskDoor},${cy} H${lastDoor} V${rooms.proc.y + rooms.proc.h - 10}`, 'pl-route');
+      arrowAt(lastDoor, rooms.proc.y + rooms.proc.h - 12, 0, -1, 'pl-head-os');
+      k.text((deskDoor + lastDoor) / 2 + 40, cy - 4, 'FS_* と PROC_* は各係へ', { cls: 'pl-label', anchor: 'middle' });
+    }
+    const hm = hallReg.mini || hallMini;
+    const keyFrom = [st.x + st.w / 2, st.y], keyTo = [hm.x + hm.w * 0.86, hm.y + hm.h + 4];
+    k.path(`M${keyFrom[0]},${keyFrom[1]} C${keyFrom[0]},${keyFrom[1] - 40} ${keyTo[0] + 30},${keyTo[1] + 30} ${keyTo[0]},${keyTo[1]}`, 'pl-key');
+    arrowAt(keyTo[0], keyTo[1], -0.6, -1, 'pl-head-k');
+    k.text((keyFrom[0] + keyTo[0]) / 2 - 14, (keyFrom[1] + keyTo[1]) / 2 + 16, 'キーが上がってくる', { cls: 'pl-label', anchor: 'end' });
+    // the title block
+    const sha = ((DATA.repos || []).find((r) => r.path === 'system/MyOS') || {}).sha || '';
+    const tb = s ? { x: sheet.x + sheet.w - tbW - 12, y: sheet.y + 22, w: tbW, h: sheet.h - 44 } : { x: sheet.x + 14, y: sheet.y + sheet.h - tbH - 8, w: sheet.w - 28, h: tbH };
+    k.rect(tb, 'pl-tb', 0);
+    const rowsTB = s
+      ? [['図面', 'MyOS 平面図', 'pl-tbtitle'], ['縮尺', `1 マス = ${per} 行`, 'pl-tbtext'], ['面積', '部屋の行数に比例', 'pl-tbtext'], ['全体', MEASURES[M].say(k.v(P('os'))[M] || 0), 'pl-tbtext'],
+         ['凡例', '··· 要求の通り道', 'pl-tbtext'], ['', '··· キーの通り道', 'pl-tbtext'], ['', '◠ 扉　▥ 階段', 'pl-tbtext'], ['版', `MyOS ${sha.slice(0, 7)}`, 'pl-tbmono']]
+      : [['図面', 'MyOS 平面図', 'pl-tbtitle'], ['縮尺', `1 マス = ${per} 行・面積は行数に比例`, 'pl-tbtext'], ['版', `MyOS ${sha.slice(0, 7)}`, 'pl-tbmono']];
+    const rh = tb.h / rowsTB.length;
+    rowsTB.forEach(([key, val, cls], i) => {
+      const y = tb.y + i * rh, ly = y + rh / 2, lx = tb.x + 44;
+      if (i && key) k.line(tb.x, y, tb.x + tb.w, y, 'pl-tbline');
+      k.text(tb.x + 8, ly + 4, key, { cls: 'pl-tbtext' });
+      // a legend row draws its sample before its words
+      const sample = val.startsWith('··· 要求') ? 'pl-route' : val.startsWith('··· キー') ? 'pl-key' : val.startsWith('◠') ? 'door' : null;
+      if (sample === 'door') {
+        k.line(lx, ly + 6, lx, ly - 6, 'pl-leaf'); k.path(`M${lx},${ly - 6} A12,12 0 0 1 ${lx + 12},${ly + 6}`, 'pl-door');
+        k.text(lx + 18, ly + 4, '扉', { cls: 'pl-tbtext' });
+        const sx = lx + 46; k.rect({ x: sx, y: ly - 7, w: 22, h: 14 }, 'pl-wall', 0); for (let j = 1; j < 4; j++) k.line(sx + j * 5.5, ly - 7, sx + j * 5.5, ly + 7, 'pl-stair');
+        k.text(sx + 28, ly + 4, '階段', { cls: 'pl-tbtext' });
+      } else if (sample) {
+        k.line(lx, ly, lx + 26, ly, sample);
+        k.text(lx + 32, ly + 4, val.replace('··· ', ''), { cls, max: tb.w - 80 });
+      } else k.text(lx, ly + 4, val, { cls, max: tb.w - 50 });
+    });
+    k.line(tb.x + 38, tb.y, tb.x + 38, tb.y + tb.h, 'pl-tbline');
   },
 });
 
-// The counter of MyOS: an OS_CALL arrives with a service number; requests for the screen and the shell are
-// copied into the caller's own gateway slot and queued as 24-word messages for the service task; answers and
-// events wait in the app's mailbox until it polls.
+// The counter of MyOS as a service hall. The board by the door is the router: every OS_CALL number MyOS answers,
+// and the desk it goes to. The windows are the gateway's slots, one per process, each with its four trays (shown
+// in a callout); a request copied in is put on the carousel, the request channel, as a plate of words, and the
+// service task takes it off; answers and events wait in the post boxes until the app polls.
 SCENE('MyOS/受付', {
   name: '受付',
   covers: [P('os', 'syscall'), P('os', 'ipc')],
   parent: P('os'),
-  lead: 'OS_CALL は service の番号で振り分けられる。UI とシェルの要求は呼んだプロセスの窓口に写され、24 語の 1 通として列に並び、service task が取り出して係に渡す。返事とイベントはアプリの受け口で待つ。',
+  lead: 'OS_CALL の番号で行き先が決まる（案内板）。UI とシェルへの要求は呼んだプロセスの窓口に写され、24 語の 1 皿として回転台に載り、service task が取り出す。返事とイベントはアプリの受け口で POLL を待つ。',
   draw(k) {
     const f = (x) => P('os', x);
-    k.caption('受付：要求は窓口に写され、24 語の 1 通として列に並ぶ');
-    const L = k.wide
-      ? { app: k.at(0.02, 0.12, 0.14, 0.34), router: k.at(0.2, 0.12, 0.19, 0.34), copy: k.at(0.02, 0.55, 0.2, 0.18),
-          gate: k.at(0.43, 0.12, 0.25, 0.5), ring: k.at(0.72, 0.12, 0.26, 0.5), box: k.at(0.43, 0.68, 0.55, 0.27), exits: k.at(0.02, 0.8, 0.36, 0.15) }
-      : { app: k.at(0.03, 0.1, 0.94, 0.08), router: k.at(0.03, 0.21, 0.55, 0.13), copy: k.at(0.61, 0.21, 0.36, 0.13),
-          gate: k.at(0.03, 0.37, 0.46, 0.25), ring: k.at(0.51, 0.37, 0.46, 0.25), box: k.at(0.03, 0.65, 0.94, 0.16), exits: k.at(0.03, 0.84, 0.94, 0.13) };
-    // the app outside, with its request on a sheet
-    k.rect(L.app, 'ghost', 10);
-    k.text(L.app.x + 10, L.app.y + 18, 'アプリ', { cls: 'label' });
-    k.text(L.app.x + 10, L.app.y + 32, 'ユーザ空間', { cls: 'note' });
-    if (L.app.h > 90) {
-      const sheet = { x: L.app.x + 10, y: L.app.y + 44, w: L.app.w - 20, h: Math.min(L.app.h - 54, 110) };
-      k.rect(sheet, 'paper', 3);
-      for (let i = 0; i < 15; i++) k.rect({ x: sheet.x + 6 + (i % 5) * ((sheet.w - 12) / 5), y: sheet.y + 8 + Math.floor(i / 5) * 12, w: (sheet.w - 12) / 5 - 3, h: 8 }, 'tint l-app', 1);
-      k.text(sheet.x + sheet.w / 2, sheet.y + sheet.h - 8, 'Request 15 語', { cls: 'tiny', anchor: 'middle' });
-    }
-    const router = k.room(L.router, { at: f('syscall/router.unsafe.mln'), title: '振り分け', sub: 'service の番号で係を選ぶ' });
-    const copy = k.room(L.copy, { at: f('syscall/user_memory.unsafe.mln'), title: '写し取り', sub: 'アプリのメモリを確かめて写す' });
-    const gate = k.room(L.gate, { at: f('ipc/gateway.unsafe.mln'), title: '窓口', sub: 'pid を付け、文字列を窓口の置き場へ' });
-    const ring = k.room(L.ring, { at: f('ipc/channel.unsafe.mln'), title: '要求の列', sub: `1 通 ${nf(F('os.request_words'))} 語。service task が取り出す` });
-    const box = k.room(L.box, { at: f('ipc/events.unsafe.mln'), title: '返事とイベントの受け口', sub: `受け口 ${nf(F('os.event_bindings'))}。POLL で取りに来る` });
-    // 16 gateway slots, each with four places (s0 1024, s1 128, out 4096, result 64 bytes)
-    const gin = { x: gate.rect.x + 12, y: gate.rect.y + 58, w: gate.rect.w - 24, h: gate.rect.h - 82 };
-    if (gin.h > 40) {
-      const cw = gin.w / 4, ch = gin.h / 4;
-      for (let i = 0; i < (F('os.gateway_slots') || 16); i++) {
-        const c = { x: gin.x + (i % 4) * cw + 2, y: gin.y + Math.floor(i / 4) * ch + 2, w: cw - 4, h: ch - 4 };
-        k.rect(c, 'paper', 3);
-        [0.25, 0.04, 1, 0.02].forEach((share, j) => k.rect({ x: c.x + 3, y: c.y + 3 + j * ((c.h - 6) / 4), w: Math.max(2, (c.w - 6) * Math.max(share, 0.06)), h: (c.h - 6) / 4 - 1.5 }, 'tint l-os', 1));
-      }
-      k.text(gin.x, gin.y + gin.h + 14, `${nf(F('os.gateway_slots'))} の窓口 × 置き場 4（1024・128・4096・64 B）`, { cls: 'tiny', max: gin.w });
-    }
-    // the queue: a ring of 24-word messages
-    const rc = { cx: ring.rect.x + ring.rect.w / 2, cy: ring.rect.y + 58 + (ring.rect.h - 70) / 2, r: Math.min(ring.rect.w, ring.rect.h - 70) / 2 - 8 };
-    if (rc.r > 14) {
-      k.circle(rc.cx, rc.cy, rc.r, 'wire');
-      for (let i = 0; i < 12; i++) {
-        const a = (i / 12) * Math.PI * 2 - Math.PI / 2, x = rc.cx + Math.cos(a) * rc.r, y = rc.cy + Math.sin(a) * rc.r;
-        k.rect({ x: x - 7, y: y - 5, w: 14, h: 10 }, 'paper', 2);
-      }
-      k.text(rc.cx, rc.cy + 4, `1 通 ${nf(F('os.request_words'))} 語`, { cls: 'tiny', anchor: 'middle' });
-    }
-    // the apps' mailboxes
-    const bin = { x: box.rect.x + 12, y: box.rect.y + 58, w: box.rect.w - 24, h: box.rect.h - 66 };
-    const nb = F('os.event_bindings') || 16;
-    if (bin.h > 10) for (let i = 0; i < nb; i++) k.rect({ x: bin.x + i * (bin.w / nb) + 1.5, y: bin.y, w: bin.w / nb - 3, h: Math.min(bin.h, 26) }, 'paper', 3);
+    k.css('counter', `
+      .cn-board { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.5; }
+      .cn-boardhead { fill: var(--text); }
+      .cn-boardtitle { font: 700 12px var(--font-sans); fill: var(--surface); letter-spacing: 0.06em; }
+      .cn-tab { fill: var(--k); }
+      .cn-num { fill: var(--surface); stroke: var(--text-2); stroke-width: 1; }
+      .cn-numtext { font: 700 9.5px var(--font-sans); fill: var(--text); font-variant-numeric: tabular-nums; }
+      .cn-svc { font: 600 10.5px var(--font-mono); fill: var(--text); }
+      .cn-dest { font: 650 11px var(--font-sans); fill: var(--text); }
+      .cn-destsub { font: 400 10px var(--font-sans); fill: var(--text-2); }
+      .cn-rule { stroke: var(--border); stroke-width: 1; }
+      .cn-counter { fill: color-mix(in srgb, var(--wood) 35%, var(--surface)); stroke: var(--wood-2); stroke-width: 1.2; }
+      .cn-booth { fill: color-mix(in srgb, var(--accent) 7%, var(--surface)); stroke: var(--text-3); stroke-width: 1; }
+      .cn-plate { fill: var(--text); } .cn-platetext { font: 700 9px var(--font-sans); fill: var(--surface); }
+      .cn-glass { fill: none; stroke: color-mix(in srgb, var(--accent) 35%, var(--text-3)); stroke-width: 0.8; }
+      .cn-tray { fill: color-mix(in srgb, var(--l-os) 30%, var(--surface)); stroke: color-mix(in srgb, var(--l-os) 60%, var(--text-3)); stroke-width: 0.8; }
+      .cn-callout { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.2; }
+      .cn-lead { fill: none; stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 3 3; }
+      .cn-track { fill: none; stroke: color-mix(in srgb, var(--l-os) 45%, var(--border-strong)); }
+      .cn-dish { fill: var(--surface); stroke: color-mix(in srgb, var(--l-os) 55%, var(--text-3)); stroke-width: 1; }
+      .cn-hub { fill: color-mix(in srgb, var(--l-os) 12%, var(--surface)); stroke: var(--border-strong); }
+      .cn-box { fill: color-mix(in srgb, var(--wood) 22%, var(--surface)); stroke: var(--wood-2); stroke-width: 0.9; }
+      .cn-slot { fill: var(--text); opacity: 0.7; }
+      .cn-copier { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.2; }
+      .cn-copierglass { fill: color-mix(in srgb, var(--accent) 16%, var(--surface)); stroke: var(--text-2); stroke-width: 0.8; }
+      .cn-flow { fill: none; stroke: var(--l-os); stroke-width: 2; }
+      .cn-flowhead { fill: var(--l-os); }
+      .cn-small { font: 400 10px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
+      .cn-name { font: 650 12.5px var(--font-sans); fill: var(--text); }
+      .cn-word { font: 500 10px var(--font-mono); fill: var(--text-2); }
+    `);
+    Object.assign(FONTS, { 'cn-word': `500 10px ${FONT_MONO}`, 'cn-svc': `600 10.5px ${FONT_MONO}`, 'cn-dest': `650 11px ${FONT_SANS}`, 'cn-destsub': `400 10px ${FONT_SANS}`, 'cn-small': `400 10px ${FONT_SANS}`, 'cn-name': `650 12.5px ${FONT_SANS}`, 'cn-boardtitle': `700 12px ${FONT_SANS}` });
+    k.caption('受付：番号で行き先を選び、要求は窓口から回転台へ、返事は受け口へ');
     const s = k.wide;
-    k.pipe(L.app, router, { label: 'OS_CALL', from: s ? 'r' : 'b', to: s ? 'l' : 't' });
-    k.pipe(router, copy, { label: '写す', from: s ? 'b' : 'r', to: s ? 'r' : 'l', kind: 'faint' });
-    k.pipe(router, gate, { label: 'REQUEST', from: s ? 'r' : 'b', to: s ? 'l' : 't' });
-    k.pipe(gate, ring, { label: '並べる', from: 'r', to: 'l' });
-    k.pipe(ring, box, { label: '結果と REPLY', from: 'b', to: s ? 't' : 't', labelAt: 0.45 });
-    k.pipe(box, L.app, { label: 'POLL', from: 'l', to: s ? 'r' : 'b', kind: 'faint', labelAt: 0.35 });
-    // where the counter hands things on
-    const ex = L.exits;
-    k.text(ex.x, ex.y + 12, 'ここから先', { cls: 'note' });
-    const ex1 = { x: ex.x, y: ex.y + 20, w: ex.w * 0.48, h: Math.min(28, ex.h - 24) }, ex2 = { x: ex.x + ex.w * 0.52, y: ex.y + 20, w: ex.w * 0.48, h: Math.min(28, ex.h - 24) };
-    k.rect(ex1, 'ghost', 6); k.text(ex1.x + 8, ex1.y + ex1.h / 2 + 4, 'UI → 画面係・シェル', { cls: 'tiny', max: ex1.w - 12 });
-    k.rect(ex2, 'ghost', 6); k.text(ex2.x + 8, ex2.y + ex2.h / 2 + 4, 'FS_* / PROC_* → 各係', { cls: 'tiny', max: ex2.w - 12 });
-  },
-});
+    const L = s
+      ? { board: k.at(0.015, 0.09, 0.255, 0.885), counter: k.at(0.3, 0.12, 0.68, 0.32), ring: k.at(0.3, 0.52, 0.34, 0.455), boxes: k.at(0.68, 0.52, 0.3, 0.455) }
+      : { board: k.at(0.03, 0.09, 0.94, 0.33), counter: k.at(0.03, 0.435, 0.94, 0.15), ring: k.at(0.03, 0.69, 0.5, 0.29), boxes: k.at(0.56, 0.69, 0.41, 0.29) };
+    const arrow = (d, end, dir) => { k.path(d, 'cn-flow'); const [x, y] = end, [dx, dy] = dir; k.path(`M${x},${y} L${x - dx * 8 - dy * 4},${y - dy * 8 + dx * 4} L${x - dx * 8 + dy * 4},${y - dy * 8 - dx * 4} Z`, 'cn-flowhead'); };
 
-// The screen desk as a production line: requests and keys change the DOM, the compositor decides when to draw,
-// dom_render turns the tree into shapes, graphics puts the pixels with DMA2D and the fonts supply the glyphs;
-// at the end, the real desktop the recording saw.
-SCENE(P('os', 'ui'), {
-  name: '画面係',
-  lead: 'アプリの要求とキーが DOM を変え、合成が描く時を決め、描画が DOM を形にし、graphics が DMA2D で画素を置く。字の形はフォントから。1 打鍵の命令の多くは、画素と字を置く所で使われる。',
-  draw(k) {
-    const u = (x) => P('os', `ui/${x}`), d = (x) => P('os', `ui/dom/${x}`);
-    k.caption('画面ができるまで：要求とキー → DOM → 合成 → 描く → 画素 → 画面');
-    const L = k.wide
-      ? { req: k.at(0.02, 0.11, 0.17, 0.25), key: k.at(0.02, 0.41, 0.17, 0.2), rules: k.at(0.02, 0.66, 0.17, 0.31), dom: k.at(0.23, 0.1, 0.36, 0.87),
-          comp: k.at(0.63, 0.1, 0.16, 0.22), paint: k.at(0.63, 0.37, 0.16, 0.24), type: k.at(0.82, 0.1, 0.16, 0.2), gfx: k.at(0.82, 0.37, 0.16, 0.24), screen: k.at(0.63, 0.67, 0.35, 0.3) }
-      : { req: k.at(0.03, 0.1, 0.45, 0.11), key: k.at(0.52, 0.1, 0.45, 0.11), dom: k.at(0.03, 0.24, 0.94, 0.33), comp: k.at(0.03, 0.6, 0.3, 0.1), paint: k.at(0.36, 0.6, 0.3, 0.1),
-          gfx: k.at(0.69, 0.6, 0.28, 0.1), type: k.at(0.69, 0.73, 0.28, 0.08), rules: k.at(0.03, 0.73, 0.63, 0.08), screen: k.at(0.03, 0.84, 0.94, 0.14) };
-    const req = k.room(L.req, { at: [u('protocol.unsafe.mln'), u('protocol_elements.unsafe.mln')], title: 'アプリの要求', sub: 'ノードを作る・値を変える' });
-    const key = k.room(L.key, { at: u('events.mln'), title: 'キーとマウス', sub: 'カーネルからの入力' });
-    const domFiles = ['dom.mln', 'dom_model.model.mln', 'dom_elements.mln', 'dom_widgets.mln', 'dom_text_edit.mln', 'dom_terminal.mln', 'dom_list.mln', 'dom_menu.mln', 'dom_scroll.mln',
-      'dom_window_chrome.mln', 'dom_focus.mln', 'dom_hit_test.mln', 'dom_graph.mln', 'dom_clipboard.mln', 'dom_automation.mln'];
-    const dom = k.room(L.dom, { at: domFiles.map(d), title: 'DOM', sub: '画面の木。ノードは最大 512 個（dom_model）', key: 'dom' });
-    // the tree: the DOM itself at the root, the kinds of nodes as branches
-    const t = { x: L.dom.x + 12, y: L.dom.y + 62, w: L.dom.w - 24, h: L.dom.h - 74 };
-    if (t.h > 80) {
-      const rh = Math.min(30, t.h * 0.1);
-      const top = k.chip({ x: t.x + t.w * 0.1, y: t.y, w: t.w * 0.46, h: rh }, { at: d('dom.mln'), title: '木（dom.mln）' });
-      k.chip({ x: t.x + t.w * 0.58, y: t.y, w: t.w * 0.32, h: rh }, { at: d('dom_model.model.mln'), title: 'ノードの表' });
-      const groups = [
-        ['部品', ['dom_elements.mln', 'dom_widgets.mln']], ['文字', ['dom_text_edit.mln', 'dom_terminal.mln']],
-        ['並び', ['dom_list.mln', 'dom_menu.mln', 'dom_scroll.mln']], ['窓', ['dom_window_chrome.mln', 'dom_focus.mln']],
-        ['当たり判定', ['dom_hit_test.mln']], ['ほか', ['dom_graph.mln', 'dom_clipboard.mln', 'dom_automation.mln']],
-      ];
-      const trunk = t.x + t.w / 2, gw = t.w / 2 - 22, y0 = t.y + rh + 18, rowH = (t.y + t.h - y0) / 3;
-      k.line(trunk, top.rect.y + top.rect.h, trunk, y0 + rowH * 2 + 10, 'wire');
-      groups.forEach(([name, files], i) => {
-        const left = i % 2 === 0, gx = left ? t.x : trunk + 22, gy = y0 + Math.floor(i / 2) * rowH;
-        k.line(trunk, gy + 10, left ? gx + gw : gx, gy + 10, 'wire');
-        k.text(left ? gx + gw - 4 : gx + 4, gy + 6, name, { cls: 'note', anchor: left ? 'end' : 'start' });
-        const ch = Math.min(26, (rowH - 22) / files.length - 4);
-        files.forEach((file, j) => k.chip({ x: gx, y: gy + 16 + j * (ch + 4), w: gw, h: ch }, { at: d(file), title: file.replace(/^dom_/, '').replace(/\.(model\.)?mln$/, ''), mono: true }));
+    // --- the board: the router's table, every service number and where it goes
+    const svc = (F('os.services') || []).filter((x) => x !== 'NONE');
+    const groups = [
+      ['窓口', '要求・返事・イベント', 'l-os', (x) => ['REQUEST', 'REPLY', 'POLL'].includes(x)],
+      ['ファイル係', 'fs/', 'l-os', (x) => x.startsWith('FS_')],
+      ['プロセス係', 'proc/', 'l-os', (x) => x.startsWith('PROC_')],
+      ['記録', 'debug に 1 行', 'l-other', (x) => x === 'LOG'],
+    ];
+    const B = L.board;
+    k.rect(B, 'cn-board', 6);
+    const headH = 26;
+    k.rect({ x: B.x, y: B.y, w: B.w, h: headH }, 'cn-boardhead', 6);
+    k.rect({ x: B.x, y: B.y + headH - 6, w: B.w, h: 6 }, 'cn-boardhead', 0);
+    k.text(B.x + 10, B.y + 17, 'ご案内　OS_CALL の番号と行き先', { cls: 'cn-boardtitle', max: B.w - 16 });
+    k.hit(B, { at: f('syscall/router.unsafe.mln'), title: '振り分け', sub: 'service の番号で係を選ぶ', rx: 6 });
+    const inner = { x: B.x + 8, y: B.y + headH + 6, w: B.w - 16, h: B.h - headH - 12 };
+    // wide, one column; tall, the file desk's eleven in a column of their own
+    const columns = s ? [[0, 1, 2, 3]] : [[0, 2, 3], [1]];
+    const members = groups.map(([, , , test]) => svc.map((x, i) => [x, i + 1]).filter(([x]) => test(x)));
+    const perCol = Math.max(...columns.map((c) => c.reduce((a, g) => a + (members[g].length ? members[g].length + 1 : 0), 0)));
+    const rowH = Math.min(24, inner.h / perCol);
+    const cols = columns.length;
+    const colOf = (g) => columns.findIndex((c) => c.includes(g));
+    const rowAt = columns.map(() => 0);
+    groups.forEach(([dest, sub, cls], g) => {
+      const names = members[g];
+      if (!names.length) return;
+      const col = colOf(g), row = rowAt[col];
+      rowAt[col] += names.length + 1;
+      const cw = inner.w / cols, x0 = inner.x + col * cw;
+      const y0 = inner.y + row * rowH;
+      k.rect({ x: x0, y: y0 + 2, w: 4, h: (names.length + 1) * rowH - 6 }, `cn-tab ${cls}`, 2);
+      k.text(x0 + 10, y0 + rowH * 0.7, `→ ${dest}`, { cls: 'cn-dest', max: cw * 0.5 });
+      k.text(x0 + cw - 6, y0 + rowH * 0.7, sub, { cls: 'cn-destsub', anchor: 'end', max: cw * 0.45 });
+      names.forEach(([name, num], j) => {
+        const y = y0 + (j + 1) * rowH;
+        const rr = Math.min(8, rowH * 0.38);
+        k.circle(x0 + 10 + rr, y + rowH / 2, rr, 'cn-num');
+        k.text(x0 + 10 + rr, y + rowH / 2 + 3.3, String(num), { cls: 'cn-numtext', anchor: 'middle' });
+        k.text(x0 + 16 + 2 * rr, y + rowH / 2 + 3.8, name, { cls: 'cn-svc', max: cw - 24 - 2 * rr });
+      });
+      if (s) k.line(x0, inner.y + rowAt[col] * rowH - 1, x0 + cw, inner.y + rowAt[col] * rowH - 1, 'cn-rule');
+    });
+
+    // --- the counter: one window per process (the gateway's slots), with a copier at the end
+    const C = L.counter;
+    const n = F('os.gateway_slots') || 16;
+    const copierW = s ? 92 : 64;
+    const deskY = C.y + C.h * 0.68;
+    const wins = { x: C.x, y: C.y + 18, w: C.w - copierW - 14, h: deskY - C.y - 18 };
+    k.text(C.x, C.y + 10, s ? `窓口：プロセスごとに 1 つ（${n}）。文字列と結果の置き場を持つ` : `窓口 ${n}（プロセスごと）`, { cls: 'cn-name', max: wins.w });
+    const ww = wins.w / n;
+    for (let i = 0; i < n; i++) {
+      const b = { x: wins.x + i * ww + 1, y: wins.y + 12, w: ww - 2, h: wins.h - 12 };
+      k.rect(b, 'cn-booth', 2);
+      k.rect({ x: b.x + b.w * 0.15, y: b.y + 4, w: b.w * 0.7, h: Math.min(12, b.h * 0.25) }, 'cn-plate', 2);
+      if (b.w > 14) k.text(b.x + b.w / 2, b.y + 4 + Math.min(12, b.h * 0.25) - 3, String(i), { cls: 'cn-platetext', anchor: 'middle' });
+      k.line(b.x + b.w * 0.25, b.y + b.h * 0.45, b.x + b.w * 0.75, b.y + b.h * 0.3, 'cn-glass');
+    }
+    k.rect({ x: C.x, y: deskY, w: wins.w, h: Math.max(10, C.h * 0.1) }, 'cn-counter', 3);
+    const gate = k.hit({ x: wins.x, y: wins.y, w: wins.w, h: deskY - wins.y + C.h * 0.1 }, { at: f('ipc/gateway.unsafe.mln'), title: '窓口', sub: 'pid を付け、文字列を窓口の置き場へ', rx: 4 });
+    // the callout: window 0's four trays, at their real sizes
+    const caps = [['s0 文字列', F('os.s0_cap')], ['s1 文字列', F('os.s1_cap')], ['out 読む結果', F('os.out_cap')], ['result 型の結果', F('os.result_cap')]];
+    const co = s ? { x: wins.x + wins.w * 0.3, y: deskY + C.h * 0.16, w: wins.w * 0.7, h: C.h * 0.4 } : { x: C.x + 30, y: deskY + C.h * 0.14, w: C.w - 30, h: H * 0.085 };
+    k.path(`M${wins.x + ww * 0.5},${deskY + 4} L${co.x + 10},${co.y + 8}`, 'cn-lead');
+    k.rect(co, 'cn-callout', 8);
+    k.text(co.x + 10, co.y + 15, '窓口 1 つの置き場（面積はバイト数）', { cls: 'cn-small', max: co.w - 16 });
+    {
+      const maxCap = Math.max(...caps.map(([, c]) => c || 0)) || 1;
+      const bw = (co.w - 20) / caps.length;
+      caps.forEach(([nm, c], i) => {
+        const x = co.x + 10 + i * bw, side = Math.max(4, (co.h - 54) * Math.sqrt((c || 0) / maxCap));
+        k.rect({ x: x + 4, y: co.y + co.h - 30 - side, w: Math.min(bw - 12, side * 1.6), h: side }, 'cn-tray', 2);
+        k.text(x + 4, co.y + co.h - 17, nm, { cls: 'cn-small', max: bw - 6 });
+        k.text(x + 4, co.y + co.h - 5, `${nf(c)} B`, { cls: 'cn-small', max: bw - 6 });
       });
     }
-    const comp = k.room(L.comp, { at: u('compositor.unsafe.mln'), title: '合成', sub: 'いつ描くかを決める' });
-    const paint = k.room(L.paint, { at: d('dom_render.mln'), title: '描く', sub: 'DOM を形にする（dom_render）' });
-    const gfx = k.room(L.gfx, { at: u('graphics.unsafe.mln'), title: '画素', sub: 'DMA2D で塗り、字を置く' });
-    const type = k.room(L.type, { at: [u('font_sans.mln'), u('font_mono.mln'), u('icons.unsafe.mln')], title: '活字', sub: '字とアイコンの形' });
-    // the settings everything reads
-    const rules = [['theme.mln', '色'], ['ui_metrics.mln', '寸法'], ['desktop.mln', 'デスクトップ'], ['display_config.unsafe.mln', '画面の設定'], ['config.mln', '設定']];
-    k.text(L.rules.x + 2, L.rules.y + 12, '決まりごと', { cls: 'note' });
-    if (k.wide) {
-      const rh = Math.min(30, (L.rules.h - 20) / rules.length - 4);
-      rules.forEach(([file, name], i) => k.chip({ x: L.rules.x, y: L.rules.y + 18 + i * (rh + 4), w: L.rules.w, h: rh }, { at: u(file), title: name }));
-    } else {
-      const rw = (L.rules.w - 4 * 4) / rules.length;
-      rules.forEach(([file, name], i) => k.chip({ x: L.rules.x + i * (rw + 4), y: L.rules.y + 16, w: rw, h: L.rules.h - 18 }, { at: u(file), title: name, number: false }));
+    // the copier: copy_in after checking the app's memory
+    const cp = { x: C.x + C.w - copierW, y: C.y + 22, w: copierW, h: deskY - C.y - 10 };
+    k.rect(cp, 'cn-copier', 6);
+    k.rect({ x: cp.x + 8, y: cp.y + 8, w: cp.w - 16, h: Math.min(18, cp.h * 0.2) }, 'cn-copierglass', 2);
+    k.text(cp.x + cp.w / 2, cp.y + cp.h * 0.55, '写し取り', { cls: 'cn-name', anchor: 'middle', max: cp.w - 8 });
+    if (cp.h > 70) k.lines(cp.x + cp.w / 2, cp.y + cp.h * 0.55 + 15, 'アプリのメモリを確かめて写す', cp.w - 10, { cls: 'cn-small', anchor: 'middle', n: 2, lh: 12 });
+    k.hit(cp, { at: f('syscall/user_memory.unsafe.mln'), title: '写し取り', sub: 'アプリのメモリを確かめて写す', rx: 6 });
+
+    // --- the carousel: the request channel, plates of 24 words going round to the service task
+    const Rg = L.ring;
+    const slots = Math.max(1, (F('ipc.slots') || 32) - 1);
+    const rcx = Rg.x + Rg.w / 2, rcy = Rg.y + Rg.h * 0.56, rr = Math.min(Rg.w * 0.4, Rg.h * 0.36);
+    k.text(Rg.x, Rg.y + 10, s ? `回転台：要求の列（1 皿 ${nf(F('os.request_words'))} 語、${slots} 皿まで）` : `要求の列 ${slots} 皿`, { cls: 'cn-name', max: Rg.w });
+    k.circle(rcx, rcy, rr + 12, 'cn-track');
+    k.circle(rcx, rcy, rr - 12, 'cn-track');
+    k.circle(rcx, rcy, rr - 18, 'cn-hub');
+    for (let i = 0; i < slots; i++) {
+      const a = (i / slots) * Math.PI * 2;
+      k.circle(rcx + Math.cos(a) * rr, rcy + Math.sin(a) * rr, Math.max(3, Math.min(9, (Math.PI * rr) / slots - 1)), 'cn-dish');
     }
-    // the screen the recording saw
-    const pic = k.picture('desktop.png');
-    const sr = L.screen, sc = Math.min(sr.w / 1024, (sr.h - 18) / 768);
-    const img = { x: sr.x + (sr.w - 1024 * sc) / 2, y: sr.y + 16, w: 1024 * sc, h: 768 * sc };
-    k.text(sr.x + 2, sr.y + 11, '画面（記録した本物）', { cls: 'note' });
-    k.rect(img, 'paper', 2);
-    k.image(pic, img);
-    const s = k.wide;
-    k.pipe(req, dom, { label: '書き換える', from: s ? 'r' : 'b', to: s ? 'l' : 't' });
-    k.pipe(key, dom, { label: 'キーを入れる', from: s ? 'r' : 'b', to: s ? 'l' : 't' });
-    k.pipe(dom, comp, { label: '変わった所', from: s ? 'r' : 'b', to: s ? 'l' : 't' });
-    k.pipe(comp, paint, { label: '描く時', from: s ? 'b' : 'r', to: s ? 't' : 'l' });
-    k.pipe(paint, gfx, { label: '形と色', from: 'r', to: s ? 'l' : 'l' });
-    k.pipe(type, gfx, { label: '字の形', from: s ? 'b' : 't', to: s ? 't' : 'b', dx: 26 });
-    k.pipe(gfx, img, { label: '画素', from: 'b', to: 't', dx: 18 });
+    const names = (F('os.request_names') || []).slice(0, 15);
+    if (rr > 70 && names.length) {
+      const gw = (rr - 20) * 1.5, colsN = 3, rowsN = Math.ceil(names.length / colsN), lh = 12.5;
+      const gx = rcx - gw / 2, gy = rcy - (rowsN * lh) / 2 + 4;
+      k.text(rcx, gy - 10, '1 皿（要求）の語', { cls: 'cn-small', anchor: 'middle' });
+      names.forEach((nm, i) => k.text(gx + (i % colsN) * (gw / colsN), gy + 10 + Math.floor(i / colsN) * lh, nm, { cls: 'cn-word', max: gw / colsN - 3 }));
+    }
+    k.hit({ x: rcx - rr - 14, y: rcy - rr - 14, w: 2 * rr + 28, h: 2 * rr + 28 }, { at: f('ipc/channel.unsafe.mln'), title: '要求の列', sub: `1 通 ${nf(F('os.request_words'))} 語。service task が取り出す`, rx: rr });
+    // in from the windows, out to the desks
+    const inAt = [rcx + rr * Math.cos(-1.1), rcy + rr * Math.sin(-1.1)];
+    void inAt;
+    if (s) { const x0 = wins.x + wins.w * 0.16, top = [rcx, rcy - rr - 14]; arrow(`M${x0},${deskY + C.h * 0.1 + 2} C${x0},${top[1] - 30} ${top[0]},${top[1] - 40} ${top[0]},${top[1] - 2}`, [top[0], top[1]], [0, 1]); k.text(x0 + 8, deskY + C.h * 0.1 + 26, '並べる', { cls: 'cn-small' }); }
+    const outAt = [rcx - rr - 16, rcy];
+    k.text(Rg.x + 2, rcy + rr + 26 > Rg.y + Rg.h ? Rg.y + Rg.h - 2 : rcy + rr + 26, s ? 'service task が取り出し、画面係・シェルへ' : '→ 画面係・シェル', { cls: 'cn-small', max: Rg.w });
+    void outAt;
+
+    // --- the post boxes: one per app's binding, emptied by POLL
+    const Bx = L.boxes, nb = F('os.event_bindings') || 16;
+    k.text(Bx.x, Bx.y + 10, s ? `受け口：返事とイベント（${nb}）` : `受け口 ${nb}`, { cls: 'cn-name', max: Bx.w });
+    const gcols = 4, grows = Math.ceil(nb / gcols);
+    const grid = { x: Bx.x, y: Bx.y + 22, w: Bx.w, h: Bx.h - 22 - (s ? 22 : 4) };
+    const bw = grid.w / gcols, bh = grid.h / grows;
+    for (let i = 0; i < nb; i++) {
+      const b = { x: grid.x + (i % gcols) * bw + 2, y: grid.y + Math.floor(i / gcols) * bh + 2, w: bw - 4, h: bh - 4 };
+      k.rect(b, 'cn-box', 3);
+      k.rect({ x: b.x + b.w * 0.25, y: b.y + b.h * 0.28, w: b.w * 0.5, h: Math.max(1.5, b.h * 0.07) }, 'cn-slot', 1);
+      if (b.h > 26) k.text(b.x + 6, b.y + b.h - 6, String(i), { cls: 'cn-small' });
+    }
+    k.hit({ x: grid.x, y: grid.y, w: grid.w, h: grid.h }, { at: f('ipc/events.unsafe.mln'), title: '返事とイベントの受け口', sub: `受け口 ${nf(nb)}。POLL で取りに来る`, rx: 4 });
+    if (s) k.text(Bx.x, Bx.y + Bx.h - 4, 'アプリは REPLY と POLL で、窓口を通して受け取る', { cls: 'cn-small', max: Bx.w });
+    if (s) arrow(`M${rcx + rr + 16},${rcy + rr * 0.3} C${rcx + rr + 60},${rcy + rr * 0.3} ${grid.x - 40},${grid.y + grid.h * 0.6} ${grid.x - 6},${grid.y + grid.h * 0.6}`, [grid.x - 4, grid.y + grid.h * 0.6], [1, 0]);
+    if (s) k.text((rcx + rr + grid.x) / 2 + 6, grid.y + grid.h * 0.6 - 18, '結果と REPLY', { cls: 'cn-small', anchor: 'middle' });
+    void gate;
   },
 });
 
-// The apps on the desktop the recording saw (Task Manager opened, x typed into the Editor), and the commands the
-// shell starts, each with the small runtime every command is linked with.
+// The screen desk as an exploded view. On the left, the DOM tree the screen page recorded, node by node; in the
+// middle, the layers that tree is painted into, lifted apart above the real composed screen at the bottom, each at
+// its real place and size; on the right, a lens on real glyph pixels from font_sans, and the settings everything
+// reads. The requests and the keys come in at the top of the tree.
+SCENE(P('os', 'ui'), {
+  name: '画面係',
+  lead: 'アプリの要求とキーが DOM の木を変え、描画が木を層に描き、合成が層を重ねて 1 枚の画面にする。木と層の位置と大きさは記録した本物（Task Manager を開き、Editor に x を打ったあと）。',
+  draw(k) {
+    const u = (x) => P('os', `ui/${x}`), d = (x) => P('os', `ui/dom/${x}`);
+    k.css('ui', `
+      .ui-plate { fill: color-mix(in srgb, var(--surface) 22%, transparent); stroke: var(--text-3); stroke-width: 1; }
+      .ui-win { fill: color-mix(in srgb, var(--k, var(--l-os)) 26%, var(--surface)); stroke: var(--text-2); stroke-width: 1.4; }
+      .ui-bar { fill: color-mix(in srgb, var(--k, var(--l-os)) 55%, var(--surface)); }
+      .ui-part { fill: color-mix(in srgb, var(--surface) 60%, transparent); stroke: var(--text-2); stroke-width: 0.9; }
+      .ui-wtitle { font: 650 26px var(--font-sans); fill: var(--text); }
+      .ui-guide { stroke: var(--text-3); stroke-width: 0.8; stroke-dasharray: 2 4; }
+      .ui-tree { stroke: var(--border-strong); stroke-width: 1; fill: none; }
+      .ui-role { font: 500 10px var(--font-mono); fill: var(--text-2); }
+      .ui-nname { font: 600 11px var(--font-sans); fill: var(--text); }
+      .ui-dot { fill: var(--text-3); } .ui-dotw { fill: var(--l-os); }
+      .ui-leader { fill: none; stroke: var(--l-os); stroke-width: 1; opacity: 0.7; }
+      .ui-tag { fill: var(--surface); stroke: var(--border-strong); }
+      .ui-tagname { font: 650 12px var(--font-sans); fill: var(--text); }
+      .ui-tagsub { font: 400 10px var(--font-sans); fill: var(--text-2); }
+      .ui-lens { fill: var(--surface); stroke: var(--text-2); stroke-width: 2; }
+      .ui-handle { stroke: var(--text-2); stroke-width: 6; stroke-linecap: round; }
+      .ui-px { fill: var(--text); }
+      .ui-pxgrid { fill: none; stroke: color-mix(in srgb, var(--text-3) 30%, transparent); stroke-width: 0.5; }
+      .ui-in { fill: none; stroke: var(--l-app); stroke-width: 2; }
+      .ui-inhead { fill: var(--l-app); }
+    `);
+    Object.assign(FONTS, { 'ui-role': `500 10px ${FONT_MONO}`, 'ui-nname': `600 11px ${FONT_SANS}`, 'ui-tagname': `650 12px ${FONT_SANS}`, 'ui-tagsub': `400 10px ${FONT_SANS}` });
+    k.caption('分解図：DOM の木 → 描いた層 → 重ねた画面（位置と大きさは記録した本物）');
+    const s = k.wide;
+    const dom = (k.extras.dom && k.extras.dom.nodes) || [];
+    const byNode = new Map(dom.map((n) => [n[0], n]));
+    const depth = (n) => { let dd = 0; for (let p = n; p && p[3] && byNode.has(p[3]); p = byNode.get(p[3])) dd++; return dd; };
+    const L = s
+      ? { tree: k.at(0.015, 0.2, 0.23, 0.78), inlets: k.at(0.015, 0.085, 0.23, 0.1), stack: k.at(0.26, 0.09, 0.52, 0.885), side: k.at(0.8, 0.09, 0.185, 0.885) }
+      : { tree: k.at(0.03, 0.155, 0.94, 0.13), inlets: k.at(0.03, 0.085, 0.94, 0.06), stack: k.at(0.03, 0.29, 0.94, 0.47), side: k.at(0.03, 0.775, 0.94, 0.21) };
+
+    // --- the requests and the keys that change the tree
+    const inl = k.row(L.inlets, 2, 10);
+    const tag = (r, name, sub, at, o = {}) => {
+      k.rect(r, 'ui-tag', 6);
+      k.text(r.x + 9, r.y + (r.h > 30 ? 16 : r.h / 2 + 4), name, { cls: 'ui-tagname', max: r.w - 14 });
+      if (r.h > 30) k.text(r.x + 9, r.y + 30, sub, { cls: 'ui-tagsub', max: r.w - 14 });
+      return k.hit(r, { at, title: o.title || name, sub, rx: 6 });
+    };
+    tag(inl[0], 'アプリの要求', 'ノードを作る・値を変える', [u('protocol.unsafe.mln'), u('protocol_elements.unsafe.mln')]);
+    tag(inl[1], 'キーとマウス', 'カーネルからの入力', u('events.mln'));
+
+    // --- the DOM tree, as recorded
+    const domFiles = ['dom.mln', 'dom_model.model.mln', 'dom_elements.mln', 'dom_widgets.mln', 'dom_text_edit.mln', 'dom_terminal.mln', 'dom_list.mln', 'dom_menu.mln', 'dom_scroll.mln',
+      'dom_window_chrome.mln', 'dom_focus.mln', 'dom_hit_test.mln', 'dom_graph.mln', 'dom_clipboard.mln', 'dom_automation.mln', 'dom_render.mln'].map(d).filter((id) => byId.has(id));
+    const T = L.tree;
+    const shown = s ? dom : dom.filter((n) => ['desktop', 'toolbar', 'window'].includes(n[1]));
+    const rowH = Math.min(s ? 20 : 15, (T.h - 20) / Math.max(1, shown.length));
+    const rowY = new Map();
+    k.text(T.x, T.y + 10, s ? `DOM の木（${dom.length} ノード）` : `DOM の木：窓 ${shown.length - 2} 枚`, { cls: 'ui-tagname' });
+    shown.forEach((n, i) => {
+      const dd = s ? depth(n) : n[1] === 'desktop' ? 0 : n[1] === 'window' || n[1] === 'toolbar' ? 1 : 2;
+      const x = T.x + 8 + dd * (s ? 12 : 14), y = T.y + 22 + i * rowH + rowH / 2;
+      rowY.set(n[0], [x, y]);
+      const parentAt = rowY.get(n[3]);
+      if (parentAt) k.path(`M${parentAt[0]},${parentAt[1] + 3} V${y} H${x - 4}`, 'ui-tree');
+      k.circle(x, y, 2.6, n[1] === 'window' ? 'ui-dotw' : 'ui-dot');
+      const label = n[2] ? n[2].split('\t')[0].slice(0, 28) : '';
+      const roleW = k.textWidth(n[1], 'ui-role');
+      k.text(x + 7, y + 3.5, n[1], { cls: 'ui-role' });
+      if (label) k.text(x + 12 + roleW, y + 3.5, label, { cls: 'ui-nname', max: T.x + T.w - x - 16 - roleW });
+    });
+    k.hit({ x: T.x - 4, y: T.y, w: T.w + 4, h: Math.min(T.h, 26 + shown.length * rowH) }, { at: domFiles.filter((id) => !/dom_render/.test(id)), title: 'DOM', sub: '画面の木。ノードは最大 512 個（dom_model）', key: 'dom', rx: 6 });
+
+    // --- the exploded stack: the composed screen at the bottom, the layers above it
+    const desk = dom.find((n) => n[1] === 'desktop');
+    const layers = desk ? dom.filter((n) => n[3] === desk[0]) : [];   // the desktop's children, back to front
+    const A = L.stack;
+    const th = s ? 0.42 : 0.42, kk = s ? 0.52 : 0.5;
+    const ca = Math.cos(th), sa = Math.sin(th);
+    const spanX = 1024 * ca + 768 * sa, spanY = (1024 * sa + 768 * ca) * kk;
+    const nPlates = layers.length + 1;
+    const gap = s ? Math.min(58, A.h * 0.075) : Math.min(28, A.h * 0.07);
+    const S = Math.min(A.w / spanX, (A.h - gap * (nPlates - 1) - 8) / spanY);
+    const ox = A.x + (A.w - spanX * S) / 2 + 768 * sa * S, oyBottom = A.y + A.h - spanY * S - 4;
+    const M2 = (z) => `matrix(${ca * S},${sa * kk * S},${-sa * S},${ca * kk * S},${ox},${oyBottom - z * gap})`;
+    const at = (z, x, y) => [ox + (x * ca - y * sa) * S, oyBottom - z * gap + (x * sa + y * ca) * kk * S];
+    const plate = (z) => k.group('', null);
+    // the composed screen, flat on the bottom
+    const g0 = k.el('g', { transform: M2(0) });
+    k.el('rect', { x: 0, y: 0, width: 1024, height: 768, class: 'ui-plate', 'vector-effect': 'non-scaling-stroke' }, g0);
+    const pic = k.picture('desktop.png');
+    if (pic) k.el('image', { href: pic, x: 0, y: 0, width: 1024, height: 768, preserveAspectRatio: 'none' }, g0);
+    // guides from the top layer's corners down to the screen
+    const top = nPlates - 1;
+    for (const [x, y] of [[0, 0], [1024, 0], [0, 768], [1024, 768]]) { const [x1, y1] = at(top, x, y), [x2, y2] = at(0, x, y); k.line(x1, y1, x2, y2, 'ui-guide'); }
+    const winRole = new Set(['window', 'toolbar']);
+    layers.forEach((n, i) => {
+      const z = i + 1;
+      const g = k.el('g', { transform: M2(z) });
+      k.el('rect', { x: 0, y: 0, width: 1024, height: 768, class: 'ui-plate', 'vector-effect': 'non-scaling-stroke' }, g);
+      const [, role, name, , x, y, w, hh] = n;
+      if (!w || !hh) return;
+      k.el('rect', { x, y, width: w, height: hh, rx: 6, class: `ui-win ${role === 'window' ? 'l-os' : 'l-other'}`, 'vector-effect': 'non-scaling-stroke' }, g);
+      if (role === 'window') {
+        k.el('rect', { x, y, width: w, height: 32, rx: 6, class: 'ui-bar l-os' }, g);
+        if (k.textOn && S > 0.18) k.el('text', { x: x + 16, y: y + 24, class: 'ui-wtitle' }, g).textContent = name;
+      }
+      // the window's parts at their recorded places
+      for (const c of dom) if (c[3] === n[0] && c[6] && c[7]) k.el('rect', { x: c[4], y: c[5], width: c[6], height: c[7], rx: 3, class: 'ui-part', 'vector-effect': 'non-scaling-stroke' }, g);
+      for (const c of dom) { const p = byNode.get(c[3]); if (p && p[3] === n[0] && c[6] && c[7]) k.el('rect', { x: c[4], y: c[5], width: c[6], height: c[7], rx: 2, class: 'ui-part', 'vector-effect': 'non-scaling-stroke' }, g); }
+      // the tree's node to its layer
+      const from = rowY.get(n[0]);
+      if (s && from && winRole.has(role)) {
+        const [px, py] = at(z, x, y + hh / 2);
+        const lx = s ? T.x + T.w + 2 : from[0] + 60;
+        k.path(`M${s ? lx : from[0] + 4},${from[1]} C${lx + 40},${from[1]} ${px - 60},${py} ${px - 4},${py}`, 'ui-leader');
+      }
+    });
+    // the stack itself stands for drawing (dom_render); its bottom for the pixels
+    const [sx0] = at(top, 0, 768), [sx1] = at(top, 1024, 0);
+    const stackTop = at(top, 0, 0)[1], stackBottom = at(0, 1024, 768)[1];
+    k.hit({ x: sx0, y: stackTop, w: sx1 - sx0, h: at(1, 1024, 768)[1] - stackTop }, { at: d('dom_render.mln'), title: '描く', sub: 'DOM を層に描く（dom_render）', rx: 8 });
+    k.hit({ x: sx0, y: at(1, 1024, 768)[1] + 2, w: sx1 - sx0, h: stackBottom - at(1, 1024, 768)[1] - 2 }, { at: u('graphics.unsafe.mln'), title: '画素', sub: 'DMA2D で塗り、字を置く', rx: 8, key: 'pixels' });
+    // what each step is called, beside the stack
+    const lab = (x, y, name, sub, idsAt, anchor) => {
+      const w = Math.max(k.textWidth(name, 'ui-tagname'), k.textWidth(sub, 'ui-tagsub')) + 18, r = { x: anchor === 'end' ? x - w : x, y, w, h: 36 };
+      return tag(r, name, sub, idsAt);
+    };
+    if (s) {
+      const [rx, ry] = at(top - 1, 1024, 0);
+      lab(Math.min(rx + 10, A.x + A.w - 150), ry - 10, '描く', 'DOM を層に（dom_render）', d('dom_render.mln'));
+      const [qx, qy] = at(0, 1024, 0);
+      lab(Math.min(qx + 10, A.x + A.w - 150), qy - 6, '合成', '層を重ねて 1 枚に', u('compositor.unsafe.mln'));
+      const [bx, by] = at(0, 0, 768);
+      lab(bx - 12, by - 40, '画素', 'DMA2D で塗る', u('graphics.unsafe.mln'), 'end');
+    }
+
+    // --- the side: a lens on real glyph pixels, and the settings
+    const Sd = L.side;
+    const g = k.extras.glyphs;
+    const lens = s ? { cx: Sd.x + Sd.w / 2, cy: Sd.y + Sd.w * 0.42, r: Sd.w * 0.36 } : { cx: Sd.x + Sd.h * 0.4, cy: Sd.y + Sd.h * 0.4, r: Sd.h * 0.34 };
+    if (g) {
+      k.line(lens.cx + lens.r * 0.7, lens.cy + lens.r * 0.7, lens.cx + lens.r * 1.05, lens.cy + lens.r * 1.05, 'ui-handle');
+      k.circle(lens.cx, lens.cy, lens.r, 'ui-lens');
+      const ch = 'x', src = g.chars[ch];
+      if (src) {
+        const [, bx, top2, w, h] = src;
+        const scale = Math.floor((lens.r * 1.25) / Math.max(w, h + 2));
+        const ox2 = lens.cx - (w * scale) / 2, oy2 = lens.cy - (h * scale) / 2;
+        k.glyph(ch, ox2 - bx * scale, oy2 - top2 * scale, scale, 'ui-px');
+        for (let j = 0; j <= h; j++) k.line(ox2, oy2 + j * scale, ox2 + w * scale, oy2 + j * scale, 'ui-pxgrid');
+        for (let i = 0; i <= w; i++) k.line(ox2 + i * scale, oy2, ox2 + i * scale, oy2 + h * scale, 'ui-pxgrid');
+      }
+      if (s) {
+        const ty = lens.cy + lens.r + 30;
+        k.text(Sd.x, ty, `${g.face}・${g.px} px の x（本物の画素）`, { cls: 'ui-tagsub', max: Sd.w });
+        let wx = Sd.x;
+        for (const c of 'MyComputer') wx += k.glyph(c, wx, ty + 6, 1.5);
+      } else k.text(lens.cx - lens.r, Sd.y + Sd.h - 2, `${g.face} の x（本物の画素）`, { cls: 'ui-tagsub', max: Sd.w * 0.5 });
+    }
+    k.hit({ x: lens.cx - lens.r, y: lens.cy - lens.r, w: lens.r * 2, h: lens.r * 2 }, { at: [u('font_sans.mln'), u('font_mono.mln'), u('icons.unsafe.mln')], title: '活字', sub: '字とアイコンの形', rx: lens.r });
+    const rules = [['theme.mln', '色'], ['ui_metrics.mln', '寸法'], ['desktop.mln', 'デスクトップ'], ['display_config.unsafe.mln', '画面の設定'], ['config.mln', '設定']];
+    const rr = s ? { x: Sd.x, y: Sd.y + Sd.h * 0.62, w: Sd.w, h: Sd.h * 0.38 } : { x: Sd.x + Sd.w * 0.52, y: Sd.y + 34, w: Sd.w * 0.48, h: Sd.h - 34 };
+    k.text(rr.x, rr.y - 6, '決まりごと（どこも読む）', { cls: 'ui-tagsub' });
+    const rh = rr.h / rules.length;
+    rules.forEach(([file, name], i) => tag({ x: rr.x, y: rr.y + i * rh + 2, w: rr.w, h: rh - 4 }, name, file, u(file)));
+    if (!s) tag({ x: Sd.x + Sd.w * 0.52, y: Sd.y, w: Sd.w * 0.48, h: 28 }, '合成', '', u('compositor.unsafe.mln'));
+    void plate;
+  },
+});
+
+// The apps on the desk: the recorded desktop on a monitor, each window tied by a leader line to a card with its
+// source and its size on the disk; beside it, the disk's /bin and /apps listed as a terminal would, with their real
+// sizes; under that, one command opened up: the pieces of the linked count program at their real addresses, and the
+// small runtime every command is linked with.
 SCENE(P('apps'), {
-  lead: '記録した本物のデスクトップ（Task Manager を開き、Editor に x を打ったあと）。窓を押すとそのアプリのコード。右はシェルから動かすコマンドと、どのコマンドにも付く土台。',
+  lead: '記録した本物のデスクトップ（Task Manager を開き、Editor に x を打ったあと）。窓はそのアプリのコードへ。右はディスクの /bin と /apps にある本物の大きさ、下は count コマンド 1 本の中身を番地の順に。',
   draw(k) {
     const a = (x) => P('apps', x);
     const desk = (f) => a(`デスクトップのアプリ/${f}`), cmd = (f) => a(`コマンド/${f}`), base = (f) => a(`コマンドの土台/${f}`);
-    k.caption('デスクトップのアプリと、シェルのコマンド');
-    const area = k.wide ? k.at(0.02, 0.1, 0.62, 0.87) : k.at(0.03, 0.1, 0.94, 0.47);
-    const sc = Math.min(area.w / 1024, area.h / 768);
-    const img = { x: area.x, y: area.y, w: 1024 * sc, h: 768 * sc };
-    k.rect({ x: img.x - 1, y: img.y - 1, w: img.w + 2, h: img.h + 2 }, 'paper', 3);
-    k.image(k.picture('desktop.png'), img);
+    k.css('apps', `
+      .ap-bezel { fill: var(--chip); }
+      .ap-stand { fill: color-mix(in srgb, var(--chip) 80%, var(--surface)); }
+      .ap-card { fill: var(--surface); stroke: var(--border-strong); }
+      .ap-leader { fill: none; stroke: var(--text-2); stroke-width: 1.2; }
+      .ap-pin { fill: var(--surface); stroke: var(--text); stroke-width: 1.6; }
+      .ap-term { fill: var(--term); }
+      .ap-termbar { fill: color-mix(in srgb, var(--term) 75%, var(--text-3)); }
+      .ap-tt { font: 600 11px var(--font-mono); fill: var(--term-ink); }
+      .ap-th { font: 700 11px var(--font-mono); fill: var(--term-hi); }
+      .ap-tdim { font: 500 10.5px var(--font-mono); fill: color-mix(in srgb, var(--term-ink) 60%, transparent); }
+      .ap-bar { fill: color-mix(in srgb, var(--term-hi) 70%, transparent); }
+      .ap-bar.app { fill: color-mix(in srgb, var(--l-app) 80%, transparent); }
+      .ap-dot { fill: var(--text-3); }
+      .ap-seg { stroke: var(--surface); stroke-width: 1.5; }
+      .ap-axis { stroke: var(--text-2); stroke-width: 1; }
+      .ap-addr { font: 500 9.5px var(--font-mono); fill: var(--text-2); }
+      .ap-name { font: 650 12px var(--font-sans); fill: var(--text); }
+      .ap-sub { font: 400 10px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
+    `);
+    Object.assign(FONTS, { 'ap-tt': `600 11px ${FONT_MONO}`, 'ap-th': `700 11px ${FONT_MONO}`, 'ap-tdim': `500 10.5px ${FONT_MONO}`, 'ap-addr': `500 9.5px ${FONT_MONO}`, 'ap-name': `650 12px ${FONT_SANS}`, 'ap-sub': `400 10px ${FONT_SANS}` });
+    k.caption('机の上：記録した画面と、ディスクにある本物の大きさ');
+    const s = k.wide;
+    const L = s
+      ? { mon: k.at(0.015, 0.085, 0.565, 0.67), cards: k.at(0.015, 0.8, 0.565, 0.175), term: k.at(0.605, 0.09, 0.38, 0.555), mbin: k.at(0.605, 0.68, 0.38, 0.295) }
+      : { mon: k.at(0.03, 0.085, 0.94, 0.26), cards: k.at(0.03, 0.36, 0.94, 0.135), term: k.at(0.03, 0.505, 0.94, 0.3), mbin: k.at(0.03, 0.82, 0.94, 0.165) };
+    const disk = new Map(((k.extras.disk && k.extras.disk.entries) || []).map((e) => [e[0], e]));
+
+    // --- the monitor and the recorded screen
+    const Mo = L.mon, standH = Mo.h * 0.12;
+    const sc = Math.min((Mo.w - 24) / 1024, (Mo.h - standH - 24) / 768);
+    const scr = { x: Mo.x + (Mo.w - 1024 * sc) / 2, y: Mo.y + 12, w: 1024 * sc, h: 768 * sc };
+    k.rect({ x: scr.x - 12, y: scr.y - 12, w: scr.w + 24, h: scr.h + 24 }, 'ap-bezel', 10);
+    const neck = { x: scr.x + scr.w / 2, y: scr.y + scr.h + 12 };
+    k.path(`M${neck.x - 18},${neck.y} L${neck.x + 18},${neck.y} L${neck.x + 26},${neck.y + standH - 8} L${neck.x - 26},${neck.y + standH - 8} Z`, 'ap-stand');
+    k.rect({ x: neck.x - scr.w * 0.18, y: neck.y + standH - 9, w: scr.w * 0.36, h: 7 }, 'ap-stand', 3.5);
+    k.image(k.picture('desktop.png'), scr);
     const file = { Editor: 'editor.dom.mln', Terminal: 'terminal.dom.mln', 'Task Manager': 'tasks.dom.mln' };
+    const onDisk = { Editor: '/apps/editor', Terminal: '/apps/terminal', 'Task Manager': '/apps/tasks', Files: '/apps/files' };
     const wins = ((DATA.desktop && DATA.desktop.windows) || []).filter((w) => file[w[0]]);
-    // back to front: the focused Editor last
     wins.sort((x, y) => (x[0] === 'Editor') - (y[0] === 'Editor'));
-    const rects = wins.map(([name, , x, y, w, hh]) => ({ name, x: img.x + x * sc, y: img.y + y * sc, w: w * sc, h: hh * sc }));
-    const over = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-    const tags = [];
-    rects.forEach((r, i) => {
-      k.hit(r, { at: desk(file[r.name]), title: r.name, sub: file[r.name] });
-      // the first place inside the window that no window in front of it and no other tag covers
+    const rects = wins.map(([name, , x, y, w, hh]) => ({ name, x: scr.x + x * sc, y: scr.y + y * sc, w: w * sc, h: hh * sc }));
+    const inside = (p, r) => p[0] > r.x && p[0] < r.x + r.w && p[1] > r.y && p[1] < r.y + r.h;
+    // a point of each window that no window in front of it covers, nearest its centre
+    const pins = rects.map((r, i) => {
       const front = rects.slice(i + 1);
-      let tag = null;
-      for (const tw of [178, 140, 112].map((w) => Math.min(r.w - 12, w))) {
-        const th = 34;
-        for (let yy = r.y + 4; yy + th <= r.y + r.h - 2 && !tag; yy += 6) {
-          for (let xx = r.x + 4; xx + tw <= r.x + r.w - 2; xx += 6) {
-            const c = { x: xx, y: yy, w: tw, h: th };
-            if (!front.some((f) => over(c, f)) && !tags.some((g) => over(c, g))) { tag = c; break; }
-          }
-        }
-        if (tag) break;
+      let best = null, bd = Infinity;
+      for (let gx = 0.08; gx < 0.95; gx += 0.06) for (let gy = 0.1; gy < 0.95; gy += 0.06) {
+        const p = [r.x + r.w * gx, r.y + r.h * gy];
+        if (front.some((f) => inside(p, f))) continue;
+        const dd = Math.hypot(gx - 0.5, gy - 0.45);
+        if (dd < bd) { bd = dd; best = p; }
       }
-      tag = tag || { x: r.x + 6, y: r.y + 6, w: Math.min(r.w - 12, 140), h: 34 };
-      tags.push(tag);
-      k.rect(tag, 'paper', 5);
-      k.text(tag.x + 8, tag.y + 15, r.name, { cls: 'label', max: tag.w - 14 });
-      k.text(tag.x + 8, tag.y + 28, `${file[r.name]}・${k.say(k.v(desk(file[r.name])))}`, { cls: 'tiny', max: tag.w - 14 });
+      return best || [r.x + 8, r.y + 8];
     });
-    // Files is not open in this picture
-    const files = k.wide ? { x: img.x, y: Math.min(img.y + img.h + 8, H - 40), w: 210, h: 30 } : { x: img.x, y: img.y + img.h + 8, w: Math.min(220, img.w), h: 28 };
-    k.chip({ ...files, w: Math.max(files.w, 230) }, { at: desk('files.dom.mln'), title: 'Files（閉じている）' });
-    // the shell's commands, as a terminal would list them
-    const term = k.wide ? k.at(0.67, 0.1, 0.31, 0.87) : k.at(0.03, 0.66, 0.94, 0.32);
-    k.rect(term, 'paper', 10);
-    k.text(term.x + 14, term.y + 22, 'シェルから動かすコマンド', { cls: 'label' });
-    k.text(term.x + 14, term.y + 38, 'ディスクの /bin にある', { cls: 'note' });
-    const cmds = ['sh.mln', 'threads.mln', 'cat.mln', 'echo.mln', 'spawner.mln', 'count.mln', 'hello.mln'];
-    const area2 = { x: term.x + 12, y: term.y + 48, w: term.w - 24, h: term.h - 120 };
-    const cols = k.wide ? 1 : 2, rowsN = Math.ceil(cmds.length / cols);
-    const chH = Math.min(30, area2.h / rowsN - 4), chW = (area2.w - (cols - 1) * 8) / cols;
-    cmds.forEach((c, i) => k.chip({ x: area2.x + (i % cols) * (chW + 8), y: area2.y + Math.floor(i / cols) * (chH + 4), w: chW, h: chH }, { at: cmd(c), title: c.replace('.mln', ''), mono: true }));
-    // what every command is linked with
-    const foot = { x: term.x + 12, y: term.y + term.h - 64, w: term.w - 24, h: 52 };
-    k.text(foot.x, foot.y - 4, 'どのコマンドにも付く土台', { cls: 'note' });
-    const parts = [['start.masm', '起動'], ['sys.masm', '呼び出し'], ['ulib.unsafe.mln', '道具']];
-    const pw = (foot.w - 8) / 3;
-    parts.forEach(([f, name], i) => k.chip({ x: foot.x + i * (pw + 4), y: foot.y + 4, w: pw, h: foot.h - 8 }, { at: base(f), title: name, sub: f }));
+    rects.forEach((r) => k.hit(r, { at: desk(file[r.name]), title: r.name, sub: file[r.name], rx: 3 }));
+    // the cards under the monitor, in the order the windows stand from left to right
+    const names = [...rects.map((r) => r.name), 'Files'];
+    const order = names.map((nm, i) => [nm, i < pins.length ? pins[i][0] : Infinity]).sort((x, y) => x[1] - y[1]).map(([nm]) => nm);
+    const C = L.cards, cw = (C.w - 3 * 10) / 4;
+    order.forEach((nm, j) => {
+      const r = { x: C.x + j * (cw + 10), y: C.y + (s ? 18 : 10), w: cw, h: Math.min(C.h - (s ? 18 : 10), 74) };
+      k.rect(r, 'ap-card', 6);
+      const f = nm === 'Files' ? 'files.dom.mln' : file[nm], e = disk.get(onDisk[nm]);
+      k.text(r.x + 9, r.y + 17, nm === 'Files' ? 'Files（閉じている）' : nm, { cls: 'ap-name', max: r.w - 14 });
+      if (r.h > 36) k.text(r.x + 9, r.y + 31, f, { cls: 'ap-addr', max: r.w - 14 });
+      if (r.h > 50) k.text(r.x + 9, r.y + 45, `${k.say(k.v(desk(f)))}`, { cls: 'ap-sub', max: r.w - 14 });
+      if (r.h > 64 && e) k.text(r.x + 9, r.y + 59, `${onDisk[nm]} ${KB(e[3])}`, { cls: 'ap-sub', max: r.w - 14 });
+      k.hit(r, { at: desk(f), title: nm, sub: f, rx: 6 });
+      const i = rects.findIndex((x) => x.name === nm);
+      if (i >= 0) {
+        const p = pins[i], top = [r.x + r.w / 2, r.y];
+        k.path(`M${top[0]},${top[1]} C${top[0]},${top[1] - 30} ${p[0]},${p[1] + 50} ${p[0]},${p[1]}`, 'ap-leader');
+        k.circle(p[0], p[1], 4, 'ap-pin');
+      }
+    });
+
+    // --- the disk's /bin and /apps, as a terminal lists them
+    const Tm = L.term;
+    k.rect(Tm, 'ap-term', 8);
+    k.rect({ x: Tm.x, y: Tm.y, w: Tm.w, h: 22 }, 'ap-termbar', 8);
+    k.rect({ x: Tm.x, y: Tm.y + 14, w: Tm.w, h: 8 }, 'ap-termbar', 0);
+    for (let i = 0; i < 3; i++) k.circle(Tm.x + 12 + i * 12, Tm.y + 11, 3.5, 'ap-dot');
+    k.text(Tm.x + Tm.w / 2, Tm.y + 15, 'disk.img の /bin と /apps（記録）', { cls: 'ap-tdim', anchor: 'middle', max: Tm.w - 70 });
+    const cmds = ['sh', 'threads', 'cat', 'echo', 'spawner', 'count', 'hello'];
+    const appsList = [['editor', 'Editor', 'editor.dom.mln'], ['files', 'Files', 'files.dom.mln'], ['tasks', 'Task Manager', 'tasks.dom.mln'], ['terminal', 'Terminal', 'terminal.dom.mln']];
+    const rest = [...disk.values()].filter((e) => !e[1] && e[0].split('/').length === 2);
+    const kern = k.extras.disk && k.extras.disk.kernel;
+    const rowsT = [['head', '/bin（シェルのコマンド）'], ...cmds.map((c) => ['bin', c]), ['head', '/apps（デスクトップのアプリ）'], ...appsList.map((x) => ['app', x]),
+      ...(s ? [['head', '/（ほか）'], ...rest.map((e) => ['file', e]), ...(kern ? [['note', `カーネル：ファイルでなく、ブロック ${kern.block}〜 の ${kern.blocks} 個`]] : [])] : [])];
+    const ta = { x: Tm.x + 12, y: Tm.y + 30, w: Tm.w - 24, h: Tm.h - 38 };
+    const rh = Math.min(20, ta.h / rowsT.length);
+    const maxSize = Math.max(...[...disk.values()].map((e) => e[3]));
+    rowsT.forEach(([kind, x], i) => {
+      const y = ta.y + i * rh + rh * 0.72;
+      if (kind === 'head') { k.text(ta.x, y, x, { cls: 'ap-th', max: ta.w }); return; }
+      if (kind === 'note') { k.text(ta.x, y, x, { cls: 'ap-tdim', max: ta.w }); return; }
+      if (kind === 'file') { k.text(ta.x + 8, y, fmt.format(x[3]).padStart(8, ' '), { cls: 'ap-tdim' }); k.text(ta.x + 8 + k.textWidth('00,000,000', 'ap-tdim') + 4, y, x[0].slice(1), { cls: 'ap-tt' }); return; }
+      const name = kind === 'bin' ? x : x[0], e = disk.get(kind === 'bin' ? `/bin/${x}` : `/apps/${x[0]}`);
+      const size = e ? e[3] : 0;
+      const sizeStr = size ? fmt.format(size).padStart(8, ' ') : '       -';
+      k.text(ta.x + 8, y, sizeStr, { cls: 'ap-tdim' });
+      const nameX = ta.x + 8 + k.textWidth('00,000,000', 'ap-tdim') + 4;
+      k.text(nameX, y, name, { cls: 'ap-tt' });
+      const barX = nameX + k.textWidth('terminal_', 'ap-tt') + 6, barW = ta.x + ta.w - barX;
+      if (barW > 20 && size) k.rect({ x: barX, y: y - rh * 0.5, w: Math.max(1.5, (barW * size) / maxSize), h: rh * 0.42 }, kind === 'bin' ? 'ap-bar' : 'ap-bar app', 1.5);
+      k.hit({ x: ta.x, y: ta.y + i * rh, w: ta.w, h: rh }, { at: kind === 'bin' ? cmd(`${x}.mln`) : desk(x[2]), title: kind === 'bin' ? x : x[1], sub: `${KB(size)}（ディスクの .mbin）`, rx: 3 });
+    });
+
+    // --- one command opened up: count's pieces at their addresses
+    const Mb = L.mbin, lay = k.extras.compile && k.extras.compile.layout;
+    k.text(Mb.x, Mb.y + 12, s ? 'count を開くと：番地の順に（リンクした本物）' : 'count の中身（本物）', { cls: 'ap-name', max: Mb.w });
+    if (lay) {
+      const parts = [['入口', lay.base, lay.entry[0], 'start'], ['main', lay.main[0], lay.main[1] - lay.main[0], 'main'],
+        ...lay.callees.map(([nm, at, size]) => [nm.replace(/^ulib_/, ''), at, size, 'ulib'])];
+      const end = Math.max(...parts.map(([, at, size]) => at + size));
+      const span = end - lay.base;
+      const bar = { x: Mb.x, y: Mb.y + 30, w: Mb.w, h: Math.min(26, Mb.h * 0.22) };
+      const X = (addr) => bar.x + (bar.w * (addr - lay.base)) / span;
+      const cls = { start: 'l-other', main: 'l-app', ulib: 'l-lib' };
+      k.rect(bar, 'ap-card', 3);
+      parts.forEach(([nm, at, size, kind]) => k.rect({ x: X(at), y: bar.y, w: Math.max(2, X(at + size) - X(at)), h: bar.h }, `solid ap-seg ${cls[kind]}`, 2));
+      k.text(bar.x, bar.y + bar.h + 12, `0x${lay.base.toString(16)}`, { cls: 'ap-addr' });
+      if (s) k.text(bar.x + bar.w / 2, bar.y + bar.h + 12, '白：main から呼ばれない部分', { cls: 'ap-sub', anchor: 'middle' });
+      k.text(bar.x + bar.w, bar.y + bar.h + 12, `0x${end.toString(16)}`, { cls: 'ap-addr', anchor: 'end' });
+      // the three foundations, as the pieces they make
+      const fy = bar.y + bar.h + 22, fh = Mb.y + Mb.h - fy;
+      const legend = [['start.masm', '入口：main を呼び、EXIT で終わる', base('start.masm'), 'l-other', lay.entry[0]],
+        ['count.mln', `main：${KB(lay.main[1] - lay.main[0])}`, cmd('count.mln'), 'l-app', lay.main[1] - lay.main[0]],
+        ['ulib', `道具：${lay.callees.map(([nm]) => nm.replace(/^ulib_/, '')).join('・')}`, base('ulib.unsafe.mln'), 'l-lib', lay.callees.reduce((x, c) => x + c[2], 0)],
+        ['sys.masm', 'OS_CALL の口', base('sys.masm'), 'l-other', null]];
+      const lw = Mb.w / (s ? 2 : 2), lh2 = fh / 2;
+      legend.forEach(([nm, sub, id, c2, bytes], i) => {
+        const r = { x: Mb.x + (i % 2) * lw, y: fy + Math.floor(i / 2) * lh2, w: lw - 8, h: lh2 - 4 };
+        k.rect({ x: r.x, y: r.y + 4, w: 10, h: 10 }, `solid ${c2}`, 2);
+        k.text(r.x + 16, r.y + 13, `${nm}${bytes ? ` ${fmt.format(bytes)} B` : ''}`, { cls: 'ap-addr', max: r.w - 18 });
+        if (r.h > 26) k.text(r.x + 16, r.y + 26, sub, { cls: 'ap-sub', max: r.w - 18 });
+        k.hit(r, { at: id, title: nm, sub, rx: 4 });
+      });
+    }
   },
 });
 
 // MyStdLib: a tool shelf. Each tool is as wide as the number of files that import it, carries a dot for each
 // layer that uses it, and the ones nothing but tests use stand at the end, drawn as outlines.
 const LAYER_OF_PART = { apps: 'app', sdk: 'lib', os: 'os', kernel: 'kernel', std: 'lib', contracts: 'other', test: 'other' };
+// MyStdLib as a periodic table. A column is a family (a folder), a tile is an element (a file): its symbol, its
+// number in the order of use (1 is the most imported), how many files import it, and the layers that do, written
+// as letters. Elements nothing but tests use are drawn as outlines; the four single families sit apart below, the
+// way the table sets its two rows apart.
 SCENE(P('std'), {
-  lead: 'どの層も使う標準ライブラリを、道具の棚として。道具の幅は import しているファイルの数、点は使っている層。いちばん使われるのは Option と Result。テストのほかどこも使っていない道具は、輪郭だけで描いた。',
+  lead: 'どの層も使う標準ライブラリを、元素の周期表として。縦の列がフォルダ、1 マスが 1 ファイル。左上の番号は使われる順位、右上は import しているファイルの数、下の文字は使っている層。いちばん多いのは Option と Result。点線のマスはテストのほか使われていない。',
   draw(k) {
     const std = P('std');
-    k.caption('道具棚：幅は使っているファイルの数、点は使っている層');
-    const shelves = [
-      [['core', '型の基本', ['option.mln', 'result.mln', 'address.mln', 'iter.mln', 'describe.mln', 'drop.mln', 'convert.mln', 'int32.mln', 'cmp.mln', 'hash.unsafe.mln', 'result_take.unsafe.mln']]],
-      [['text', '文字', ['str.unsafe.mln', 'text.unsafe.mln', 'ascii.mln', 'bytes.unsafe.mln', 'string.unsafe.mln']], ['memory', 'メモリ', ['blob.unsafe.mln', 'allocator.mln', 'slice.unsafe.mln', 'section.unsafe.mln', 'arena.unsafe.mln']]],
-      [['collections', '入れ物', ['ringbuf.unsafe.mln', 'bitset.unsafe.mln', 'hashmap.unsafe.mln', 'vec.unsafe.mln', 'intrusive_list.unsafe.mln']], ['sync', '待ち合わせ', ['mutex.mln', 'atomic.unsafe.mln', 'condvar.mln', 'futex.unsafe.mln']]],
-      [['platform/myos', 'OS への入口', ['syscall.masm', 'service.unsafe.mln', 'atomic.masm']], ['hosted', 'アプリ用', ['process.unsafe.mln', 'fs.unsafe.mln', 'thread.unsafe.mln', 'log.unsafe.mln']],
-        ['format', '形式', ['mbin.mln']], ['meta', '注釈', ['annotations.unsafe.mln']], ['debug', '調べる', ['error_trace.unsafe.mln']], ['testing', 'テスト', ['assert.unsafe.mln']]],
+    k.css('std', `
+      .pt-tile { fill: color-mix(in srgb, var(--k) 16%, var(--surface)); stroke: color-mix(in srgb, var(--k) 55%, var(--border-strong)); stroke-width: 1; }
+      .pt-tile.unused { fill: var(--surface); stroke: var(--text-3); stroke-dasharray: 4 3; }
+      .pt-sym { font: 700 22px var(--font-sans); fill: var(--text); }
+      .pt-sym.small { font: 700 16px var(--font-sans); }
+      .pt-sym.unused { fill: var(--text-3); }
+      .pt-z { font: 500 9.5px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
+      .pt-n { font: 700 10px var(--font-sans); fill: var(--text); font-variant-numeric: tabular-nums; }
+      .pt-name { font: 500 9.5px var(--font-mono); fill: var(--text-2); }
+      .pt-shell { font: 700 9px var(--font-mono); fill: var(--text); }
+      .pt-shell.off { fill: color-mix(in srgb, var(--text-3) 45%, transparent); }
+      .pt-fam { font: 650 11px var(--font-sans); fill: var(--text); }
+      .pt-famdir { font: 500 9.5px var(--font-mono); fill: var(--text-2); }
+      .pt-band { fill: var(--k); }
+      .pt-key { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.2; }
+      .pt-note { font: 400 10px var(--font-sans); fill: var(--text-2); }
+      .pt-lead { stroke: var(--text-3); stroke-width: 0.8; }
+    `);
+    Object.assign(FONTS, { 'pt-z': `500 9.5px ${FONT_SANS}`, 'pt-name': `500 9.5px ${FONT_MONO}`, 'pt-fam': `650 11px ${FONT_SANS}`, 'pt-famdir': `500 9.5px ${FONT_MONO}`, 'pt-note': `400 10px ${FONT_SANS}` });
+    k.caption('周期表：列はフォルダ、マスはファイル。番号は使われる順、右上は import するファイルの数');
+    const s = k.wide;
+    const fams = [
+      ['core', '型の基本', 'l-lib', [['option.mln', 'Op'], ['result.mln', 'Re'], ['address.mln', 'Ad'], ['iter.mln', 'It'], ['describe.mln', 'Ds'], ['drop.mln', 'Dr'], ['convert.mln', 'Cv'], ['int32.mln', 'In'], ['cmp.mln', 'Cm'], ['hash.unsafe.mln', 'Hs'], ['result_take.unsafe.mln', 'Rt']]],
+      ['text', '文字', 'g-see', [['str.unsafe.mln', 'St'], ['text.unsafe.mln', 'Tx'], ['ascii.mln', 'As'], ['bytes.unsafe.mln', 'By'], ['string.unsafe.mln', 'Sg']]],
+      ['memory', 'メモリ', 'l-kernel', [['blob.unsafe.mln', 'Bl'], ['allocator.mln', 'Al'], ['slice.unsafe.mln', 'Sl'], ['section.unsafe.mln', 'Sc'], ['arena.unsafe.mln', 'Ar']]],
+      ['collections', '入れ物', 'l-os', [['ringbuf.unsafe.mln', 'Rb'], ['bitset.unsafe.mln', 'Bs'], ['hashmap.unsafe.mln', 'Hm'], ['vec.unsafe.mln', 'Vc'], ['intrusive_list.unsafe.mln', 'Il']]],
+      ['hosted', 'アプリ用', 'l-app', [['process.unsafe.mln', 'Pr'], ['fs.unsafe.mln', 'Fs'], ['thread.unsafe.mln', 'Th'], ['log.unsafe.mln', 'Lg']]],
+      ['sync', '待ち合わせ', 'g-make', [['mutex.mln', 'Mx'], ['atomic.unsafe.mln', 'At'], ['condvar.mln', 'Cd'], ['futex.unsafe.mln', 'Fx']]],
+      ['platform/myos', 'OS への入口', 'l-emu', [['syscall.masm', 'Sy'], ['service.unsafe.mln', 'Sv'], ['atomic.masm', 'Am']]],
     ];
-    const top = k.wide ? 0.11 : 0.1, rows = k.wide ? shelves : shelves.flatMap((s) => s.map((g) => [g]));
-    const rowH = ((0.97 - top) * H) / rows.length;
-    rows.forEach((groups, r) => {
-      const y = top * H + r * rowH, board = y + rowH - 10;
-      k.rect({ x: 12, y: board, w: W - 24, h: 6 }, 'bus', 3);
-      // the groups on this board share its width by how many tools they hold
-      const count = groups.reduce((a, g) => a + g[2].length, 0);
-      let x = 16;
-      groups.forEach(([dir, label, files]) => {
-        const gw = ((W - 32) * files.length) / count - 8;
-        k.text(x, y + 14, label, { cls: 'label' });
-        k.text(x + 2 + k.textWidth(label, 'label') + 6, y + 14, dir, { cls: 'tiny' });
-        const items = files.map((f) => ({ f, id: idOf(std, ...dir.split('/').length > 1 ? [dir] : [dir], f), n: null })).map((it) => ({ ...it, n: byId.get(it.id) }));
-        const weight = items.map((it) => Math.sqrt((it.n && it.n.u) || 0));
-        const sum = weight.reduce((a, b) => a + b, 0) || 1;
-        const base = Math.min(64, (gw - (items.length - 1) * 6) / items.length), spare = Math.max(0, gw - (items.length - 1) * 6 - base * items.length);
-        let ix = x;
-        items.forEach((it, i) => {
-          const used = (it.n && it.n.u) || 0;
-          const tool = { x: ix, y: y + 22, w: base + (spare * weight[i]) / sum, h: board - y - 26 };
-          k.chip(tool, { at: it.id, title: it.f.replace(/(\.unsafe)?\.(mln|masm)$/, ''), mono: true, cls: used ? '' : 'unused',
-            sub: used ? `${used} ファイルが使う` : 'テストのほか使われない' });
-          // which layers use it
-          const by = (it.n && it.n.ub) || {};
-          Object.keys(by).filter((p) => LAYER_OF_PART[p] && p !== 'std').forEach((p, j) => k.circle(tool.x + 9 + j * 9, tool.y + tool.h - 8, 3, `solid l-${LAYER_OF_PART[p]}`));
-          ix += tool.w + 6;
-        });
-        x += gw + 8;
+    const apart = [['format', '形式', 'l-other', [['mbin.mln', 'Mb']]], ['meta', '注釈', 'l-other', [['annotations.unsafe.mln', 'An']]],
+      ['debug', '調べる', 'l-other', [['error_trace.unsafe.mln', 'Et']]], ['testing', 'テスト', 'l-other', [['assert.unsafe.mln', 'Ae']]]];
+    const all2 = [...fams, ...apart].flatMap(([dir, , cls, files]) => files.map(([f, sym]) => {
+      const id = idOf(std, dir, f), n = byId.get(id);
+      return { dir, f, sym, cls, id, u: (n && n.u) || 0, ub: (n && n.ub) || {} };
+    }));
+    // the order of use, 1 for the most imported; in each family the most used first
+    [...all2].sort((x, y) => y.u - x.u || x.f.localeCompare(y.f)).forEach((e, i) => { e.z = i + 1; });
+    const zOf = (dir, f) => (all2.find((e) => e.dir === dir && e.f === f) || {}).z || 99;
+    for (const fam of fams) fam[3].sort((x, y) => zOf(fam[0], x[0]) - zOf(fam[0], y[0]));
+    const el = new Map(all2.map((e) => [`${e.dir}/${e.f}`, e]));
+    // the layers that use it, always in the same places: Apps, Sdk, Os, Kernel, Contracts
+    const SHELLS = [['apps', 'A'], ['sdk', 'S'], ['os', 'O'], ['kernel', 'K'], ['contracts', 'C']];
+    const tile = (r, e) => {
+      const used = e.u > 0;
+      k.rect(r, `pt-tile ${e.cls}${used ? '' : ' unused'}`, 4);
+      const big = r.h > 62;
+      k.text(r.x + 5, r.y + 12, String(e.z), { cls: 'pt-z' });
+      if (used) k.text(r.x + r.w - 5, r.y + 12, String(e.u), { cls: 'pt-n', anchor: 'end' });
+      k.text(r.x + r.w / 2, r.y + (big ? r.h * 0.5 + 4 : r.h * 0.5 + 6), e.sym, { cls: `pt-sym${big ? '' : ' small'}${used ? '' : ' unused'}`, anchor: 'middle' });
+      if (big) k.text(r.x + r.w / 2, r.y + r.h - 16, e.f.replace(/(\.unsafe)?\.(mln|masm)$/, e.f.endsWith('.masm') ? '.masm' : ''), { cls: 'pt-name', anchor: 'middle', max: r.w - 6 });
+      if (big) SHELLS.forEach(([part, letter], j) => k.text(r.x + r.w / 2 + (j - 2) * 10, r.y + r.h - 4, letter, { cls: `pt-shell${e.ub[part] ? '' : ' off'}`, anchor: 'middle' }));
+      k.hit(r, { at: e.id, title: e.f.replace(/(\.unsafe)?\.(mln|masm)$/, ''), sub: used ? `${e.u} ファイルが使う` : 'テストのほか使われない', rx: 4 });
+    };
+    if (s) {
+      // the main block: core takes two columns, the others one; tiles hang from the top of each column
+      const cols = [];
+      fams.forEach(([dir, name, cls, files]) => {
+        if (files.length > 6) { cols.push([dir, name, cls, files.slice(0, 6), true]); cols.push([dir, '', cls, files.slice(6), false]); }
+        else cols.push([dir, name, cls, files, true]);
       });
-    });
+      const area = k.at(0.02, 0.145, 0.96, 0.6);
+      const gapX = 6, tw = (area.w - gapX * (cols.length - 1)) / cols.length, th = Math.min(84, (area.h - 5 * 5) / 6);
+      cols.forEach(([dir, name, cls, files, head], c) => {
+        const x = area.x + c * (tw + gapX);
+        if (head) {
+          k.rect({ x, y: area.y - 24, w: (cols[c + 1] && !cols[c + 1][4] ? tw * 2 + gapX : tw), h: 3 }, `pt-band ${cls}`, 1.5);
+          k.text(x, area.y - 30, name, { cls: 'pt-fam' });
+          k.text(x + k.textWidth(name, 'pt-fam') + 6, area.y - 30, dir, { cls: 'pt-famdir', max: tw * (dir === 'core' ? 2 : 1) - k.textWidth(name, 'pt-fam') - 6 });
+        }
+        files.forEach(([f], i) => tile({ x, y: area.y + i * (th + 5), w: tw, h: th }, el.get(`${dir}/${f}`)));
+      });
+      // the families set apart, and the key
+      const low = k.at(0.02, 0.79, 0.96, 0.185);
+      const lw = (area.w - gapX * (cols.length - 1)) / cols.length;
+      k.text(low.x, low.y - 6, 'ひとつだけの族', { cls: 'pt-fam' });
+      apart.forEach(([dir, name, cls, files], i) => {
+        const x = low.x + i * (lw + gapX);
+        const e = el.get(`${dir}/${files[0][0]}`);
+        tile({ x, y: low.y + 14, w: lw, h: Math.min(th, low.h - 16) }, e);
+        k.text(x, low.y + 10, `${name} ${dir}`, { cls: 'pt-famdir', max: lw });
+      });
+      // the key: how to read a tile, on the example of the most used one
+      const kx = low.x + 4 * (lw + gapX) + 30, key = { x: kx + 140, y: low.y + 8, w: lw * 1.2, h: low.h - 10 };
+      const ex = all2.find((e) => e.z === 1);
+      k.rect({ x: key.x - 6, y: key.y - 6, w: key.w + 12, h: key.h + 12 }, 'pt-key', 6);
+      tile(key, ex);
+      const notes = [[key.y + 10, '使われる順位', key.x + 8], [key.y + 10, 'import するファイルの数', key.x + key.w - 8], [key.y + key.h * 0.5, '記号', key.x + key.w * 0.3],
+        [key.y + key.h - 16, 'ファイル', key.x + key.w * 0.3], [key.y + key.h - 4, '使う層 A アプリ・S SDK・O OS・K カーネル・C 決まり', key.x + key.w * 0.15]];
+      notes.forEach(([y, text, from], i) => {
+        const tx = i === 1 ? key.x + key.w + 18 : kx + 128;
+        k.line(from, y - 3, i === 1 ? tx - 4 : tx + 4, y - 3, 'pt-lead');
+        k.text(i === 1 ? tx : tx, y, text, { cls: 'pt-note', anchor: i === 1 ? 'start' : 'end', max: i === 1 ? W - tx - 10 : 260 });
+      });
+    } else {
+      // tall: each family a run of tiles, four to a row
+      const area = k.at(0.03, 0.1, 0.94, 0.88);
+      const perRow = 4, gap = 5, tw = (area.w - gap * (perRow - 1)) / perRow;
+      const groups = [...fams, ...apart.length ? [['ほか', 'ひとつだけの族', 'l-other', apart.map(([dir, , , files]) => [`${dir}/${files[0][0]}`, files[0][1]])]] : []];
+      const rows = groups.reduce((n, [, , , files]) => n + Math.ceil(files.length / perRow), 0);
+      const th = Math.min(58, (area.h - groups.length * 16 - rows * gap) / rows);
+      let y = area.y;
+      groups.forEach(([dir, name, cls, files]) => {
+        k.text(area.x, y + 11, name, { cls: 'pt-fam' });
+        k.text(area.x + k.textWidth(name, 'pt-fam') + 6, y + 11, dir === 'ほか' ? '' : dir, { cls: 'pt-famdir' });
+        y += 16;
+        files.forEach(([f], i) => {
+          const key = dir === 'ほか' ? f : `${dir}/${f}`;
+          tile({ x: area.x + (i % perRow) * (tw + gap), y: y + Math.floor(i / perRow) * (th + gap), w: tw, h: th }, el.get(key));
+        });
+        y += Math.ceil(files.length / perRow) * (th + gap);
+      });
+    }
   },
 });
 
-// The contracts: the types and numbers that cross the borders between the layers. Each contract stands as a
-// pillar from the highest layer that imports it to the lowest, with a dot and the count where it is used.
+// The contracts as a map of three countries that meet at one point: the apps and the SDK, MyOS, and the kernel.
+// Every contract is a checkpoint on the border between the countries that import it: on the tripoint when all three
+// do, inside a country when only one does, and on an island off the coast when only MyStdLib does. The numbers by
+// each checkpoint are how many files on each side import it.
 SCENE(P('contracts'), {
-  lead: 'アプリ・SDK、OS、カーネルのあいだで渡す型と番号。柱は、その決まりを import している層のいちばん上からいちばん下まで。点の数字はその層で import しているファイルの数。',
+  lead: '決まりは、層と層の国境に立つ関所。3 つの国（アプリと SDK、OS、カーネル）が 1 点で接し、決まりは import している国どうしの境に立つ。3 国が使うものは三国の境、1 国だけのものはその国の中、MyStdLib だけのものは沖の島に。数字はその側で import しているファイルの数。',
   draw(k) {
     const c = P('contracts');
-    k.caption('関所：決まりは、使う層どうしをつなぐ柱');
-    const bands = [['アプリと SDK', ['apps', 'sdk'], 'app'], ['OS', ['os'], 'os'], ['カーネル', ['kernel'], 'kernel']];
-    const groups = [
-      ['myapp', ['lifecycle', 'message', 'ui']], ['ui', ['widget', 'icon']], ['input', ['keyboard', 'pointer']], ['io', ['fs']],
-      ['myos', ['services', 'syscall', 'process-args', 'fs-args']], ['process', ['control', 'spawn', 'thread', 'loader']], ['sync', ['futex']],
-    ];
-    const pillars = groups.flatMap(([dir, names]) => names.map((name) => ({ dir, name, id: idOf(c, dir, `${name}.contract.mln`) })));
-    // wide: the layers are bands across, each contract a pillar down through them; tall: turned a quarter
-    const across = k.wide;
-    const bandAt = across ? [0.21, 0.48, 0.75].map((f) => f * H) : [0.36, 0.58, 0.8].map((f) => f * W);
-    const bandLen = across ? 0.18 * H : 0.18 * W;
-    bands.forEach(([name, , layer], j) => {
-      const r = across ? { x: 12, y: bandAt[j], w: W - 24, h: bandLen } : { x: bandAt[j], y: 0.1 * H, w: bandLen, h: 0.88 * H };
-      k.rect(r, `tint l-${layer}`, 10);
-      if (across) k.text(22, r.y + 22, name, { cls: 'title' });
-      else k.text(r.x + r.w / 2, r.y + 16, name, { cls: 'label', anchor: 'middle', max: r.w - 6 });
+    k.css('contracts', `
+      .mp-sea { fill: var(--sea); }
+      .mp-wave { fill: none; stroke: var(--sea-line); stroke-width: 1; }
+      .mp-land { fill: color-mix(in srgb, var(--k) 20%, var(--surface)); stroke: none; }
+      .mp-coast { fill: none; stroke: var(--text-2); stroke-width: 1.6; stroke-linejoin: round; }
+      .mp-coast2 { fill: none; stroke: var(--sea-line); stroke-width: 5; stroke-linejoin: round; opacity: 0.8; }
+      .mp-border { fill: none; stroke: var(--border-line); stroke-width: 1.8; stroke-dasharray: 9 4 2 4; stroke-linejoin: round; }
+      .mp-country { font: 700 15px var(--font-sans); fill: color-mix(in srgb, var(--k) 70%, var(--text)); letter-spacing: 0.35em; }
+      .mp-post { fill: var(--surface); stroke: var(--text); stroke-width: 1.4; }
+      .mp-bar { stroke: var(--text); stroke-width: 1.4; }
+      .mp-name { font: 650 11px var(--font-mono); fill: var(--text); paint-order: stroke; stroke: var(--surface); stroke-width: 3.5px; stroke-linejoin: round; }
+      .mp-count { font: 500 9.5px var(--font-sans); fill: var(--text-2); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; font-variant-numeric: tabular-nums; }
+      .mp-tri { fill: var(--text); }
+      .mp-ring { fill: none; stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 2 3; }
+      .mp-island { fill: color-mix(in srgb, var(--l-lib) 22%, var(--surface)); stroke: var(--text-2); stroke-width: 1.3; }
+      .mp-note { font: 400 10.5px var(--font-sans); fill: var(--text-2); }
+      .mp-compass { fill: none; stroke: var(--text-2); stroke-width: 1; }
+      .mp-compassn { font: 700 10px var(--font-sans); fill: var(--text-2); }
+    `);
+    Object.assign(FONTS, { 'mp-name': `650 11px ${FONT_MONO}`, 'mp-count': `500 9.5px ${FONT_SANS}`, 'mp-country': `700 15px ${FONT_SANS}`, 'mp-note': `400 10.5px ${FONT_SANS}` });
+    k.caption('国境の地図：決まりは、それを使う国どうしの境に立つ関所');
+    const s = k.wide;
+    const A = s ? k.at(0.015, 0.085, 0.97, 0.895) : k.at(0.03, 0.085, 0.94, 0.9);
+    const P2 = ([x, y]) => [A.x + x * A.w, A.y + y * A.h];
+    k.rect(A, 'mp-sea', 10);
+    // a few waves on the sea
+    for (let i = 0; i < 14; i++) {
+      const [x, y] = P2([[0.03, 0.95], [0.97, 0.06], [0.97, 0.95], [0.03, 0.05], [0.6, 0.98], [0.3, 0.02], [0.99, 0.45], [0.015, 0.5], [0.8, 0.985], [0.15, 0.97], [0.7, 0.02], [0.985, 0.8], [0.01, 0.85], [0.45, 0.985]][i]);
+      k.path(`M${x - 9},${y} q4.5,-4 9,0 t9,0`, 'mp-wave');
+    }
+    // the continent, with the three borders' ends among its points (3: north, 10: east, 16: west)
+    const coast = [[0.08, 0.13], [0.2, 0.07], [0.36, 0.1], [0.5, 0.06], [0.64, 0.09], [0.8, 0.06], [0.93, 0.15], [0.95, 0.31], [0.89, 0.43], [0.94, 0.56], [0.9, 0.7],
+      [0.8, 0.8], [0.67, 0.86], [0.52, 0.93], [0.36, 0.9], [0.22, 0.85], [0.1, 0.72], [0.05, 0.57], [0.09, 0.43], [0.04, 0.28]];
+    const T0 = [0.5, 0.48];
+    const bAO = [T0, [0.46, 0.37], [0.53, 0.26], [0.48, 0.16], [0.5, 0.06]];
+    const bOK = [T0, [0.61, 0.54], [0.71, 0.57], [0.81, 0.65], [0.9, 0.7]];
+    const bAK = [T0, [0.4, 0.57], [0.29, 0.6], [0.19, 0.67], [0.1, 0.72]];
+    // a smooth line through points (Catmull-Rom as cubic Béziers)
+    const smooth = (pts, closed) => {
+      const q = pts.map(P2), n = q.length;
+      let d = `M${q[0][0]},${q[0][1]}`;
+      for (let i = 0; i < (closed ? n : n - 1); i++) {
+        const p0 = q[(i - 1 + n) % n], p1 = q[i], p2 = q[(i + 1) % n], p3 = q[(i + 2) % n];
+        const a0 = closed || i > 0 ? p0 : p1, a3 = closed || i + 2 < n ? p3 : p2;
+        d += ` C${p1[0] + (p2[0] - a0[0]) / 6},${p1[1] + (p2[1] - a0[1]) / 6} ${p2[0] - (a3[0] - p1[0]) / 6},${p2[1] - (a3[1] - p1[1]) / 6} ${p2[0]},${p2[1]}`;
+      }
+      return closed ? `${d} Z` : d;
+    };
+    // a stretch of the coast, pushed out to sea so the clip to the smooth coast leaves no gap
+    const ring = (from, to) => { const out = []; for (let i = from; ; i = (i + 1) % coast.length) { const [x, y] = coast[i]; out.push([0.5 + (x - 0.5) * 1.18, 0.5 + (y - 0.5) * 1.18]); if (i === to) break; } return out; };
+    const region = (pts) => `M${pts.map((p) => P2(p).join(',')).join(' L')} Z`;
+    // the countries: the kernel's land is the whole continent; the other two lie over it
+    k.path(smooth(coast, true), 'mp-coast2');
+    k.path(smooth(coast, true), 'mp-land l-kernel');
+    const regA = [...bAK, ...ring(16, 3), ...[...bAO].reverse().slice(1)];
+    const regO = [...bAO, ...ring(3, 10), ...[...bOK].reverse().slice(1)];
+    const clip = k.uid('coast');
+    k.el('path', { d: smooth(coast, true) }, k.el('clipPath', { id: clip }, k.el('defs', {})));
+    k.el('path', { d: region(regA), class: 'mp-land l-app', 'clip-path': `url(#${clip})` });
+    k.el('path', { d: region(regO), class: 'mp-land l-os', 'clip-path': `url(#${clip})` });
+    k.path(smooth(coast, true), 'mp-coast');
+    for (const b of [bAO, bOK, bAK]) k.path(smooth(b, false), 'mp-border');
+    const name = (at, text, cls) => { const [x, y] = P2(at); k.text(x, y, text, { cls: `mp-country ${cls}`, anchor: 'middle' }); };
+    name(s ? [0.27, 0.3] : [0.25, 0.155], s ? 'アプリと SDK' : 'アプリ・SDK', 'l-app');
+    name(s ? [0.74, 0.27] : [0.74, 0.22], 'OS', 'l-os');
+    name(s ? [0.5, 0.8] : [0.5, 0.8], 'カーネル', 'l-kernel');
+    // where each contract stands, from who imports it
+    const groups = [['myapp', ['lifecycle', 'message', 'ui']], ['ui', ['widget', 'icon']], ['input', ['keyboard', 'pointer']], ['io', ['fs']],
+      ['myos', ['services', 'syscall', 'process-args', 'fs-args']], ['process', ['control', 'spawn', 'thread', 'loader']], ['sync', ['futex']]];
+    const posts = groups.flatMap(([dir, names]) => names.map((nm) => {
+      const id = idOf(c, dir, `${nm}.contract.mln`), n = byId.get(id), ub = (n && n.ub) || {};
+      const side = { A: (ub.apps || 0) + (ub.sdk || 0), O: ub.os || 0, K: ub.kernel || 0 };
+      return { dir, nm, id, ub, side, key: ['A', 'O', 'K'].filter((x) => side[x]).join('') };
+    }));
+    const along = (b, f) => {   // a point a fraction of the way along a border, and the direction across it
+      const q = b.map(P2), lens = q.slice(1).map((p, i) => Math.hypot(p[0] - q[i][0], p[1] - q[i][1])), total = lens.reduce((x, y) => x + y, 0);
+      let at = f * total, i = 0;
+      while (i < lens.length - 1 && at > lens[i]) { at -= lens[i]; i++; }
+      const t = at / lens[i], p = [q[i][0] + (q[i + 1][0] - q[i][0]) * t, q[i][1] + (q[i + 1][1] - q[i][1]) * t];
+      const dx = (q[i + 1][0] - q[i][0]) / lens[i], dy = (q[i + 1][1] - q[i][1]) / lens[i];
+      return [p, [-dy, dx]];
+    };
+    const post = (p, e, labelAt, anchor) => {
+      k.rect({ x: p[0] - 5, y: p[1] - 5, w: 10, h: 10 }, 'mp-post', 2);
+      k.line(p[0] - 4, p[1], p[0] + 4, p[1], 'mp-bar');
+      const counts = ['A', 'O', 'K'].filter((x) => e.side[x]).map((x) => `${x}${e.side[x]}`).join(' ') + (e.ub.std ? ` Std${e.ub.std}` : '');
+      const lx = labelAt[0], ly = labelAt[1];
+      k.text(lx, ly, e.nm, { cls: 'mp-name', anchor });
+      k.text(lx, ly + 12, counts, { cls: 'mp-count', anchor });
+      const w = Math.max(k.textWidth(e.nm, 'mp-name'), k.textWidth(counts, 'mp-count'));
+      const bx = anchor === 'end' ? lx - w : anchor === 'middle' ? lx - w / 2 : lx;
+      const x0 = Math.min(bx, p[0] - 7), x1 = Math.max(bx + w, p[0] + 7), y0 = Math.min(ly - 11, p[1] - 7), y1 = Math.max(ly + 15, p[1] + 7);
+      k.hit({ x: x0 - 3, y: y0 - 2, w: x1 - x0 + 6, h: y1 - y0 + 4 }, { at: e.id, title: `${e.dir}/${e.nm}`, sub: `使う側 ${counts}`, rx: 4 });
+    };
+    const on = (key) => posts.filter((e) => e.key === key);
+    // the A–O border: spread from the tripoint to the north coast, labels on alternate sides
+    const ao = on('AO');
+    ao.forEach((e, i) => {
+      const [p, nrm] = along(bAO, 0.18 + (i + 0.5) * (0.78 / ao.length));
+      const sideSign = i % 2 === 0 ? -1 : 1;
+      post(p, e, [p[0] + sideSign * 12, p[1] + 4], sideSign < 0 ? 'end' : 'start');
+      void nrm;
     });
-    const from = across ? 0.14 * W : 0.14 * H, to = across ? W - 20 : 0.97 * H, step = (to - from) / pillars.length;
-    const at = (i) => from + step * (i + 0.5);
-    const cross = (j) => bandAt[j] + bandLen / 2 + (across ? 8 : 0);
-    const pt = (i, j) => (across ? [at(i), cross(j)] : [cross(j), at(i)]);
-    let lastDir = null;
-    pillars.forEach((p, i) => {
-      const n = byId.get(p.id), ub = (n && n.ub) || {};
-      const users = bands.map(([, parts]) => parts.reduce((a, q) => a + (ub[q] || 0), 0));
-      const on = users.map((u, j) => (u ? j : -1)).filter((j) => j >= 0);
-      if (p.dir !== lastDir) {
-        if (across) k.text(from + step * i + 2, bandAt[0] - 66, p.dir, { cls: 'tiny' });
-        else k.text(12, at(i) - step / 2 + 2, p.dir, { cls: 'tiny' });
-        lastDir = p.dir;
-      }
-      if (on.length) {
-        const [a1, b1] = pt(i, on[0]), [a2, b2] = pt(i, on[on.length - 1]);
-        k.rect(across ? { x: a1 - 4, y: b1 - 4, w: 8, h: b2 - b1 + 8 } : { x: a1 - 4, y: b1 - 4, w: a2 - a1 + 8, h: 8 }, 'bus l-other', 4);
-      }
-      users.forEach((u, j) => {
-        if (!u) return;
-        const [x, y] = pt(i, j);
-        k.circle(x, y, 9, `solid l-${bands[j][2]}`);
-        k.text(x, y + 4, String(u), { cls: 'tiny', anchor: 'middle' });
-      });
-      if (ub.std) {
-        const [x, y] = across ? [at(i), bandAt[2] + bandLen + 10] : [bandAt[2] + bandLen + 12, at(i) + 4];
-        k.text(x, y, `◆${ub.std}`, { cls: 'tiny', anchor: across ? 'middle' : 'start' });
-      }
-      // the contract's name, where it can be read: staggered over the pillars, or beside the bars
-      const tag = across
-        ? { x: clamp(at(i) - Math.min(2 * step - 8, 112) / 2, 14, W - 14 - Math.min(2 * step - 8, 112)), y: bandAt[0] - 58 + (i % 2) * 26, w: Math.min(2 * step - 8, 112), h: 22 }
-        : { x: 12, y: at(i) - Math.min(step - 4, 24) / 2 + 4, w: bandAt[0] - 20, h: Math.min(step - 4, 24) };
-      if (across) k.line(at(i), tag.y + tag.h, at(i), on.length ? cross(on[0]) - 9 : bandAt[0], 'wire');
-      k.chip(tag, { at: p.id, title: p.name, number: false, mono: true, cls: on.length || ub.std ? '' : 'unused' });
+    // the other two borders
+    for (const [key, b] of [['OK', bOK], ['AK', bAK]]) on(key).forEach((e, i, arr) => { const [p] = along(b, 0.45 + (i * 0.3) / Math.max(1, arr.length)); post(p, e, [p[0], p[1] + 20], 'middle'); });
+    // the tripoint, and the contracts all three countries import, round it
+    const tp = P2(T0), tri = on('AOK'), rr = s ? 42 : 34;
+    k.circle(tp[0], tp[1], rr, 'mp-ring');
+    k.path(`M${tp[0]},${tp[1] - 5} L${tp[0] + 5},${tp[1] + 4} L${tp[0] - 5},${tp[1] + 4} Z`, 'mp-tri');
+    tri.forEach((e, i) => {
+      const a = -Math.PI * 0.75 + (i / tri.length) * Math.PI * 2;
+      const p = [tp[0] + Math.cos(a) * rr, tp[1] + Math.sin(a) * rr];
+      const right = Math.cos(a) >= 0;
+      post(p, e, [p[0] + (right ? 12 : -12), p[1] + (Math.sin(a) > 0 ? 10 : -2)], right ? 'start' : 'end');
     });
-    if (across) k.text(22, bandAt[2] + bandLen + 24, 'ライブラリ（MyStdLib）が使う決まりは柱の下に ◆ と数', { cls: 'tiny' });
+    // inside one country
+    on('O').forEach((e, i) => { const p = P2([0.76, 0.42 + i * 0.1]); post(p, e, [p[0] + 12, p[1] + 4], 'start'); });
+    on('A').forEach((e, i) => { const p = P2([0.24, 0.42 + i * 0.1]); post(p, e, [p[0] + 12, p[1] + 4], 'start'); });
+    on('K').forEach((e, i) => { const p = P2([0.5, 0.7 + i * 0.08]); post(p, e, [p[0] + 12, p[1] + 4], 'start'); });
+    // the island: the contracts only MyStdLib imports
+    const isl = P2(s ? [0.9, 0.9] : [0.82, 0.93]), iw = s ? 70 : 50, ih = s ? 26 : 20;
+    k.path(`M${isl[0] - iw},${isl[1]} C${isl[0] - iw},${isl[1] - ih * 1.4} ${isl[0] + iw * 0.6},${isl[1] - ih * 1.6} ${isl[0] + iw},${isl[1] - ih * 0.2} C${isl[0] + iw * 0.9},${isl[1] + ih} ${isl[0] - iw * 0.6},${isl[1] + ih * 0.9} ${isl[0] - iw},${isl[1]} Z`, 'mp-island');
+    k.text(isl[0] - iw + 6, isl[1] - ih - 6, 'MyStdLib の島', { cls: 'mp-note' });
+    on('').forEach((e) => post([isl[0] - iw * 0.35, isl[1] - 2], e, [isl[0] - iw * 0.35 + 12, isl[1] + 2], 'start'));
+    // the compass and the key
+    const cp = P2(s ? [0.05, 0.92] : [0.08, 0.95]);
+    k.circle(cp[0], cp[1], 12, 'mp-compass');
+    k.path(`M${cp[0]},${cp[1] - 12} L${cp[0] + 3},${cp[1]} L${cp[0] - 3},${cp[1]} Z`, 'mp-tri');
+    k.text(cp[0], cp[1] - 16, 'N', { cls: 'mp-compassn', anchor: 'middle' });
+    if (s) k.text(cp[0] + 22, cp[1] + 4, '数字：その側で import するファイル（A アプリと SDK・O OS・K カーネル・Std MyStdLib）', { cls: 'mp-note' });
   },
 });
 
-// MyFirmware: from power to the kernel, as steps over time above and as places in memory below. The ROM runs
-// __START__, which calls main_fw_main; that reads the kernel image block by block from the SSD into RAM at
-// KERNEL_BASE and jump.masm sets pc there, where the kernel's own __START__ (MyOS boot/stub.masm) begins.
+// MyFirmware as a storyboard: a cut per thing it does, with a picture, what happens, its lines (what it says on the
+// serial line, read from the source) and its time (the instructions the boot recording counted). From power-on at
+// address 0 to the jump into the kernel at 0x00100000, the whole firmware runs about 25 thousand instructions.
 SCENE(P('firmware'), {
-  lead: '電源を入れると、myemu が RAM の 0 番地に置いた firmware の __START__ から動き、SSD のブロック 16000 から kernel_linked.mbin を 64 KB ずつ RAM の 0x00100000 へ読み、そこへ飛ぶ。（README は ROM と書くが、ROM は使われていない）',
+  lead: '電源から カーネルまでを絵コンテで。myemu が firmware を RAM の 0 番地に置き、firmware は SSD のブロック 16000 から 64 KB ずつカーネルを 0x00100000 へ読み、そこへ飛ぶ。セリフはシリアルに出す本物の文字列、時間は起動の記録の命令の番号。（README は ROM と書くが、ROM は使われていない）',
   draw(k) {
     const fw = (...x) => idOf(P('firmware'), ...x);
-    const image = DATA.measures.bytes.total, blocks = Math.ceil(image / 65536);
-    k.caption('電源からカーネルまで：上は起きる順、下はメモリの中の場所（firmware は ROM ではなく RAM の 0 番地）');
-    const steps = [
-      [null, '電源', '機械が 0 番地から動き出す'],
-      [fw('boot', 'stub.masm'), '__START__', 'main_fw_main を呼ぶ'],
-      [fw('fw', 'main.unsafe.mln'), 'main_fw_main', `SSD から ${blocks} ブロック読む`],
-      [fw('fw', 'jump.masm'), 'jump_to_kernel', 'pc ← 0x00100000'],
-      [P('os', 'boot'), 'カーネルの __START__', 'MyOS の boot から'],
-    ];
-    const row = k.wide ? k.at(0.02, 0.12, 0.96, 0.2) : k.at(0.03, 0.1, 0.94, 0.4);
-    const boxes = k.wide ? k.row(row, steps.length, 26) : k.col(row, steps.length, 10);
-    const placed = steps.map(([at, title, sub], i) => (at
-      ? k.room(boxes[i], { at, title, sub, layer: i === 4 ? 'os' : 'emu' })
-      : (k.rect(boxes[i], 'ghost', 10), k.text(boxes[i].x + 12, boxes[i].y + 20, title, { cls: 'label' }), k.text(boxes[i].x + 12, boxes[i].y + 35, sub, { cls: 'note', max: boxes[i].w - 20 }), { rect: boxes[i] })));
-    for (let i = 0; i + 1 < placed.length; i++) k.pipe(placed[i], placed[i + 1], { from: k.wide ? 'r' : 'b', to: k.wide ? 'l' : 't' });
-    // memory and devices: where each step works
-    const map = k.wide ? k.at(0.02, 0.5, 0.96, 0.42) : k.at(0.03, 0.55, 0.94, 0.43);
-    const lanes = k.wide ? k.row(map, 4, 14, [1, 1.15, 1.6, 1.4]) : k.col(map, 4, 8);   // ROM, registers, RAM, SSD: the order the steps use them
-    const lane = (r, title, rows) => {
-      k.rect(r, 'paper', 10);
-      k.text(r.x + 10, r.y + 18, title, { cls: 'label' });
-      rows.forEach(([text, cls], i) => k.text(r.x + 10, r.y + 36 + i * 15, text, { cls: cls || 'mono', max: r.w - 16 }));
-    };
-    lane(lanes[0], 'RAM の 0 番地', [['myemu が firmware を置く', 'note'], ['__START__ → main_fw_main'], ['ROM（0x20000000）は空', 'note']]);
-    lane(lanes[1], '装置のレジスタ', [['0x24000000 シリアル送信'], ['0x24000010 SSD コマンド'], ['0x24000014 ブロック'], ['0x24000018 RAM の行き先'], ['0x2400001C 状態']]);
-    lane(lanes[2], 'RAM', [['0x00100000 KERNEL_BASE'], [`kernel_linked.mbin ${KB(image)}`, 'note'], ['最大 64 ブロック（4 MB）', 'note']]);
-    lane(lanes[3], 'SSD（disk.img）', [[`ブロック 16000〜${16000 + blocks - 1}`], ['1 ブロック 64 KB', 'note'], ['mkfs.py がここへ置く', 'note']]);
-    // the SSD's blocks, and the kernel's span of them
-    const sb = lanes[3], cells = { x: sb.x + 10, y: sb.y + sb.h - 34, w: sb.w - 20, h: 22 };
-    if (cells.y > sb.y + 80) for (let i = 0; i < 24; i++) k.rect({ x: cells.x + i * (cells.w / 24) + 1, y: cells.y, w: cells.w / 24 - 2, h: cells.h }, i < blocks ? 'tint l-os' : 'ghost', 2);
-    // the RAM: where the kernel lands in the first 4 MB
-    const rb = lanes[2], strip = { x: rb.x + 10, y: rb.y + rb.h - 34, w: rb.w - 20, h: 22 };
-    if (strip.y > rb.y + 80) {
-      const MB4 = 4 * 1024 * 1024, at0 = 0x100000;
-      k.rect(strip, 'ghost', 3);
-      k.rect({ x: strip.x + (strip.w * at0) / MB4, y: strip.y, w: (strip.w * image) / MB4, h: strip.h }, 'tint l-os', 3);
-      k.text(strip.x, strip.y - 4, '0', { cls: 'tiny' });
-      k.text(strip.x + strip.w, strip.y - 4, '4 MB', { cls: 'tiny', anchor: 'end' });
-    }
+    k.css('firmware', `
+      .sb-sheet { fill: var(--paper-warm); stroke: var(--border-strong); }
+      .sb-rule { stroke: var(--text-2); stroke-width: 1; }
+      .sb-rule2 { stroke: color-mix(in srgb, var(--text-3) 50%, transparent); stroke-width: 0.8; }
+      .sb-head { font: 700 11px var(--font-sans); fill: var(--text-2); letter-spacing: 0.15em; }
+      .sb-cut { font: 700 18px var(--font-sans); fill: var(--text); font-variant-numeric: tabular-nums; }
+      .sb-frame { fill: var(--surface); stroke: var(--text); stroke-width: 1.6; }
+      .sb-act { font: 600 12px var(--font-sans); fill: var(--text); }
+      .sb-act2 { font: 400 10.5px var(--font-sans); fill: var(--text-2); }
+      .sb-line { font: 600 11px var(--font-mono); fill: var(--text); }
+      .sb-time { font: 600 11px var(--font-sans); fill: var(--text); font-variant-numeric: tabular-nums; }
+      .sb-time2 { font: 400 10px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
+      .sb-ink { fill: none; stroke: var(--text); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+      .sb-thin { fill: none; stroke: var(--text-2); stroke-width: 1; }
+      .sb-fill { fill: var(--text); }
+      .sb-tint { fill: color-mix(in srgb, var(--k, var(--l-os)) 25%, var(--surface)); stroke: var(--text-2); stroke-width: 0.8; }
+      .sb-term { fill: var(--term); }
+      .sb-termtext { font: 600 9px var(--font-mono); fill: var(--term-hi); }
+      .sb-code { font: 600 9.5px var(--font-mono); fill: var(--text); }
+      .sb-small { font: 500 9px var(--font-mono); fill: var(--text-2); }
+      .sb-arrow { fill: none; stroke: var(--l-kernel); stroke-width: 2.2; stroke-linecap: round; }
+      .sb-arrowhead { fill: var(--l-kernel); }
+      .sb-bar { fill: color-mix(in srgb, var(--l-emu) 55%, var(--surface)); }
+      .sb-track { fill: color-mix(in srgb, var(--text-3) 18%, transparent); }
+    `);
+    Object.assign(FONTS, { 'sb-act': `600 12px ${FONT_SANS}`, 'sb-act2': `400 10.5px ${FONT_SANS}`, 'sb-line': `600 11px ${FONT_MONO}`, 'sb-time': `600 11px ${FONT_SANS}`, 'sb-time2': `400 10px ${FONT_SANS}`, 'sb-code': `600 9.5px ${FONT_MONO}`, 'sb-small': `500 9px ${FONT_MONO}`, 'sb-termtext': `600 9px ${FONT_MONO}` });
+    k.caption('絵コンテ：電源からカーネルへ。セリフはシリアルの本物の文字列、時間は命令の番号');
     const s = k.wide;
-    k.pipe(sb, rb, { label: `64 KB × ${blocks}`, from: s ? 'b' : 'l', to: s ? 'b' : 'l', bend: s ? 46 : 40, kind: 'thick', dy: s ? 18 : -6 });
-    k.pipe(placed[1], lanes[0], { label: '0 番地で動く', from: 'b', to: 't', kind: 'faint' });
-    k.pipe(placed[2], lanes[1], { label: 'ブロックと行き先を書く', from: 'b', to: 't', kind: 'faint' });
-    k.pipe(placed[3], rb, { label: 'pc ← 0x00100000', from: 'b', to: 't', kind: 'faint' });
+    const calls = (k.extras.boot && k.extras.boot.fw) || [];
+    const end = calls.length ? calls[0][2] : null;
+    const prints = F('fw.prints') || [];
+    const said = [prints[0], prints[1], prints[prints.length - 1]];
+    const pr = calls.filter((c) => c[0] === 'print_str'), lb = calls.filter((c) => c[0] === 'load_block'), jp = calls.find((c) => c[0] === 'jump_to_kernel');
+    const kb = F('fw.kernel_block') || 16000, base = F('fw.kernel_base') || 0x100000, nblocks = lb.length || null;
+    const hex = (x) => `0x${x.toString(16).padStart(8, '0')}`;
+    const span = (c) => (c ? [c[1], c[2]] : null);
+    const cuts = [
+      { at: idOf(P('machine'), 'MyEmulator（Rust）', 'app.rs'), act: '電源', sub: 'myemu が firmware を RAM の 0 番地に置き、pc = 0 から動く', time: [0, 0], pic: 'power' },
+      { at: fw('boot', 'stub.masm'), act: '__START__', sub: 'stub.masm が main_fw_main を呼ぶ', time: calls[0] ? [calls[0][1], calls[0][1]] : null, pic: 'stub' },
+      { at: fw('fw', 'main.unsafe.mln'), act: 'あいさつ', sub: 'シリアルの送信番地 0x24000000 に 1 字ずつ書く', line: [said[0], said[1]], time: pr[0] && pr[1] ? [pr[0][1], pr[1][2]] : null, pic: 'serial2' },
+      { at: fw('fw', 'main.unsafe.mln'), act: '最初の 1 ブロック', sub: `SSD のブロック ${kb} を ${hex(base)} へ。2 語目がイメージの終わりの番地`, time: span(lb[0]), pic: 'first' },
+      { at: fw('fw', 'main.unsafe.mln'), act: `残りの ${nblocks ? nblocks - 1 : '?'} ブロック`, sub: '64 KB ずつ。DMA が写し終わるまで状態を見て待つ', time: lb.length > 1 ? [lb[1][1], lb[lb.length - 1][2]] : null, pic: 'blocks' },
+      { at: fw('fw', 'main.unsafe.mln'), act: '読み終わり', sub: '', line: [said[2]], time: span(pr[2]), pic: 'serial1' },
+      { at: [fw('fw', 'jump.masm'), P('os', 'boot')], act: 'カーネルへ飛ぶ', sub: `pc ← ${hex(base)}。ここから MyOS の boot`, time: span(jp), pic: 'jump' },
+    ];
+    const sheet = s ? k.at(0.015, 0.085, 0.97, 0.895) : k.at(0.025, 0.085, 0.95, 0.9);
+    k.rect(sheet, 'sb-sheet', 4);
+    const headH = 22;
+    // the columns: cut, picture, action, lines, time
+    const colW = s ? [56, 150, 0, 300, 150] : [26, 104, 0, 0, 0];
+    colW[2] = sheet.w - 20 - colW.reduce((a, b) => a + b, 0);
+    const colX = colW.reduce((acc, w) => [...acc, acc[acc.length - 1] + w], [sheet.x + 10]);
+    const heads = s ? ['カット', '画面', '内容', 'セリフ（シリアル）', end ? `時間（全 ${fmt.format(end)} 命令）` : '時間（命令）'] : ['', '画面', '内容・セリフ・時間', '', ''];
+    heads.forEach((hd, i) => { if (hd) k.text(colX[i] + 6, sheet.y + 15, hd, { cls: 'sb-head', max: colW[i] - 8 }); });
+    const top = sheet.y + headH, rowH = (sheet.h - headH - 8) / cuts.length;
+    k.line(sheet.x + 10, top, sheet.x + sheet.w - 10, top, 'sb-rule');
+    colX.slice(1, s ? 5 : 3).forEach((x) => k.line(x, sheet.y + 4, x, top + rowH * cuts.length, 'sb-rule2'));
+    // a picture for each cut
+    const draw = (kind, f) => {
+      const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+      if (kind === 'power') {
+        const r = Math.min(f.w, f.h) * 0.26;
+        k.path(`M${cx - r * 0.7},${cy - r * 0.7 - 4} A${r},${r} 0 1 0 ${cx + r * 0.7},${cy - r * 0.7 - 4}`, 'sb-ink');
+        k.line(cx, cy - r - 8, cx, cy - 4, 'sb-ink');
+        k.text(cx, f.y + f.h - 6, 'pc = 0x00000000', { cls: 'sb-small', anchor: 'middle', max: f.w - 6 });
+      } else if (kind === 'stub') {
+        (F('fw.start') || []).forEach((l, i) => k.text(f.x + 8, f.y + 16 + i * 13, l, { cls: 'sb-code', max: f.w - 12 }));
+      } else if (kind === 'serial2' || kind === 'serial1') {
+        const t = k.inset(f, 5);
+        k.rect(t, 'sb-term', 3);
+        const lines = kind === 'serial2' ? [said[0], said[1]] : [said[2]];
+        lines.forEach((l, i) => k.text(t.x + 5, t.y + 13 + i * 12, l || '', { cls: 'sb-termtext', max: t.w - 8 }));
+      } else if (kind === 'first') {
+        const ssd = { x: f.x + 8, y: cy - 12, w: f.w * 0.28, h: 24 }, ram = { x: f.x + f.w * 0.55, y: f.y + 8, w: f.w * 0.38, h: f.h - 16 };
+        k.rect(ssd, 'sb-tint l-other', 3);
+        k.text(ssd.x + ssd.w / 2, ssd.y + ssd.h + 11, 'SSD', { cls: 'sb-small', anchor: 'middle' });
+        k.rect(ram, 'sb-tint l-os', 2);
+        for (let i = 1; i < 6; i++) k.line(ram.x, ram.y + (i * ram.h) / 6, ram.x + ram.w, ram.y + (i * ram.h) / 6, 'sb-thin');
+        k.rect({ x: ram.x, y: ram.y + ram.h / 6, w: ram.w, h: ram.h / 6 }, 'sb-fill', 0);
+        k.text(ram.x - 3, ram.y + ram.h / 6 + 8, '+4', { cls: 'sb-small', anchor: 'end' });
+        k.path(`M${ssd.x + ssd.w + 3},${cy} C${cx},${cy} ${ram.x - 20},${ram.y + 10} ${ram.x - 3},${ram.y + 10}`, 'sb-ink');
+      } else if (kind === 'blocks') {
+        const n = nblocks || 21, per = 7, cw = (f.w - 16) / per, ch = Math.min(cw * 0.7, (f.h - 16) / Math.ceil(n / per));
+        for (let i = 0; i < n; i++) k.rect({ x: f.x + 8 + (i % per) * cw + 1, y: f.y + 8 + Math.floor(i / per) * (ch + 2), w: cw - 2, h: ch }, i === 0 ? 'sb-fill' : 'sb-tint l-os', 1.5);
+      } else if (kind === 'jump') {
+        k.path(`M${f.x + 12},${f.y + f.h - 12} C${f.x + 12},${f.y + 6} ${f.x + f.w - 14},${f.y + 6} ${f.x + f.w - 14},${f.y + f.h - 22}`, 'sb-arrow');
+        k.path(`M${f.x + f.w - 14},${f.y + f.h - 12} l-6,-11 l12,0 Z`, 'sb-arrowhead');
+        k.text(cx, cy + 6, s ? '0x00100000' : '', { cls: 'sb-small', anchor: 'middle' });
+      }
+    };
+    cuts.forEach((c, i) => {
+      const y = top + i * rowH;
+      if (i) k.line(sheet.x + 10, y, sheet.x + sheet.w - 10, y, 'sb-rule2');
+      k.text(colX[0] + colW[0] / 2, y + (s ? 26 : 20), String(i + 1), { cls: 'sb-cut', anchor: 'middle' });
+      const f = { x: colX[1] + 8, y: y + 8, w: colW[1] - 16, h: rowH - 16 };
+      k.rect(f, 'sb-frame', 2);
+      draw(c.pic, f);
+      const ax = colX[2] + 8, aw = colW[2] - 14;
+      k.text(ax, y + 20, c.act, { cls: 'sb-act', max: s ? aw : aw * 0.55 });
+      if (c.sub) k.lines(ax, y + 36, c.sub, aw, { cls: 'sb-act2', n: s ? 2 : 2, lh: 13 });
+      const t = c.time ? (c.time[0] === c.time[1] ? `命令 ${fmt.format(c.time[0])}` : `命令 ${fmt.format(c.time[0])}〜${fmt.format(c.time[1])}`) : '';
+      if (s) {
+        (c.line || []).forEach((l, j) => k.text(colX[3] + 8, y + 22 + j * 15, `「${l}」`, { cls: 'sb-line', max: colW[3] - 14 }));
+        k.text(colX[4] + 8, y + 22, t, { cls: 'sb-time', max: colW[4] - 12 });
+        if (c.time && end) {
+          // where the cut falls in the firmware's run
+          const bar = { x: colX[4] + 8, y: y + 32, w: colW[4] - 22, h: 6 };
+          k.rect(bar, 'sb-track', 3);
+          k.rect({ x: bar.x + (bar.w * c.time[0]) / end, y: bar.y, w: Math.max(2, (bar.w * (c.time[1] - c.time[0])) / end), h: bar.h }, 'sb-bar', 3);
+          if (c.time[1] > c.time[0]) k.text(colX[4] + 8, y + 52, `${fmt.format(c.time[1] - c.time[0] + 1)} 命令`, { cls: 'sb-time2' });
+        }
+      } else {
+        // tall: the time beside the action, the lines under what happens
+        k.text(ax + aw, y + 20, t.replace('命令 ', ''), { cls: 'sb-time2', anchor: 'end', max: aw * 0.45 });
+        const lineY = y + 36 + (c.sub ? 26 : 0);
+        (c.line || []).forEach((l, j) => k.text(ax, lineY + j * 13, `「${l}」`, { cls: 'sb-line', max: aw }));
+      }
+      k.hit({ x: sheet.x + 8, y: y + 2, w: sheet.w - 16, h: rowH - 4 }, { at: c.at, title: `${i + 1} ${c.act}`, sub: c.sub, key: `cut${i + 1}`, rx: 4 });
+    });
   },
 });
 
-// The build: make build is a conveyor that run_system.py drives, station by station, from the emulator to the
-// disk image; build_toolchain.py runs mlc, myas and mllinker for the three images; below, the workshop whose
-// generators write some of the sources (the fonts, the icons) before any of it starts.
+// The build as a checklist on a clipboard and a strip of film: make build is the list run_system.py goes down, step
+// by step, each step a script and what it turns out; disk.img is the strip, every block of it that holds something
+// drawn in place (the files at the start, the kernel from block 16000, the rest of the gigabyte empty). Under them,
+// the generators that write some of the sources before any of it starts.
 SCENE(P('build'), {
-  lead: 'make build は run_system.py が順に回すベルトコンベア。ファームウェア・カーネル・コマンドの 3 つのイメージは build_toolchain.py が mlc・myas・mllinker で作り、mkfs.py が disk.img に詰め、myemu が起動する。フォントとアイコンは、その前に生成器がソースを書く。',
+  lead: 'make build は run_system.py が上から順に進める点検表。3 つのイメージは build_toolchain.py が mlc・myas・mllinker で作り、mkfs.py が disk.img に詰め、myemu が起動する。disk.img は 1 GB のうち、先頭のファイルとブロック 16000 からのカーネルだけを使う。フォントとアイコンのソースは、その前に生成器が書く。',
   draw(k) {
     const b = (dir, f) => idOf(P('build'), dir, f);
-    k.caption('組み立て：make build はベルトコンベア。生成器はその前にソースを書く');
+    k.css('build', `
+      .bd-board { fill: var(--wood); stroke: var(--wood-2); stroke-width: 1.5; }
+      .bd-paper { fill: var(--surface); stroke: var(--border-strong); }
+      .bd-clip { fill: var(--pin); stroke: color-mix(in srgb, var(--pin) 55%, black); stroke-width: 1; }
+      .bd-box { fill: none; stroke: var(--text); stroke-width: 1.5; }
+      .bd-rule { stroke: var(--border); stroke-width: 1; }
+      .bd-title { font: 700 14px var(--font-sans); fill: var(--text); }
+      .bd-step { font: 650 12.5px var(--font-sans); fill: var(--text); }
+      .bd-script { font: 500 10px var(--font-mono); fill: var(--text-2); }
+      .bd-out { font: 600 10.5px var(--font-mono); fill: var(--text); }
+      .bd-outsub { font: 400 10px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
+      .bd-num { font: 700 11px var(--font-sans); fill: var(--text-2); }
+      .bd-film { fill: var(--chip); }
+      .bd-hole { fill: var(--surface-2); }
+      .bd-cell { fill: color-mix(in srgb, var(--k, var(--l-other)) 55%, var(--surface)); stroke: none; }
+      .bd-cell.empty { fill: color-mix(in srgb, var(--chip-ink) 12%, var(--chip)); }
+      .bd-cellname { font: 650 10px var(--font-mono); fill: var(--text); }
+      .bd-cellnum { font: 500 9px var(--font-mono); fill: var(--chip-ink); opacity: 0.75; }
+      .bd-gap { font: 600 11px var(--font-sans); fill: var(--chip-ink); }
+      .bd-strip { font: 650 12px var(--font-sans); fill: var(--text); }
+      .bd-stripsub { font: 400 10px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
+      .bd-mach { fill: color-mix(in srgb, var(--g-make) 22%, var(--surface)); stroke: var(--text-2); stroke-width: 1.2; }
+      .bd-hopper { fill: color-mix(in srgb, var(--g-make) 40%, var(--surface)); stroke: var(--text-2); stroke-width: 1; }
+      .bd-sheet { fill: var(--surface); stroke: var(--text-2); stroke-width: 1; }
+      .bd-flow { fill: none; stroke: var(--text-2); stroke-width: 1.4; }
+    `);
+    Object.assign(FONTS, { 'bd-title': `700 14px ${FONT_SANS}`, 'bd-step': `650 12.5px ${FONT_SANS}`, 'bd-script': `500 10px ${FONT_MONO}`, 'bd-out': `600 10.5px ${FONT_MONO}`, 'bd-outsub': `400 10px ${FONT_SANS}`, 'bd-cellname': `600 9.5px ${FONT_MONO}`, 'bd-stripsub': `400 10px ${FONT_SANS}` });
+    k.caption('点検表とフィルム：make build の手順と、disk.img の中で使われているブロック');
     const s = k.wide;
-    // who turns the belt
-    const drive = s ? k.at(0.02, 0.1, 0.36, 0.09) : k.at(0.03, 0.1, 0.94, 0.07);
-    k.room(drive, { at: [b('make', 'Makefile'), b('ビルドと起動', 'run_system.py'), b('ビルドと起動', 'runner_common.py'), b('パス', 'project_paths.py')], title: 'make build → run_system.py', sub: '手順を順に回し、ログを残す', band: true });
-    if (s) k.text(drive.x + drive.w + 18, drive.y + 24, '2〜4 は build_toolchain.py：.mln → .masm → .mobj → .mbin', { cls: 'note', max: W - drive.x - drive.w - 30 });
-    const belt = s ? k.at(0.02, 0.24, 0.96, 0.33) : k.at(0.03, 0.2, 0.94, 0.47);
-    const cells = s ? k.row(belt, 6, 14) : k.col(belt, 6, 6);
-    if (s) k.rect({ x: belt.x, y: belt.y + belt.h + 6, w: belt.w, h: 10 }, 'bus', 5);
-    const apps = k.kids(P('apps')).flatMap((d) => d.c);
-    const userCount = apps.filter((f) => /^(デスクトップのアプリ|コマンド)$/.test(f.parent.name)).length;
-    const image = DATA.measures.bytes.total;
-    const stations = [
-      [b('ビルドと起動', 'run_system.py'), '1 myemu', 'cargo build', (r) => product(r, 'myemu', 'Rust の機械', 'emu')],
-      [b('ビルドと起動', 'build_toolchain.py'), '2 ファームウェア', 'MyFirmware から', (r) => product(r, 'firmware_linked.mbin', 'RAM の 0 番地へ', 'emu')],
-      [b('ビルドと起動', 'build_toolchain.py'), '3 カーネル', 'MyKernel・MyOS・MyStdLib から', (r) => product(r, 'kernel_linked.mbin', KB(image), 'os')],
-      [b('ビルドと起動', 'build_user_apps.py'), '4 コマンドとアプリ', '1 本ずつ .mbin に', (r) => stack(r, userCount)],
-      [b('ディスク', 'mkfs.py'), '5 disk.img', 'mkfs.py が詰める', (r) => disk(r)],
-      [b('ビルドと起動', 'run_system.py'), '6 起動', 'firmware を 0 番地、disk.img を SSD に', (r) => screen(r)],
+    const disk = k.extras.disk || {}, geo = disk.geometry || {}, kern = disk.kernel || {};
+    const files = (disk.entries || []).filter((e) => !e[1]);
+    const userBins = files.filter((e) => /^\/(bin|apps)\//.test(e[0]));
+    const L = s
+      ? { board: k.at(0.015, 0.085, 0.41, 0.66), film: k.at(0.45, 0.1, 0.535, 0.64), shop: k.at(0.015, 0.78, 0.97, 0.2) }
+      : { board: k.at(0.03, 0.085, 0.94, 0.38), film: k.at(0.03, 0.49, 0.94, 0.27), shop: k.at(0.03, 0.79, 0.94, 0.195) };
+
+    // --- the clipboard
+    const Bd = L.board;
+    k.rect(Bd, 'bd-board', 10);
+    const paper = { x: Bd.x + 12, y: Bd.y + 22, w: Bd.w - 24, h: Bd.h - 32 };
+    k.rect(paper, 'bd-paper', 3);
+    k.rect({ x: Bd.x + Bd.w / 2 - 46, y: Bd.y + 6, w: 92, h: 26 }, 'bd-clip', 5);
+    k.text(paper.x + 12, paper.y + 34, 'make build', { cls: 'bd-title' });
+    k.text(paper.x + 12 + k.textWidth('make build', 'bd-title') + 10, paper.y + 34, 'run_system.py が上から順に', { cls: 'bd-outsub', max: paper.w * 0.5 });
+    const steps = [
+      [b('ビルドと起動', 'run_system.py'), 'myemu を作る', 'cargo build', 'myemu', 'Rust の機械'],
+      [b('ビルドと起動', 'build_toolchain.py'), 'ファームウェア', 'build_toolchain.py', 'firmware_linked.mbin', 'RAM の 0 番地に置かれる'],
+      [b('ビルドと起動', 'build_toolchain.py'), 'カーネル', 'build_toolchain.py', 'kernel_linked.mbin', kern.bytes ? `${fmt.format(kern.bytes)} バイト` : ''],
+      [b('ビルドと起動', 'build_user_apps.py'), 'コマンドとアプリ', 'build_user_apps.py', `.mbin × ${userBins.length}`, `合わせて ${KB(userBins.reduce((a2, e) => a2 + e[3], 0))}`],
+      [b('ディスク', 'mkfs.py'), 'disk.img に詰める', 'mkfs.py', 'disk.img', disk.image ? `${MiB(disk.image.bytes)}（ホストでは ${KB(disk.image.host_bytes)}）` : ''],
+      [b('ビルドと起動', 'run_system.py'), '起動する', 'run_system.py', 'myemu', 'firmware を 0 番地、disk.img を SSD に'],
     ];
-    // what each station turns out, drawn under its name
-    function product(r, name, note, layer) {
-      const f = { x: r.x + r.w * 0.18, y: r.y + 50, w: r.w * 0.64, h: Math.min(r.h - 62, 74) };
-      if (f.h < 24) return;
-      k.path(`M${f.x},${f.y} h${f.w - 12} l12,12 v${f.h - 12} h${-f.w} Z`, `tint l-${layer}`);
-      k.path(`M${f.x + f.w - 12},${f.y} v12 h12`, 'wire');
-      k.text(f.x + 6, f.y + f.h / 2 + 2, name, { cls: 'tiny', max: f.w - 10 });
-      k.text(f.x + 6, f.y + f.h / 2 + 15, note, { cls: 'tiny', max: f.w - 10 });
-    }
-    function stack(r, n) {
-      const f = { x: r.x + r.w * 0.16, y: r.y + 50, w: r.w * 0.6, h: Math.min(r.h - 70, 60) };
-      if (f.h < 20) return;
-      for (let i = Math.min(n, 6) - 1; i >= 0; i--) k.rect({ x: f.x + i * 4, y: f.y + i * 4, w: f.w, h: f.h }, 'tint l-app', 4);
-      k.text(f.x + 8, f.y + 16 + 20, `${n} 本の .mbin`, { cls: 'tiny' });
-    }
-    function disk(r) {
-      const f = { x: r.x + r.w * 0.12, y: r.y + 48, w: r.w * 0.76, h: Math.min(r.h - 58, 92) };
-      if (f.h < 30) return;
-      k.rect(f, 'paper', 6);
-      ['/bin（コマンド）', '/apps（アプリ）', 'カーネル 16000〜', 'readme.txt・todo.txt'].forEach((line, i) => {
-        if (16 + i * 15 < f.h) k.text(f.x + 6, f.y + 14 + i * 15, line, { cls: 'tiny', max: f.w - 10 });
-      });
-    }
-    function screen(r) {
-      const pic = k.picture('desktop.png');
-      const sc = Math.min((r.w * 0.8) / 1024, (r.h - 60) / 768);
-      if (sc <= 0) return;
-      const img = { x: r.x + (r.w - 1024 * sc) / 2, y: r.y + 50, w: 1024 * sc, h: 768 * sc };
-      k.rect(img, 'paper', 2);
-      k.image(pic, img);
-    }
-    const rooms = stations.map(([at, title, sub, draw], i) => {
-      const reg = k.chip(cells[i], { at, title, sub, key: `step${i + 1}`, number: false });
-      if (s || cells[i].h > 70) draw(cells[i]);
-      return reg;
+    const list = { x: paper.x + 10, y: paper.y + 46, w: paper.w - 20, h: paper.h - 56 };
+    const rh = list.h / steps.length;
+    steps.forEach(([at, name, script, out, sub], i) => {
+      const y = list.y + i * rh;
+      if (i) k.line(list.x, y, list.x + list.w, y, 'bd-rule');
+      const box = Math.min(16, rh * 0.32);
+      k.rect({ x: list.x + 2, y: y + rh / 2 - box / 2, w: box, h: box }, 'bd-box', 2);
+      k.text(list.x + box + 12, y + rh / 2 - (rh > 44 ? 4 : -4), `${i + 1}　${name}`, { cls: 'bd-step', max: list.w * 0.5 - box });
+      if (rh > 44) k.text(list.x + box + 12 + k.textWidth(`${i + 1}　`, 'bd-step'), y + rh / 2 + 11, script, { cls: 'bd-script', max: list.w * 0.5 - box });
+      const ox = list.x + list.w * 0.55;
+      k.text(ox, y + rh / 2 - (rh > 44 && sub ? 4 : -4), out, { cls: 'bd-out', max: list.w * 0.45 });
+      if (rh > 44 && sub) k.text(ox, y + rh / 2 + 11, sub, { cls: 'bd-outsub', max: list.w * 0.45 });
+      k.hit({ x: list.x - 4, y: y + 2, w: list.w + 8, h: rh - 4 }, { at, title: `${i + 1} ${name}`, sub: script, key: `step${i + 1}`, rx: 4 });
     });
-    for (let i = 0; i + 1 < rooms.length; i++) k.pipe(rooms[i], rooms[i + 1], { from: s ? 'r' : 'b', to: s ? 'l' : 't' });
-    // the workshop: generators that write sources the build then compiles
-    const shop = s ? k.at(0.02, 0.64, 0.96, 0.32) : k.at(0.03, 0.7, 0.94, 0.28);
-    k.rect(shop, 'paper', 10);
-    k.text(shop.x + 12, shop.y + 20, '前もってソースを書く生成器と、ほかの走らせ方', { cls: 'label' });
+    k.hit({ x: Bd.x + Bd.w / 2 - 46, y: Bd.y + 6, w: 92, h: 26 }, { at: [b('make', 'Makefile'), b('ビルドと起動', 'runner_common.py'), b('パス', 'project_paths.py')], title: 'Makefile と共通の道具', sub: 'make の口・ログ・パス', rx: 5 });
+
+    // --- the film: disk.img's used blocks, in place
+    const Fm = L.film;
+    const count = geo.BLOCK_COUNT || 16384;
+    k.text(Fm.x, Fm.y + 4, `disk.img：${fmt.format(count)} ブロック × ${KB(geo.BLOCK_SIZE || 65536)}`, { cls: 'bd-strip', max: Fm.w });
+    k.text(Fm.x, Fm.y + 20, `使っているのは ${disk.used || '?'} ブロックだけ。先頭にファイル、${fmt.format(kern.block || 16000)} からカーネル`, { cls: 'bd-stripsub', max: Fm.w });
+    const owner = new Map();   // block -> [label, layer]
+    owner.set(geo.SB_BLOCK ?? 0, ['超', 'l-other']);
+    owner.set(geo.ENTRY_BLOCK ?? 1, ['目録', 'l-other']);
+    owner.set(geo.BITMAP_BLOCK ?? 2, ['地図', 'l-other']);
+    for (const [path, dir, , , chain] of disk.entries || []) (chain || []).forEach((blk, j) => owner.set(blk, [j ? '' : path.split('/').pop(), dir ? 'l-other' : /^\/(bin|apps)\//.test(path) ? 'l-app' : 'l-lib']));
+    for (let i = 0; i < (kern.blocks || 0); i++) owner.set((kern.block || 16000) + i, [i ? '' : 'kernel', 'l-os']);
+    const firstRun = [...owner.keys()].filter((x) => x < 1000).sort((x, y) => x - y), lastFile = Math.max(...firstRun);
+    // two strips: the start of the disk, and the kernel's stretch near its end
+    const strips = [[0, lastFile + 3], [(kern.block || 16000) - 2, (kern.block || 16000) + (kern.blocks || 21) + 2]];
+    const stripH = s ? Math.min(150, (Fm.h - 84) / 2) : Math.min(90, (Fm.h - 56) / 2);
+    strips.forEach(([from, to], j) => {
+      const y = Fm.y + 34 + j * (stripH + (s ? 26 : 16));
+      const st = { x: Fm.x, y, w: Fm.w, h: stripH };
+      k.rect(st, 'bd-film', 3);
+      const n = to - from + 1, cw = (st.w - 16) / n;
+      for (let i = 0; i < Math.floor(st.w / 12); i++) { k.rect({ x: st.x + 4 + i * 12, y: st.y + 4, w: 6, h: 5 }, 'bd-hole', 1); k.rect({ x: st.x + 4 + i * 12, y: st.y + st.h - 9, w: 6, h: 5 }, 'bd-hole', 1); }
+      for (let i = 0; i < n; i++) {
+        const blk = from + i, o = owner.get(blk);
+        const cell = { x: st.x + 8 + i * cw + 0.8, y: st.y + 14, w: cw - 1.6, h: st.h - 28 };
+        k.rect(cell, `bd-cell ${o ? o[1] : 'empty'}`, 1.5);
+        if (o && o[0] && cell.w > 6) k.text(cell.x + cell.w / 2 + 3, cell.y + 6, o[0], { cls: 'bd-cellname', rotate: 90, max: cell.h - 8 });
+      }
+      k.text(st.x + 8, st.y + st.h + 12, `ブロック ${fmt.format(from)}`, { cls: 'bd-stripsub' });
+      k.text(st.x + st.w - 4, st.y + st.h + 12, fmt.format(to), { cls: 'bd-stripsub', anchor: 'end' });
+      if (j === 0) k.text(st.x + st.w / 2, st.y + st.h + 12, `…ここから ${fmt.format(strips[1][0] - to - 1)} ブロック空き…`, { cls: 'bd-stripsub', anchor: 'middle' });
+    });
+    const used = { x: Fm.x, y: Fm.y + 30, w: Fm.w, h: 2 * stripH + (s ? 30 : 20) };
+    k.hit(used, { at: b('ディスク', 'mkfs.py'), title: 'disk.img', sub: '先頭に超ブロック・目録・地図とファイル、16000 からカーネル', key: 'film', rx: 4 });
+    if (s) k.text(Fm.x, Fm.y + Fm.h - 2, '超：超ブロック　目録：ファイルの一覧　地図：使っているブロックの表', { cls: 'bd-stripsub', max: Fm.w });
+
+    // --- the workshop: generators that print sources before the build
+    const Sh = L.shop;
+    k.text(Sh.x, Sh.y + 4, '前もってソースを書く生成器と、ほかの走らせ方', { cls: 'bd-strip', max: Sh.w });
     const gens = [
-      [b('フォント', 'gen_font.py'), 'gen_font.py', 'TrueType の字を描いて', [P('os', 'ui/font_sans.mln'), P('os', 'ui/font_mono.mln')]],
-      [b('アイコン', 'gen_icons.py'), 'gen_icons.py', 'icons.txt の 16×16 を', [P('os', 'ui/icons.unsafe.mln')]],
-      [b('README', 'readme_media.py'), 'readme_media.py', 'コード片を本物から', []],
+      [b('フォント', 'gen_font.py'), 'gen_font.py', [P('os', 'ui/font_sans.mln'), P('os', 'ui/font_mono.mln')]],
+      [b('アイコン', 'gen_icons.py'), 'gen_icons.py', [P('os', 'ui/icons.unsafe.mln')]],
+      [b('README', 'readme_media.py'), 'readme_media.py', []],
     ];
-    const area = k.inset({ x: shop.x, y: shop.y + 28, w: shop.w, h: shop.h - 28 }, 10);
-    const cols = s ? k.row(area, 4, 12, [1.2, 1.2, 1, 1]) : k.col(area, 4, 6);
-    gens.forEach(([at, title, sub, outs], i) => {
+    const area = { x: Sh.x, y: Sh.y + 14, w: Sh.w, h: Sh.h - 14 };
+    const cols = s ? k.row(area, 4, 16, [1.3, 1.1, 1, 1]) : k.row(area, 4, 6, [1.2, 1, 1, 1]);
+    gens.forEach(([at, name, outs], i) => {
       const c = cols[i];
-      const half = s ? k.col(c, 2, 8) : k.row(c, 2, 8);
-      const g = k.chip(half[0], { at, title, sub, mono: true });
+      const m = { x: c.x, y: c.y + c.h * 0.3, w: Math.min(c.w * 0.42, 110), h: c.h * 0.62 };
+      k.path(`M${m.x + m.w * 0.2},${m.y} L${m.x + m.w * 0.3},${m.y - c.h * 0.2} H${m.x + m.w * 0.7} L${m.x + m.w * 0.8},${m.y} Z`, 'bd-hopper');
+      k.rect(m, 'bd-mach', 5);
+      k.text(m.x + m.w / 2, m.y + m.h / 2 + 4, name.replace('.py', ''), { cls: 'bd-script', anchor: 'middle', max: m.w - 6 });
+      k.hit({ x: m.x, y: m.y - c.h * 0.2, w: m.w, h: m.h + c.h * 0.2 }, { at, title: name, sub: outs.length ? 'ソースを書く' : 'README の絵を作る', rx: 5 });
       outs.forEach((o, j) => {
-        const n = byId.get(o);
-        const r2 = s ? { x: half[1].x + j * (half[1].w / outs.length), y: half[1].y, w: half[1].w / outs.length - 4, h: half[1].h } : { x: half[1].x, y: half[1].y + j * (half[1].h / outs.length), w: half[1].w, h: half[1].h / outs.length - 3 };
-        const out = k.chip(r2, { at: o, title: n ? n.name.replace('.unsafe', '').replace('.mln', '') : o, mono: true });
-        if (j === 0) k.pipe(g, out, { from: s ? 'b' : 'r', to: s ? 't' : 'l', bend: 6 });
+        const n = byId.get(o), sw2 = c.w - m.w - 14, sh = Math.min(26, (m.h - 4) / outs.length - 4);
+        const r = { x: m.x + m.w + 12, y: m.y + 2 + j * (sh + 5), w: sw2, h: sh };
+        k.rect(r, 'bd-sheet', 2);
+        k.text(r.x + 6, r.y + sh / 2 + 4, n ? n.name.replace('.unsafe', '').replace('.mln', '.mln') : o, { cls: 'bd-out', max: r.w - 8 });
+        k.hit(r, { at: o, title: n ? n.name : o, sub: '生成器が書いたソース', rx: 2 });
+        k.line(m.x + m.w, r.y + sh / 2, r.x, r.y + sh / 2, 'bd-flow');
       });
     });
-    const runs = cols[3];
-    const rr = s ? k.col(runs, 2, 8) : k.row(runs, 2, 8);
-    k.chip(rr[0], { at: b('ビルドと起動', 'run_kernel.py'), title: 'run_kernel.py', sub: 'カーネルだけ', mono: true });
-    k.chip(rr[1], { at: b('ビルドと起動', 'run_mylang.py'), title: 'run_mylang.py', sub: '1 本を作って走らせる', mono: true });
+    const runs = cols[3], rr = k.col({ x: runs.x, y: runs.y + 6, w: runs.w, h: runs.h - 6 }, 2, 6);
+    [[b('ビルドと起動', 'run_kernel.py'), 'run_kernel.py', 'カーネルだけ'], [b('ビルドと起動', 'run_mylang.py'), 'run_mylang.py', '1 本を作って走らせる']].forEach(([at, name, sub], i) => {
+      k.rect(rr[i], 'bd-sheet', 4);
+      k.text(rr[i].x + 8, rr[i].y + rr[i].h / 2 - (rr[i].h > 34 ? 2 : -4), name, { cls: 'bd-out', max: rr[i].w - 12 });
+      if (rr[i].h > 34) k.text(rr[i].x + 8, rr[i].y + rr[i].h / 2 + 12, sub, { cls: 'bd-outsub', max: rr[i].w - 12 });
+      k.hit(rr[i], { at, title: name, sub, rx: 4 });
+    });
   },
 });
 
 
 
-// MyKernel: a control room. Interrupt lamps light, the dispatcher reads the cause and calls the drivers, the
-// scheduler turns a pointer round the threads' seats, processes sit in a cabinet, messages travel in tubes, the
-// system-call window answers by number and hands OS_CALLs to MyOS; memory is the back room.
+// MyKernel: an instrument panel. The lamps and counters are the interrupts the CPU-time recording counted in its
+// 23 seconds; the paper strip is who had the CPU then, replayed by a moving pen; the LED board is the thread table
+// with the threads that ran lit; the toggles are the system calls, up where the gate answers; the cabinet, the
+// tubes and the address register are the processes, the IPC channels and the memory.
 SCENE(P('kernel'), {
-  lead: `カーネルは管制室。割り込みと SYSCALL のたびに原因を見て振り分け、${nf(F('kernel.max_threads'))} 席のスレッドを順に回し、${nf(F('kernel.max_procs'))} のプロセスとページ表とメモリを持つ。システムコールは ${nf(F('syscalls'))} 番まで、OS_CALL は MyOS へ渡す。`,
+  lead: `カーネルの計器盤。灯りと数字は CPU 時間の記録（23 秒）で数えた割り込み、記録紙はそのあいだ CPU を使ったスレッド。スレッドの席は ${nf(F('kernel.max_threads'))}、プロセスの引き出しは ${nf(F('kernel.max_procs'))}、システムコールは ${nf(F('syscalls'))} 番まで（OS_CALL は MyOS へ渡す）。`,
   draw(k) {
     const kd = (...x) => idOf(P('kernel'), ...x);
-    k.caption('管制室：ランプが灯ると振り分け、席を回し、OS_CALL は MyOS へ渡す');
+    const cpu = k.extras.cpu || null;
+    k.css('kernel', `
+      .kp-panel { fill: var(--panel); stroke: color-mix(in srgb, var(--panel-ink) 18%, transparent); stroke-width: 1.5; }
+      .kp-mod { fill: var(--panel-2); stroke: color-mix(in srgb, var(--panel-ink) 10%, transparent); }
+      .kp-title { font: 650 11.5px var(--font-sans); fill: var(--panel-ink); letter-spacing: 0.06em; }
+      .kp-note { font: 400 10px var(--font-sans); fill: var(--panel-dim); font-variant-numeric: tabular-nums; }
+      .kp-mono { font: 600 10px var(--font-mono); fill: var(--panel-ink); }
+      .kp-screw { fill: var(--panel); stroke: var(--panel-dim); stroke-width: 0.8; }
+      .kp-cut { stroke: var(--panel-dim); stroke-width: 0.8; }
+      .kp-off { fill: var(--lamp-off); }
+      .kp-on { fill: var(--lamp); }
+      .kp-halo { fill: var(--lamp); opacity: 0.18; }
+      .kp-led { fill: var(--led); }
+      .kp-led-os { fill: var(--l-os); }
+      .kp-paper { fill: var(--paper-warm); }
+      .kp-grid { stroke: color-mix(in srgb, var(--text-3) 32%, transparent); stroke-width: 0.6; }
+      .kp-pen-idle { fill: var(--text-3); } .kp-pen-os { fill: var(--l-os); } .kp-pen-app { fill: var(--l-app); }
+      .kp-tick { stroke: var(--text-2); stroke-width: 0.7; }
+      .kp-head { stroke: var(--lamp); stroke-width: 2; }
+      .kp-knob { fill: var(--chip); stroke: var(--panel-dim); stroke-width: 1; }
+      .kp-pointer { stroke: var(--lamp); stroke-width: 2.4; stroke-linecap: round; }
+      .kp-lever { stroke: var(--panel-ink); stroke-width: 3; stroke-linecap: round; }
+      .kp-base { fill: var(--chip); stroke: var(--panel-dim); stroke-width: 0.8; }
+      .kp-tube { fill: color-mix(in srgb, var(--panel-ink) 7%, transparent); stroke: var(--panel-dim); stroke-width: 0.7; }
+      .kp-drawer { fill: var(--panel); stroke: var(--panel-dim); stroke-width: 0.8; }
+      .kp-tag { fill: var(--paper-warm); }
+      .kp-tagtext { font: 600 9.5px var(--font-mono); fill: var(--text); }
+      .kp-arrow { stroke: var(--l-os); stroke-width: 1.6; fill: none; }
+      .kp-arrowhead { fill: var(--l-os); }
+    `);
+    Object.assign(FONTS, { 'kp-title': `650 11.5px ${FONT_SANS}`, 'kp-note': `400 10px ${FONT_SANS}`, 'kp-mono': `600 10px ${FONT_MONO}`, 'kp-tagtext': `600 9.5px ${FONT_MONO}` });
+    k.caption('計器盤：灯りと数字は記録した 23 秒の割り込み、記録紙は CPU を使ったスレッド');
     const s = k.wide;
+    const P0 = s ? k.at(0.012, 0.088, 0.976, 0.9) : k.at(0.02, 0.085, 0.96, 0.905);
+    k.rect(P0, 'kp-panel', 16);
+    const inner = k.inset(P0, 12);
+    const G = (fx, fy, fw, fh) => ({ x: inner.x + fx * inner.w, y: inner.y + fy * inner.h, w: fw * inner.w, h: fh * inner.h });
     const L = s
-      ? { lamps: k.at(0.02, 0.1, 0.46, 0.22), io: k.at(0.02, 0.38, 0.22, 0.22), desk: k.at(0.26, 0.38, 0.22, 0.22), seats: k.at(0.52, 0.1, 0.27, 0.5),
-          procs: k.at(0.82, 0.1, 0.16, 0.5), tubes: k.at(0.02, 0.66, 0.26, 0.3), gate: k.at(0.31, 0.66, 0.33, 0.3), mem: k.at(0.67, 0.66, 0.31, 0.3) }
-      : { lamps: k.at(0.03, 0.1, 0.94, 0.13), io: k.at(0.03, 0.25, 0.46, 0.1), desk: k.at(0.51, 0.25, 0.46, 0.1), seats: k.at(0.03, 0.37, 0.6, 0.22),
-          procs: k.at(0.65, 0.37, 0.32, 0.22), tubes: k.at(0.03, 0.61, 0.46, 0.17), gate: k.at(0.51, 0.61, 0.46, 0.17), mem: k.at(0.03, 0.8, 0.94, 0.18) };
-    const lamps = k.room(L.lamps, { at: kd('arch'), title: '割り込みの入口', sub: '原因の語を読み、枠に保存して、終われば戻る' });
-    // the ten causes the machine can raise; the kernel never reads the SSD's
-    const names = ['タイマー', 'マウス', 'シリアル', 'SSD', 'SYSCALL', 'ページ違反', '権限違反', 'キー', '不正命令', '自動操作'];
-    const lr = { x: L.lamps.x + 14, y: L.lamps.y + 62, w: L.lamps.w - 28, h: L.lamps.h - 68 };
-    if (lr.h > 14) names.forEach((nm, i) => {
-      const cx = lr.x + (i + 0.5) * (lr.w / names.length), cy = lr.y + Math.min(10, lr.h / 2);
-      k.circle(cx, cy, 6, i === 3 ? 'ghost' : 'solid l-kernel');
-      if (lr.h > 28) k.text(cx, cy + 20, nm, { cls: 'tiny', anchor: 'middle', max: lr.w / names.length - 2 });
+      ? { lamps: G(0, 0, 0.47, 0.3), knob: G(0.483, 0, 0.13, 0.3), seats: G(0.626, 0, 0.236, 0.3), io: G(0.875, 0, 0.125, 0.3), strip: G(0, 0.32, 1, 0.32),
+          procs: G(0, 0.66, 0.2, 0.34), calls: G(0.213, 0.66, 0.374, 0.34), ipc: G(0.6, 0.66, 0.152, 0.34), mem: G(0.765, 0.66, 0.235, 0.215), cfg: G(0.765, 0.89, 0.235, 0.11) }
+      : { lamps: G(0, 0, 1, 0.155), knob: G(0, 0.165, 0.36, 0.15), seats: G(0.375, 0.165, 0.625, 0.15), strip: G(0, 0.325, 1, 0.175),
+          calls: G(0, 0.51, 1, 0.235), procs: G(0, 0.755, 0.36, 0.18), ipc: G(0.375, 0.755, 0.3, 0.18), mem: G(0.69, 0.755, 0.31, 0.18),
+          io: G(0, 0.945, 0.49, 0.055), cfg: G(0.51, 0.945, 0.49, 0.055) };
+    // a module: its plate, its engraved name, four screws, and the code it stands for
+    const mod = (r, title, o) => {
+      k.rect(r, 'kp-mod', 8);
+      if (r.h > 40 && r.w > 60) for (const [x, y] of [[r.x + 7, r.y + 7], [r.x + r.w - 7, r.y + 7], [r.x + 7, r.y + r.h - 7], [r.x + r.w - 7, r.y + r.h - 7]]) {
+        k.circle(x, y, 2.6, 'kp-screw');
+        k.line(x - 1.6, y + 1.6, x + 1.6, y - 1.6, 'kp-cut');
+      }
+      const short = r.h < 44;
+      k.text(r.x + (short ? 10 : 15), short ? r.y + r.h / 2 + 4 : r.y + 20, title, { cls: 'kp-title', max: short ? r.w * 0.5 : r.w - 24 });
+      if (o) k.hit(r, { rx: 8, ...o });
+      // a short plate has its name on the left and room for its parts on the right
+      return short ? { x: r.x + r.w * 0.52, y: r.y + 4, w: r.w * 0.46, h: r.h - 8, short } : { x: r.x + 12, y: r.y + 28, w: r.w - 24, h: r.h - 36 };
+    };
+
+    // --- the interrupt lamps: cause bits 0..9, with the recording's counts
+    const irq = (cpu && cpu.counts && cpu.counts.irq) || {};
+    const causes = [['タイマー', irq.timer], ['マウス', irq.mouse], ['シリアル'], ['SSD', null, true], ['SYSCALL', irq.syscall], ['ページ\n違反'], ['権限違反'], ['キー', irq.keyboard], ['不正命令'], ['自動操作']];
+    const lc = mod(L.lamps, '割り込み（原因の語の 10 ビット）', { at: kd('arch'), title: '割り込みの入口', sub: '原因の語を読み、枠に保存して戻る' });
+    const perRow = s ? 10 : 5, lrows = Math.ceil(causes.length / perRow);
+    const cw = lc.w / perRow, rowH = lc.h / lrows;
+    causes.forEach(([name, n, unwired], i) => {
+      const cx = lc.x + (i % perRow + 0.5) * cw, top = lc.y + Math.floor(i / perRow) * rowH;
+      const rr = Math.max(4, Math.min(10, cw * 0.22, rowH * 0.16)), cy = top + rr + 6;
+      if (n) k.circle(cx, cy, rr * 1.9, 'kp-halo');
+      k.circle(cx, cy, rr, n ? 'kp-on' : 'kp-off');
+      if (unwired) { k.line(cx - rr, cy - rr, cx + rr, cy + rr, 'kp-cut'); k.line(cx - rr, cy + rr, cx + rr, cy - rr, 'kp-cut'); }
+      const parts = name.split('\n');
+      parts.forEach((line, j) => k.text(cx, cy + rr + 14 + j * 11, line, { cls: 'kp-note', anchor: 'middle', max: cw - 2 }));
+      const nl = parts.length;
+      const dh = Math.min(16, rowH * 0.2), below = cy + rr + 14 + (nl - 1) * 11 + 6;
+      if (n && dh >= 8) { const str = String(n).padStart(3, ' '); const dw = str.length * dh * 0.72 - dh * 0.2; k.seg7(cx - dw / 2, below, str, dh); }
+      else if (n) k.text(cx + rr + 4, cy + 3, String(n), { cls: 'kp-mono' });
+      else if (unwired && rowH > 60) k.lines(cx, below + 8, 'カーネルは見ない', cw - 4, { cls: 'kp-note', anchor: 'middle', n: 2, lh: 11 });
     });
-    if (s) k.text(L.lamps.x + L.lamps.w - 14, L.lamps.y + 19, 'SSD の割り込みは使わない（点線）', { cls: 'tiny', anchor: 'end' });
-    const io = k.room(L.io, { at: kd('io'), title: '装置の列', sub: 'キー・マウス・シリアルの受け口' });
-    const desk = k.room(L.desk, { at: kd('kernel', 'irq_dispatch.unsafe.mln'), title: '振り分け', sub: '原因ごとに装置を読み、時を進める' });
-    const seats = k.room(L.seats, { at: [kd('kernel', 'scheduler.unsafe.mln'), kd('kernel', 'thread.unsafe.mln')], title: 'スレッドの席', sub: `${nf(F('kernel.max_threads'))} 席・1 プロセス ${nf(F('kernel.threads_per_proc'))} まで。順に回す` });
-    const cx = L.seats.x + L.seats.w / 2, cy = L.seats.y + 58 + (L.seats.h - 64) / 2, rad = Math.min(L.seats.w, L.seats.h - 64) / 2 - 10;
-    if (rad > 20) {
-      const n = F('kernel.max_threads') || 256;
-      for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2 - Math.PI / 2; k.circle(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad, n > 64 ? 1.6 : 3, 'ghost'); }
-      k.path(`M${cx},${cy} L${cx + rad * 0.82},${cy - rad * 0.25}`, 'wire');
-      k.circle(cx, cy, 4, 'dot');
-    }
-    const procs = k.room(L.procs, { at: [kd('kernel', 'process.mln'), kd('kernel', 'loader.unsafe.mln')], title: 'プロセスの棚', sub: `${nf(F('kernel.max_procs'))} の引き出し。.mbin を載せる` });
-    const dr = { x: L.procs.x + 12, y: L.procs.y + 64, w: L.procs.w - 24, h: L.procs.h - 72 };
-    const nd = F('kernel.max_procs') || 16;
-    if (dr.h > 40) for (let i = 0; i < nd; i++) k.rect({ x: dr.x + (i % 2) * (dr.w / 2) + 1, y: dr.y + Math.floor(i / 2) * (dr.h / (nd / 2)) + 1, w: dr.w / 2 - 2, h: dr.h / (nd / 2) - 2 }, 'paper', 2);
-    const tubes = k.room(L.tubes, { at: kd('kernel', 'ipc.unsafe.mln'), title: '筒（IPC）', sub: `${nf(F('ipc.channels'))} 本 × ${nf((F('ipc.slots') || 1) - 1)} 通 × 24 語` });
-    const tr = { x: L.tubes.x + 12, y: L.tubes.y + 64, w: L.tubes.w - 24, h: L.tubes.h - 70 };
-    const nt = F('ipc.channels') || 40;
-    if (tr.h > 12) for (let i = 0; i < nt; i++) k.rect({ x: tr.x + i * (tr.w / nt) + 0.5, y: tr.y, w: Math.max(1, tr.w / nt - 1.5), h: tr.h }, 'ghost', 2);
-    // the system-call window: one lane per number, closed where the kernel answers none
-    const gate = k.room(L.gate, { at: [kd('kernel', 'syscall.unsafe.mln'), kd('kernel', 'user_access.unsafe.mln')], title: 'SYSCALL の窓', sub: `${nf(F('syscalls'))} の番号。OS_CALL は MyOS へ` });
-    const calls = F('syscall.names') || [], handled = new Set(F('syscall.handled') || []);
-    const gr = { x: L.gate.x + 12, y: L.gate.y + 62, w: L.gate.w - 24, h: L.gate.h - 68 };
-    if (gr.h > 30 && calls.length) {
-      const cols = s ? 3 : 3, rows = Math.ceil(calls.length / cols), cw = gr.w / cols, ch = Math.min(15, gr.h / rows);
-      calls.forEach((c, i) => {
-        const x = gr.x + Math.floor(i / rows) * cw, y = gr.y + (i % rows) * ch;
-        k.rect({ x, y: y + 2, w: 8, h: ch - 4 }, handled.has(c) ? (c === 'OS_CALL' ? 'solid l-os' : 'solid l-kernel') : 'ghost', 2);
-        k.text(x + 12, y + ch - 3, `${i + 1} ${c}`, { cls: 'tiny', max: cw - 14 });
+
+    // --- the dispatcher: a selector switch, turned to the cause that came most often
+    const kc = mod(L.knob, '振り分け', { at: kd('kernel', 'irq_dispatch.unsafe.mln'), title: '振り分け', sub: '原因ごとに装置を読み、時を進める' });
+    {
+      const r = Math.min(kc.w, kc.h) * 0.3, cx = kc.x + kc.w / 2, cy = kc.y + kc.h / 2 + 4;
+      const stops = ['タイマー', 'マウス', 'SYSCALL', 'キー', 'ほか'];
+      stops.forEach((nm, i) => {
+        const a = Math.PI * (0.8 + (i / (stops.length - 1)) * 1.4);
+        const x1 = cx + Math.cos(a) * (r + 3), y1 = cy + Math.sin(a) * (r + 3), x2 = cx + Math.cos(a) * (r + 7), y2 = cy + Math.sin(a) * (r + 7);
+        k.line(x1, y1, x2, y2, 'kp-cut');
+        if (r > 16) k.text(cx + Math.cos(a) * (r + 10), cy + Math.sin(a) * (r + 10) + 3, nm, { cls: 'kp-note', anchor: Math.cos(a) < -0.2 ? 'end' : Math.cos(a) > 0.2 ? 'start' : 'middle' });
       });
+      k.circle(cx, cy, r, 'kp-knob');
+      const a = Math.PI * (0.8 + (2 / 4) * 1.4);
+      k.line(cx, cy, cx + Math.cos(a) * r * 0.82, cy + Math.sin(a) * r * 0.82, 'kp-pointer');
+      if (kc.h > 90) k.text(cx, kc.y + kc.h - 2, '最多の SYSCALL に', { cls: 'kp-note', anchor: 'middle', max: kc.w });
     }
-    // the back room: an address cut into the two table indexes and the offset
-    const mem = k.room(L.mem, { at: kd('mm'), title: '奥の部屋：メモリ', sub: `2 段のページ表・空き枠・ヒープ ${MiB(F('kernel.heap'))}` });
-    const mr = { x: L.mem.x + 12, y: L.mem.y + 64, w: L.mem.w - 24, h: Math.min(26, L.mem.h - 74) };
-    if (mr.h > 12) {
-      [[10, '1 段目の表'], [10, '2 段目の表'], [12, 'ページの中']].reduce((x, [bits, nm]) => {
-        const w = (mr.w * bits) / 32;
-        k.rect({ x: x + 1, y: mr.y, w: w - 2, h: mr.h }, bits === 12 ? 'paper' : 'tint l-kernel', 3);
-        k.text(x + 5, mr.y + mr.h / 2 + 4, `${bits} ${nm}`, { cls: 'tiny', max: w - 8 });
-        return x + w;
-      }, mr.x);
-      k.text(mr.x, mr.y + mr.h + 14, '仮想アドレス 32 ビットを 10・10・12 に分けて引く', { cls: 'tiny', max: mr.w });
+
+    // --- the threads' seats: an LED board, the threads that had the CPU in the recording lit
+    const sc = mod(L.seats, `スレッドの席 ${nf(F('kernel.max_threads'))}`, { at: [kd('kernel', 'thread.unsafe.mln'), kd('kernel', 'scheduler.unsafe.mln')], title: 'スレッドの席', sub: `${nf(F('kernel.max_threads'))} 席・1 プロセス ${nf(F('kernel.threads_per_proc'))} まで。順に回す` });
+    {
+      const ran = new Map(((cpu && cpu.lanes) || []).filter(([key]) => /^t\d+$/.test(key)).map(([key, label]) => [Number(key.slice(1)), label]));
+      const n = F('kernel.max_threads') || 256, side = Math.round(Math.sqrt(n));
+      const cell = Math.max(2, Math.min(sc.h / side, (sc.w * 0.5) / side));
+      const bx = sc.x, by = sc.y + (sc.h - cell * side) / 2;
+      for (let i = 0; i < n; i++) k.circle(bx + (i % side + 0.5) * cell, by + (Math.floor(i / side) + 0.5) * cell, cell * 0.32, ran.has(i) ? 'kp-led' : 'kp-off');
+      const lx = bx + cell * side + 14;
+      let y = by + 8;
+      for (const [i, label] of ran) {
+        if (y > sc.y + sc.h - 34) break;
+        k.text(lx, y, `#${i} ${label}`, { cls: 'kp-mono', max: sc.x + sc.w - lx });
+        k.line(bx + (i % side + 0.5) * cell, by + (Math.floor(i / side) + 0.5) * cell, lx - 4, y - 3, 'kp-cut');
+        y += 13;
+      }
+      const sw = cpu && cpu.counts && cpu.counts.switch;
+      if (sw && sc.y + sc.h - y > 26) { k.text(lx, sc.y + sc.h - 26, '切り替え', { cls: 'kp-note' }); k.seg7(lx, sc.y + sc.h - 20, String(sw), 16); }
     }
-    k.pipe(lamps, desk, { label: '原因の語', from: 'b', to: 't' });
-    k.pipe(desk, io, { label: 'キーが来た', from: s ? 'l' : 'l', to: s ? 'r' : 'r' });
-    k.pipe(desk, seats, { label: '時間切れ', from: s ? 'r' : 'b', to: s ? 'l' : 't' });
-    k.pipe(desk, gate, { label: 'SYSCALL', from: 'b', to: 't' });
-    k.pipe(seats, procs, { label: '持ち主', from: 'r', to: 'l' });
-    k.pipe(procs, mem, { label: 'ページ表', from: 'b', to: 't' });
-    if (s) k.pipe(gate, [gate.rect.x + gate.rect.w + 6, H - 4], { kind: 'flow', label: 'OS_CALL → MyOS', anchor: 'start', dx: 8 });
-    const cfg = s ? k.at(0.02, 0.62, 0.22, 0.03) : null;
-    if (cfg) k.text(cfg.x, cfg.y + 8, '上限は kernel_config.mln、ほかに debug/ と見本の user/', { cls: 'tiny', max: L.desk.x + L.desk.w - cfg.x });
+
+    // --- the device queues: three jacks
+    const ic = mod(L.io, '装置の受け口', { at: kd('io'), title: '装置の受け口', sub: 'キー・マウス・シリアル' });
+    {
+      const names = ['キー', 'マウス', 'シリアル'];
+      if (!ic.short) names.forEach((nm, i) => {
+        const cx = ic.x + ic.w / 2, cy = ic.y + (i + 0.5) * (ic.h / 3);
+        k.circle(cx - ic.w * 0.25, cy, Math.min(7, ic.h / 9), 'kp-knob');
+        k.circle(cx - ic.w * 0.25, cy, Math.min(2.5, ic.h / 24), 'kp-off');
+        k.text(cx - ic.w * 0.25 + 12, cy + 4, nm, { cls: 'kp-note' });
+      });
+      else names.forEach((nm, i) => { const x = ic.x + (i + 0.5) * (ic.w / 3); k.circle(x, ic.y + ic.h / 2, 4.5, 'kp-knob'); k.circle(x, ic.y + ic.h / 2, 1.6, 'kp-off'); });
+    }
+
+    // --- the paper strip: who had the CPU, run by run, over the recorded stretch; a pen replays it
+    const stc = mod(L.strip, '記録紙：CPU を使ったスレッド（命令の数で）', { at: kd('kernel', 'scheduler.unsafe.mln'), title: '記録紙', sub: 'スケジューラが時間を誰に付けたか', key: 'strip' });
+    if (cpu && cpu.runs && stc.h > 40) {
+      const lanes = cpu.lanes, nl = lanes.length;
+      const labelW = Math.min(110, stc.w * 0.26);
+      const paper = { x: stc.x + labelW, y: stc.y, w: stc.w - labelW, h: stc.h - (s ? 16 : 14) };
+      k.rect(paper, 'kp-paper', 3);
+      const lh = paper.h / nl, total = cpu.instructions;
+      const X = (i) => paper.x + (paper.w * i) / total;
+      for (let j = 1; j < nl; j++) k.line(paper.x, paper.y + j * lh, paper.x + paper.w, paper.y + j * lh, 'kp-grid');
+      for (let j = 1; j < 10; j++) k.line(paper.x + (j * paper.w) / 10, paper.y, paper.x + (j * paper.w) / 10, paper.y + paper.h, 'kp-grid');
+      lanes.forEach(([key, label], j) => k.text(stc.x + labelW - 8, paper.y + (j + 0.5) * lh + 4, key === 'idle' ? 'idle（休み）' : label, { cls: 'kp-note', anchor: 'end', max: labelW - 22 }));
+      let at = 0;
+      const lit = lanes.map(() => [[0, 0]]);   // [time 0..1, on] for each lane's lamp
+      for (const [a, n] of cpu.runs) {
+        const x0 = X(at), x1 = X(at + n);
+        const layer = (lanes[a] || [])[2];
+        k.rect({ x: x0, y: paper.y + a * lh + lh * 0.22, w: Math.max(0.7, x1 - x0), h: lh * 0.56 }, layer === 'idle' ? 'kp-pen-idle' : layer === 'os' ? 'kp-pen-os' : 'kp-pen-app', 0);
+        lanes.forEach((_, j) => { const on = j === a ? 1 : 0, last = lit[j][lit[j].length - 1]; if (last[1] !== on) lit[j].push([at / total, on]); });
+        at += n;
+      }
+      for (const t2 of cpu.ticks || []) k.line(X(t2), paper.y + paper.h, X(t2), paper.y + paper.h + 4, 'kp-tick');
+      k.text(paper.x, paper.y + paper.h + 13, `タイマー ${nf((cpu.ticks || []).length)} 回の刻み`, { cls: 'kp-note' });
+      k.text(paper.x + paper.w, paper.y + paper.h + 13, `命令 ${man(total, '')}`, { cls: 'kp-note', anchor: 'end' });
+      // the lamps beside the names, and the pen
+      lanes.forEach((_, j) => k.circle(stc.x + 6, paper.y + (j + 0.5) * lh, 3.2, 'kp-off'));
+      if (k.motion) {
+        const dur = `${(cpu.steps || []).reduce((a2, [, sec]) => a2 + sec, 0) || 23}s`;
+        const head = k.line(paper.x, paper.y - 3, paper.x, paper.y + paper.h + 3, 'kp-head');
+        const move = k.el('animateTransform', { attributeName: 'transform', type: 'translate', from: '0 0', to: `${paper.w} 0`, dur, begin: 'indefinite', repeatCount: 'indefinite' }, head);
+        const anims = [move];
+        lit.forEach((steps, j) => {
+          const on = k.circle(stc.x + 6, paper.y + (j + 0.5) * lh, 3.2, 'kp-on');
+          const keyTimes = steps.map(([t2]) => t2.toFixed(5)).join(';'), values = steps.map(([, v]) => v).join(';');
+          anims.push(k.el('animate', { attributeName: 'opacity', calcMode: 'discrete', keyTimes, values, dur, begin: 'indefinite', repeatCount: 'indefinite' }, on));
+        });
+        requestAnimationFrame(() => anims.forEach((a2) => { try { a2.beginElement(); } catch (e) { /* not shown */ } }));
+      }
+    }
+
+    // --- the processes: a cabinet of drawers, the Task Manager's processes tagged
+    const pc = mod(L.procs, s ? `プロセスの引き出し ${nf(F('kernel.max_procs'))}` : `プロセス ${nf(F('kernel.max_procs'))}`, { at: [kd('kernel', 'process.mln'), kd('kernel', 'loader.unsafe.mln')], title: 'プロセスの引き出し', sub: '.mbin を載せ、ページ表を持つ' });
+    {
+      const n = F('kernel.max_procs') || 16, cols = 2, rows = Math.ceil(n / cols);
+      const dw = pc.w / cols, dh = Math.min(pc.h / rows, 30);
+      const shown = (cpu && cpu.tasks) || [];
+      for (let i = 0; i < n; i++) {
+        const r = { x: pc.x + (i % cols) * dw + 1.5, y: pc.y + Math.floor(i / cols) * dh + 1.5, w: dw - 3, h: dh - 3 };
+        k.rect(r, 'kp-drawer', 2);
+        const t2 = shown.find((p) => Number(p.pid) === i);
+        if (t2 && r.h > 5) {
+          const tg = { x: r.x + 4, y: r.y + r.h / 2 - Math.min(6, r.h / 2 - 1), w: r.w - 18, h: Math.min(12, r.h - 2) };
+          k.rect(tg, 'kp-tag', 1.5);
+          if (tg.h >= 10) k.text(tg.x + 3, tg.y + tg.h - 2.5, `${i} ${t2.name}`, { cls: 'kp-tagtext', max: tg.w - 5 });
+        }
+        if (r.h > 6) k.line(r.x + r.w - 10, r.y + r.h / 2, r.x + r.w - 5, r.y + r.h / 2, 'kp-lever');
+      }
+    }
+
+    // --- the system calls: a row of toggles, up where the gate answers the number
+    const yc = mod(L.calls, `システムコール ${nf(F('syscalls'))}（上がっているのは答える番号）`, { at: [kd('kernel', 'syscall.unsafe.mln'), kd('kernel', 'user_access.unsafe.mln')], title: 'システムコールの窓', sub: `${nf(F('syscalls'))} の番号。OS_CALL は MyOS へ` });
+    {
+      const names = F('syscall.names') || [], handled = new Set(F('syscall.handled') || []);
+      const toggle = (cx, top, bw, bh, on, os) => {
+        k.circle(cx, top + 4, 3.2, on ? (os ? 'kp-led-os' : 'kp-led') : 'kp-off');
+        const base = { x: cx - bw / 2, y: top + 11, w: bw, h: bh };
+        k.rect(base, 'kp-base', 3);
+        const mid = base.y + bh / 2;
+        k.line(cx, mid, cx, on ? mid - bh * 0.75 : mid + bh * 0.75, 'kp-lever');
+        return base;
+      };
+      if (s) {
+        const cw2 = yc.w / names.length;
+        names.forEach((nm, i) => {
+          const cx = yc.x + (i + 0.5) * cw2, on = handled.has(nm), os = nm === 'OS_CALL';
+          const base = toggle(cx, yc.y, Math.min(14, cw2 * 0.64), Math.min(26, yc.h * 0.18), on, os);
+          k.text(cx + 3.5, base.y + base.h + 12, `${i + 1} ${nm}${os ? ' → MyOS' : ''}`, { cls: 'kp-mono', rotate: 90, max: yc.y + yc.h - base.y - base.h - 12 });
+        });
+      } else {
+        const cols = 2, rows = Math.ceil(names.length / cols), rh = yc.h / rows, cw2 = yc.w / cols;
+        names.forEach((nm, i) => {
+          const x = yc.x + Math.floor(i / rows) * cw2, top = yc.y + (i % rows) * rh, on = handled.has(nm), os = nm === 'OS_CALL';
+          k.circle(x + 4, top + rh / 2, 3, on ? (os ? 'kp-led-os' : 'kp-led') : 'kp-off');
+          k.rect({ x: x + 12, y: top + rh / 2 - 4, w: 16, h: 8 }, 'kp-base', 3);
+          k.line(x + 20, top + rh / 2, on ? x + 26 : x + 14, top + rh / 2, 'kp-lever');
+          k.text(x + 34, top + rh / 2 + 3.5, `${i + 1} ${nm}${os ? ' → MyOS' : ''}`, { cls: 'kp-mono', max: cw2 - 38 });
+        });
+      }
+    }
+
+    // --- the IPC channels: a rack of glass tubes
+    const tc = mod(L.ipc, `IPC の筒 ${nf(F('ipc.channels'))}`, { at: kd('kernel', 'ipc.unsafe.mln'), title: 'IPC の筒', sub: `${nf(F('ipc.channels'))} 本 × ${nf((F('ipc.slots') || 1) - 1)} 通 × 24 語` });
+    {
+      const n = F('ipc.channels') || 40, rows = 2, per = Math.ceil(n / rows), tw = tc.w / per, th = (tc.h - 18) / rows;
+      for (let i = 0; i < n; i++) k.rect({ x: tc.x + (i % per) * tw + tw * 0.2, y: tc.y + Math.floor(i / per) * th + 2, w: tw * 0.6, h: th - 6 }, 'kp-tube', tw * 0.3);
+      k.text(tc.x, tc.y + tc.h - 2, `1 本に ${nf((F('ipc.slots') || 1) - 1)} 通・1 通 24 語`, { cls: 'kp-note', max: tc.w });
+    }
+
+    // --- memory: the 32 bits of an address cut 10 / 10 / 12
+    const mc = mod(L.mem, s ? 'メモリ：アドレスの 32 ビット' : 'メモリ', { at: kd('mm'), title: 'メモリ', sub: `2 段のページ表・空き枠・ヒープ ${MiB(F('kernel.heap'))}` });
+    {
+      const cell = mc.w / 32;
+      [[0, 10, '1 段目の表'], [10, 10, '2 段目の表'], [20, 12, 'ページの中']].forEach(([from, n, nm], j) => {
+        for (let i = 0; i < n; i++) k.rect({ x: mc.x + (from + i) * cell + 0.6, y: mc.y + 2, w: cell - 1.2, h: Math.min(12, mc.h * 0.3) }, j === 2 ? 'kp-off' : 'kp-on', 1.5);
+        k.text(mc.x + (from + n / 2) * cell, mc.y + Math.min(12, mc.h * 0.3) + 15, s ? `${n} ${nm}` : String(n), { cls: 'kp-note', anchor: 'middle', max: n * cell - 2 });
+      });
+      if (mc.h > 52) k.lines(mc.x, mc.y + mc.h - (s ? 2 : 14), `ヒープ ${MiB(F('kernel.heap'))}・空き枠を数えて配る`, mc.w, { cls: 'kp-note', n: s ? 1 : 2, lh: 12 });
+    }
+
+    // --- the rest: the limits, the debug log and the sample program
+    const fc = mod(L.cfg, '設定・記録・見本', { at: [kd('kernel', 'kernel_config.mln'), kd('debug'), kd('user')], title: '設定・記録・見本', sub: 'kernel_config.mln・debug/・user/' });
+    if (!fc.short) k.text(fc.x, fc.y + 10, 'kernel_config・debug/・user/', { cls: 'kp-mono', max: fc.w });
   },
 });
 
-// The machine as a circuit board: the CPU and its MMU on a bus with RAM, an empty ROM socket and the screen's
-// VRAM; below, the devices' registers on a ruler from 0x24000000, each with the cause bit it raises; around the
-// board, myemu's host side; in the corner, cpu.v, the same instructions on a breadboard.
+// The machine as a circuit board: the CPU and its MMU, RAM, an empty ROM socket and the display controller over a
+// bus of parallel traces; below, the devices at their register offsets, each with the line that carries its cause
+// bit to the interrupt controller, and the controller's line to the CPU; connectors at the edge. Beside the board:
+// the panel showing the recorded desktop on a flex cable, myemu's host side as a laptop, and cpu.v as a second
+// board with an FPGA that runs the same instructions.
 SCENE(P('machine'), {
   lead: `myemu は機械そのもの。CPU は MMU を通してバスにつながり、RAM ${MiB(F('emu.ram'))}（firmware は 0 番地、カーネルは 1 MB から）、使われていない ROM ${MiB(F('emu.rom'))}、画面の VRAM、0x24000000 からの装置のレジスタが並ぶ。装置は ${nf(F('emu.causes'))} 種の原因で割り込む。cpu.v は同じ命令を Verilog で作った別の CPU。`,
   draw(k) {
     const em = (...x) => idOf(P('machine'), 'MyEmulator（Rust）', ...x), mc = (f) => em('machine', f);
-    k.caption('配線図：CPU・バス・メモリ・装置。cpu.v は同じ命令の別の CPU');
+    k.css('machine', `
+      .pcb-board { fill: var(--pcb); stroke: color-mix(in srgb, var(--pcb) 70%, black); stroke-width: 1.5; }
+      .pcb-pad { fill: var(--copper); } .pcb-hole { fill: var(--surface-2); }
+      .pcb-trace { fill: none; stroke: var(--copper); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; opacity: 0.85; }
+      .pcb-trace.thin { stroke-width: 1; }
+      .pcb-under { fill: none; stroke: var(--lamp); stroke-width: 2; stroke-dasharray: 6 5; stroke-linejoin: round; }
+      .pcb-via { fill: var(--pcb); stroke: var(--copper); stroke-width: 1.4; }
+      .pcb-chip { fill: var(--chip); stroke: none; }
+      .pcb-pin { fill: var(--pin); }
+      .pcb-dot { fill: color-mix(in srgb, var(--chip-ink) 45%, transparent); }
+      .pcb-ink { font: 700 11px var(--font-mono); fill: var(--chip-ink); letter-spacing: 0.04em; }
+      .pcb-ink2 { font: 500 9.5px var(--font-mono); fill: color-mix(in srgb, var(--chip-ink) 75%, transparent); }
+      .pcb-silk { font: 600 10px var(--font-sans); fill: var(--silk); letter-spacing: 0.03em; }
+      .pcb-silk2 { font: 400 9.5px var(--font-sans); fill: color-mix(in srgb, var(--silk) 78%, transparent); }
+      .pcb-outline { fill: none; stroke: var(--silk); stroke-width: 1; opacity: 0.75; }
+      .pcb-socket { fill: color-mix(in srgb, var(--pcb) 80%, black); stroke: var(--silk); stroke-width: 1; stroke-dasharray: 3 3; }
+      .pcb-can { fill: var(--pin); stroke: color-mix(in srgb, var(--pin) 60%, black); }
+      .pcb-flex { fill: color-mix(in srgb, var(--l-os) 55%, var(--kraft)); opacity: 0.9; }
+      .pcb-bezel { fill: var(--chip); }
+      .pcb-case { fill: var(--surface); stroke: var(--border-strong); }
+      .pcb-screen { fill: var(--term); }
+      .pcb-term { font: 600 10px var(--font-mono); fill: var(--term-ink); }
+      .pcb-termhi { font: 600 10px var(--font-mono); fill: var(--term-hi); }
+      .pcb-cable { fill: none; stroke: var(--text-3); stroke-width: 2.5; stroke-linecap: round; }
+    `);
+    Object.assign(FONTS, { 'pcb-ink': `700 11px ${FONT_MONO}`, 'pcb-ink2': `500 9.5px ${FONT_MONO}`, 'pcb-silk': `600 10px ${FONT_SANS}`, 'pcb-silk2': `400 9.5px ${FONT_SANS}`, 'pcb-term': `600 10px ${FONT_MONO}` });
+    k.caption('基板：CPU・バス・メモリ・装置。装置は原因のビットを線で割り込みへ、割り込みは CPU へ');
     const s = k.wide;
-    const board = s ? k.at(0.02, 0.1, 0.72, 0.86) : k.at(0.03, 0.1, 0.94, 0.62);
-    k.rect(board, 'paper', 14);
-    const B = (fx, fy, fw, fh) => ({ x: board.x + fx * board.w, y: board.y + fy * board.h, w: fw * board.w, h: fh * board.h });
-    const cpu = k.room(B(0.03, 0.05, 0.25, 0.33), { at: [em('instruction.rs'), mc('cpu.rs'), mc('cpu_exec.rs'), mc('registers.rs'), mc('stack.rs')], title: 'CPU', sub: '13 のレジスタ・39 の命令', layer: 'emu' });
-    const regs = ['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'pc', 'sp', 'bp', 'sr', 'lr'];
-    const rg = { x: cpu.rect.x + 12, y: cpu.rect.y + 62, w: cpu.rect.w - 24, h: cpu.rect.h - 70 };
-    if (rg.h > 20) regs.forEach((r, i) => { const c = { x: rg.x + (i % 5) * (rg.w / 5) + 1, y: rg.y + Math.floor(i / 5) * Math.min(20, rg.h / 3) + 1, w: rg.w / 5 - 2, h: Math.min(18, rg.h / 3 - 2) }; k.rect(c, 'tint l-emu', 3); k.text(c.x + c.w / 2, c.y + c.h / 2 + 4, r, { cls: 'tiny', anchor: 'middle' }); });
-    const mmu = k.room(B(0.31, 0.05, 0.14, 0.33), { at: mc('mmu.rs'), title: 'MMU', sub: 'TLB・ページ表', layer: 'emu' });
-    const ram = k.room(B(0.48, 0.05, 0.19, 0.33), { at: [mc('ram.rs'), mc('guest_memory.rs')], title: `RAM ${MiB(F('emu.ram'))}`, sub: 'ゲストのメモリ', layer: 'emu' });
-    [['0x00000000', 'firmware'], ['0x00100000', `カーネル ${KB(DATA.measures.bytes.total)}`]].forEach(([a, w], i) => { k.text(ram.rect.x + 12, ram.rect.y + 76 + i * 32, a, { cls: 'mono', max: ram.rect.w - 20 }); k.text(ram.rect.x + 12, ram.rect.y + 76 + i * 32 + 14, w, { cls: 'tiny', max: ram.rect.w - 20 }); });
-    const rom = B(0.7, 0.05, 0.1, 0.33);
-    k.rect(rom, 'ghost', 8);
-    k.text(rom.x + 8, rom.y + 18, 'ROM', { cls: 'label' });
-    k.lines(rom.x + 8, rom.y + 34, `${MiB(F('emu.rom'))}・使われない`, rom.w - 12, { cls: 'note', n: 2 });
-    const vr = B(0.83, 0.05, 0.15, 0.33);
-    const vram = k.room(vr, { at: [mc('display.rs'), mc('host_display.rs'), mc('shm_present.rs'), mc('png.rs')], title: '画面', sub: 'VRAM 0x30000000', layer: 'emu' });
-    const sc = Math.min((vr.w - 16) / 1024, (vr.h - 70) / 768);
-    if (sc > 0) { const img = { x: vr.x + (vr.w - 1024 * sc) / 2, y: vr.y + 62, w: 1024 * sc, h: 768 * sc }; k.rect(img, 'paper', 2); k.image(k.picture('desktop.png'), img); }
-    const bus = B(0.03, 0.44, 0.95, 0.06);
-    k.hit(bus, { at: mc('memory_bus.rs'), title: 'バス', sub: '番地で行き先を選ぶ', layer: 'emu' });
-    k.rect(bus, 'bus l-emu', 4);
-    k.text(bus.x + 8, bus.y + bus.h / 2 + 4, 'バス（memory_bus.rs）：番地で行き先を選ぶ', { cls: 'tiny' });
-    [cpu, mmu, ram, vram].forEach((r) => k.line(r.rect.x + r.rect.w / 2, r.rect.y + r.rect.h, r.rect.x + r.rect.w / 2, bus.y, 'wire'));
-    k.line(rom.x + rom.w / 2, rom.y + rom.h, rom.x + rom.w / 2, bus.y, 'wire');
-    // the devices' registers, each with its offset and the cause bit it raises
+    const B = s ? k.at(0.012, 0.09, 0.715, 0.885) : k.at(0.02, 0.085, 0.96, 0.6);
+    const b = (fx, fy, fw, fh) => ({ x: B.x + fx * B.w, y: B.y + fy * B.h, w: fw * B.w, h: fh * B.h });
+    k.rect(B, 'pcb-board', 12);
+    for (const [x, y] of [[B.x + 13, B.y + 13], [B.x + B.w - 13, B.y + 13], [B.x + 13, B.y + B.h - 13], [B.x + B.w - 13, B.y + B.h - 13]]) { k.circle(x, y, 6.5, 'pcb-pad'); k.circle(x, y, 3.4, 'pcb-hole'); }
+    const silk = (x, y, text, o = {}) => k.text(x, y, text, { cls: o.cls || 'pcb-silk', anchor: o.anchor, max: o.max });
+    // a package: its pins, its body, pin 1, its markings; and the code it stands for
+    const pins = (r, n, side, pl) => {
+      const along = side === 't' || side === 'b' ? r.w : r.h, pitch = along / n, pw = Math.max(0.8, pitch * 0.42);
+      for (let i = 0; i < n; i++) {
+        const c = (i + 0.5) * pitch;
+        const rr = side === 't' ? { x: r.x + c - pw / 2, y: r.y - pl, w: pw, h: pl } : side === 'b' ? { x: r.x + c - pw / 2, y: r.y + r.h, w: pw, h: pl }
+          : side === 'l' ? { x: r.x - pl, y: r.y + c - pw / 2, w: pl, h: pw } : { x: r.x + r.w, y: r.y + c - pw / 2, w: pl, h: pw };
+        k.rect(rr, 'pcb-pin', 0.4);
+      }
+    };
+    const chip = (r, o = {}) => {
+      const pl = o.pl ?? Math.max(2.5, Math.min(6, Math.min(r.w, r.h) * 0.06));
+      for (const sd of o.sides || 'tblr') pins(r, sd === 't' || sd === 'b' ? o.nx || o.n || 10 : o.ny || o.n || 10, sd, pl);
+      k.rect(r, 'pcb-chip', 2.5);
+      k.circle(r.x + Math.min(7, r.w * 0.12), r.y + Math.min(7, r.h * 0.12), Math.min(2.2, r.w * 0.04), 'pcb-dot');
+      const lines = (o.lines || []).filter(([text]) => text);
+      lines.forEach(([text, cls], i) => k.text(r.x + r.w / 2, r.y + r.h / 2 + (i - (lines.length - 1) / 2) * 13 + 4, text, { cls: cls || 'pcb-ink', anchor: 'middle', max: r.w - 8 }));
+      if (o.hit) k.hit({ x: r.x - pl - 2, y: r.y - pl - 2, w: r.w + 2 * pl + 4, h: r.h + 2 * pl + 4 }, { rx: 4, layer: 'emu', ...o.hit });
+      return r;
+    };
+    // a trace: down (or up) from a, a 45-degree run across, then on to b
+    const trace = (a, bb, cls = 'pcb-trace') => {
+      const dx = bb[0] - a[0], dy = bb[1] - a[1], run = Math.min(Math.abs(dx), Math.abs(dy) * 0.8);
+      const sx = Math.sign(dx), sy = Math.sign(dy) || 1, my = a[1] + (dy - sy * run) / 2;
+      const d = Math.abs(dx) <= Math.abs(dy) * 0.8
+        ? `M${a[0]},${a[1]} V${my} L${a[0] + dx},${my + sy * run} V${bb[1]}`
+        : `M${a[0]},${a[1]} L${a[0] + sx * Math.abs(dy) * 0.5},${a[1] + dy * 0.5} H${bb[0] - sx * Math.abs(dy) * 0.5} L${bb[0]},${bb[1]}`;
+      return k.path(d, cls);
+    };
+    const via = (x, y) => k.circle(x, y, 2.6, 'pcb-via');
+
+    // the bus: parallel traces across the board
+    const bus = b(0.04, 0.475, 0.92, 0.075), nb = 6;
+    for (let i = 0; i < nb; i++) { const y = bus.y + (i + 0.5) * (bus.h / nb); k.line(bus.x, y, bus.x + bus.w, y, 'pcb-trace thin'); }
+    k.hit({ x: bus.x - 4, y: bus.y - 4, w: bus.w + 8, h: bus.h + 8 }, { at: mc('memory_bus.rs'), title: 'バス', sub: '番地で行き先を選ぶ', layer: 'emu' });
+    silk(bus.x + 2, bus.y - 5, 'BUS · memory_bus.rs · 番地で行き先を選ぶ', { max: bus.w * 0.7 });
+    const toBus = (r, n, at = 'b') => {
+      for (let i = 0; i < n; i++) {
+        const x = r.x + r.w * ((i + 1) / (n + 1)), y0 = at === 'b' ? r.y + r.h + 6 : r.y - 6, yb = at === 'b' ? bus.y + (i % nb + 0.5) * (bus.h / nb) : bus.y + bus.h - (i % nb + 0.5) * (bus.h / nb);
+        k.line(x, y0, x, yb, 'pcb-trace thin');
+        via(x, yb);
+      }
+    };
+
+    // the top row: CPU, MMU, RAM, the empty ROM socket, the display controller
+    const side = Math.min(B.h * 0.27, B.w * 0.25);
+    const cpuR = { x: B.x + B.w * 0.06, y: B.y + B.h * 0.08, w: side, h: side };
+    const regs = ['r0 r1 r2 r3', 'r4 r5 r6 r7', 'pc sp bp sr lr'];
+    chip(cpuR, { n: 12, lines: [['CPU', 'pcb-ink'], [side > 120 ? '13 REG · 39 OPS' : '13 REG', 'pcb-ink2'], ...(side > 120 ? regs.map((x) => [x, 'pcb-ink2']) : [])],
+      hit: { at: [em('instruction.rs'), mc('cpu.rs'), mc('cpu_exec.rs'), mc('registers.rs'), mc('stack.rs')], title: 'CPU', sub: '13 のレジスタ・39 の命令' } });
+    silk(cpuR.x, cpuR.y - 10, 'U1');
+    const ms = side * 0.5;
+    const mmuR = { x: cpuR.x + cpuR.w + B.w * 0.06, y: cpuR.y + (cpuR.h - ms) / 2, w: ms, h: ms };
+    chip(mmuR, { n: 7, lines: [['MMU', 'pcb-ink'], [ms > 70 ? 'TLB' : '', 'pcb-ink2']], hit: { at: mc('mmu.rs'), title: 'MMU', sub: 'TLB・ページ表' } });
+    silk(mmuR.x, mmuR.y - 10, 'U2');
+    // CPU to MMU: a fan of short traces
+    for (let i = 0; i < 4; i++) { const y = mmuR.y + mmuR.h * (0.2 + i * 0.2); k.line(cpuR.x + cpuR.w + 6, y, mmuR.x - 6, y, 'pcb-trace thin'); }
+    const ramR = b(0.505, 0.05, 0.22, 0.33);
+    k.rect(ramR, 'pcb-outline', 3);
+    silk(ramR.x + 4, ramR.y - 5, `RAM ${MiB(F('emu.ram'))}`);
+    const foot = s ? 30 : 0, rq = k.inset({ ...ramR, h: ramR.h - foot }, 10, 12), cw = (rq.w - 10) / 2, ch = (rq.h - 14) / 2;
+    for (let i = 0; i < 4; i++) chip({ x: rq.x + (i % 2) * (cw + 10) + 4, y: rq.y + Math.floor(i / 2) * (ch + 14), w: cw - 8, h: ch }, { sides: 'lr', n: 8, pl: 3 });
+    k.hit(ramR, { at: [mc('ram.rs'), mc('guest_memory.rs')], title: `RAM ${MiB(F('emu.ram'))}`, sub: 'firmware は 0 番地、カーネルは 0x00100000 から', layer: 'emu', rx: 4 });
+    if (s) { silk(ramR.x + 8, ramR.y + ramR.h - 18, '0x00000000 firmware', { cls: 'pcb-silk2', max: ramR.w - 12 }); silk(ramR.x + 8, ramR.y + ramR.h - 6, `0x00100000 カーネル ${KB(DATA.measures.bytes.total)}`, { cls: 'pcb-silk2', max: ramR.w - 12 }); }
+    const romR = b(0.77, 0.09, 0.08, 0.29);
+    k.rect(romR, 'pcb-socket', 3);
+    for (let i = 0; i < 2; i++) for (let j = 0; j < 9; j++) k.circle(romR.x + romR.w * (i ? 0.78 : 0.22), romR.y + romR.h * ((j + 0.6) / 9.6), Math.min(2.6, romR.w * 0.07), 'pcb-pad');
+    silk(romR.x + romR.w / 2, romR.y - 17, 'ROM', { anchor: 'middle' });
+    silk(romR.x + romR.w / 2, romR.y - 5, s ? `${MiB(F('emu.rom'))} 未実装` : '未実装', { cls: 'pcb-silk2', anchor: 'middle' });
+    const vramR = b(0.885, 0.1, 0.075, 0.2);
+    chip(vramR, { sides: 'lr', n: 6, lines: [[vramR.w > 40 ? 'VRAM' : '', 'pcb-ink2']], hit: { at: [mc('display.rs'), mc('host_display.rs'), mc('shm_present.rs'), mc('png.rs')], title: '画面', sub: 'VRAM 0x30000000 を窓に出す' } });
+    silk(vramR.x, vramR.y - 5, 'U8');
+    toBus(cpuR, 4); toBus(mmuR, 2); toBus(ramR, 3); toBus(romR, 2); toBus(vramR, 2);
+
+    // the devices: each at its offset from 0x24000000, with the cause bit it raises
     const devs = [
-      ['シリアル', mc('serial.rs'), '+0x00', '原因 4'], ['SSD', mc('ssd.rs'), '+0x10', '原因 8（使われない）'], ['DMA2D', mc('dma2d.rs'), '+0x20', '画面を塗る'],
-      ['マウス', mc('mouse.rs'), '+0x40', '原因 2'], ['キー', mc('keyboard.rs'), '+0xA0', '原因 128'], ['自動操作', em('control_stdio.rs'), '+0x120', '原因 512'], ['タイマー', mc('timer.rs'), '', `原因 1・${nf(F('emu.tick'))} 命令ごと`],
+      ['シリアル', '+0x00', 4, mc('serial.rs')], ['SSD', '+0x10', 8, mc('ssd.rs')], ['DMA2D', '+0x20', null, mc('dma2d.rs')], ['マウス', '+0x40', 2, mc('mouse.rs')],
+      ['キー', '+0xA0', 128, mc('keyboard.rs')], ['自動操作', '+0x120', 512, em('control_stdio.rs')],
     ];
-    k.text(board.x + board.w * 0.03, B(0, 0.56, 0, 0).y, '装置のレジスタ 0x24000000〜（512 バイト）と、割り込みの原因', { cls: 'tiny' });
-    const row = k.row(B(0.03, 0.6, 0.66, 0.16), 4, 8).concat(k.row(B(0.03, 0.79, 0.66, 0.16), 3, 8));
-    const chips = devs.map(([name, id, off, cause], i) => k.chip(row[i], { at: id, title: off ? `${name} ${off}` : name, sub: cause, layer: 'emu', number: false }));
-    const irq = k.room(B(0.73, 0.6, 0.25, 0.35), { at: [mc('interrupt_controller.rs'), mc('interrupts.rs')], title: '割り込み +0x80', sub: `原因の語に ${nf(F('emu.causes'))} 種`, layer: 'emu' });
-    const lastRow = row[3];
-    k.pipe([lastRow.x + lastRow.w + 6, lastRow.y + lastRow.h / 2], irq, { to: 'l', label: '原因の線', kind: 'faint' });
-    k.pipe(irq, cpu, { from: 't', to: 'b', kind: 'flow', label: '割り込む', labelAt: 0.3 });
-    // around the board: the host side of myemu
-    const host = s ? k.at(0.77, 0.1, 0.21, 0.56) : k.at(0.03, 0.74, 0.55, 0.24);
-    k.rect(host, 'paper', 12);
-    k.text(host.x + 10, host.y + 18, 'myemu の外まわり', { cls: 'label' });
-    const hs = [
+    const devY = B.y + B.h * 0.62, devH = B.h * 0.1, pitch = B.w * 0.112;
+    const irqLine = B.y + B.h * 0.81;
+    silk(B.x + B.w * 0.04, devY - 9, s ? '装置のレジスタ 0x24000000〜（512 バイト）' : '装置 0x24000000〜', { max: B.w * 0.6 });
+    const devRects = devs.map(([name, off, cause, id], i) => {
+      const r = { x: B.x + B.w * 0.05 + i * pitch, y: devY, w: pitch * 0.66, h: devH };
+      chip(r, { sides: 'tb', n: 4, pl: 3, lines: [[s ? name : '', 'pcb-ink2']], hit: { at: id, title: `${name} ${off}`, sub: cause ? `原因 ${cause}${cause === 8 ? '（カーネルは見ない）' : ''}` : '画面を塗る' } });
+      silk(r.x, r.y + r.h + 15, s ? off : name, { cls: 'pcb-silk2', max: pitch - 2 });
+      k.line(r.x + r.w / 2, r.y - 4, r.x + r.w / 2, bus.y + bus.h, 'pcb-trace thin');
+      via(r.x + r.w / 2, bus.y + bus.h - 2);
+      if (cause) {
+        const x = r.x + r.w * 0.75;
+        k.line(x, r.y + r.h + 4, x, irqLine, 'pcb-trace');
+        via(x, irqLine);
+        silk(x + 4, irqLine - 4, String(cause), { cls: 'pcb-silk2' });
+      }
+      return r;
+    });
+    // the timer: a crystal can
+    const tx = B.x + B.w * 0.05 + devs.length * pitch, tr = { x: tx, y: devY + devH * 0.15, w: pitch * 0.7, h: devH * 0.7 };
+    k.rect(tr, 'pcb-can', tr.h / 2);
+    k.hit({ x: tr.x - 3, y: tr.y - 3, w: tr.w + 6, h: tr.h + 6 }, { at: mc('timer.rs'), title: 'タイマー', sub: `原因 1・${nf(F('emu.tick'))} 命令ごと`, layer: 'emu' });
+    silk(tr.x, devY + devH + 15, 'タイマー', { cls: 'pcb-silk2', max: pitch - 2 });
+    if (s) silk(tr.x, devY + devH + 27, `${man(F('emu.tick') || 0, '命令')}ごと`, { cls: 'pcb-silk2', max: pitch + 6 });
+    k.line(tr.x + tr.w * 0.75, tr.y + tr.h, tr.x + tr.w * 0.75, irqLine, 'pcb-trace');
+    via(tr.x + tr.w * 0.75, irqLine);
+    silk(tr.x + tr.w * 0.75 + 4, irqLine - 4, '1', { cls: 'pcb-silk2' });
+    // the interrupt controller, and its line to the CPU on the other layer
+    const icR = b(0.83, 0.6, 0.13, 0.17);
+    chip(icR, { n: 6, lines: [['IRQ', 'pcb-ink'], ['+0x80', 'pcb-ink2']], hit: { at: [mc('interrupt_controller.rs'), mc('interrupts.rs')], title: '割り込み +0x80', sub: `原因の語に ${nf(F('emu.causes'))} 種` } });
+    k.line(devRects[0].x + devRects[0].w * 0.75, irqLine, icR.x + icR.w * 0.3, irqLine, 'pcb-trace');
+    k.line(icR.x + icR.w * 0.3, irqLine, icR.x + icR.w * 0.3, icR.y + icR.h + 6, 'pcb-trace');
+    silk(icR.x + icR.w * 0.3 - 4, irqLine + 13, s ? '原因のビット' : '', { cls: 'pcb-silk2', anchor: 'end' });
+    const runY = B.y + B.h * 0.425, leftX = B.x + B.w * 0.028;
+    const intPath = `M${icR.x + icR.w / 2},${icR.y - 6} V${runY} H${leftX} V${cpuR.y + cpuR.h / 2} H${cpuR.x - 6}`;
+    k.path(intPath, k.motion ? 'pcb-under march' : 'pcb-under');
+    silk(leftX + 6, runY - 5, 'INT：割り込みの線（裏の層）', { cls: 'pcb-silk2', max: mmuR.x + mmuR.w - leftX });
+    // connectors at the edge
+    const conY = B.y + B.h * 0.885, conH = B.h * 0.06;
+    const con = (i, w, label, kind) => {
+      const r = { x: devRects[i].x, y: conY, w, h: conH };
+      if (kind === 'din') { k.circle(r.x + conH / 2 + 2, r.y + conH / 2, conH / 2, 'pcb-can'); k.circle(r.x + conH / 2 + 2, r.y + conH / 2, conH / 5, 'pcb-hole'); }
+      else { k.rect(r, kind === 'sata' ? 'pcb-chip' : 'pcb-outline', 2); if (kind !== 'sata') for (let j = 0; j < 4; j++) k.circle(r.x + (j + 0.5) * (w / 4), r.y + conH / 2, Math.min(2.4, w / 12), 'pcb-pad'); }
+      if (kind === 'sata') k.text(r.x + w / 2, r.y + conH / 2 + 3.5, label, { cls: 'pcb-ink2', anchor: 'middle', max: w - 6 });
+      else if (s) silk(r.x + (kind === 'din' ? conH + 8 : w + 5), r.y + conH / 2 + 4, label, { cls: 'pcb-silk2', max: pitch - (kind === 'din' ? conH + 8 : w + 5) });
+    };
+    con(0, pitch * 0.45, 'J1', 'pins');
+    con(1, pitch * 0.9, 'disk.img', 'sata');
+    con(3, 0, 'J3', 'din');
+    con(4, 0, 'J4', 'din');
+    con(5, pitch * 0.45, 'stdio', 'pins');
+
+    // beside the board: the panel, the host, the FPGA
+    const R = s ? { lcd: k.at(0.745, 0.09, 0.24, 0.33), host: k.at(0.745, 0.47, 0.24, 0.27), fpga: k.at(0.745, 0.78, 0.24, 0.195) }
+      : { lcd: k.at(0.02, 0.7, 0.46, 0.14), host: k.at(0.52, 0.7, 0.46, 0.14), fpga: k.at(0.02, 0.865, 0.96, 0.125) };
+    // the panel on its flex cable
+    const L = R.lcd, sc = Math.min((L.w - 16) / 1024, (L.h - 16) / 768);
+    const scr = { x: L.x + (L.w - 1024 * sc) / 2, y: L.y + 8, w: 1024 * sc, h: 768 * sc };
+    k.rect({ x: scr.x - 7, y: scr.y - 7, w: scr.w + 14, h: scr.h + 14 }, 'pcb-bezel', 6);
+    k.image(k.picture('desktop.png'), scr);
+    if (s) k.path(`M${vramR.x + vramR.w + 4},${vramR.y + vramR.h * 0.3} C${L.x - 14},${vramR.y + vramR.h * 0.3} ${L.x - 20},${scr.y + scr.h + 30} ${scr.x + 10},${scr.y + scr.h + 7} l14,0 C${L.x - 6},${scr.y + scr.h + 24} ${L.x - 4},${vramR.y + vramR.h * 0.6} ${vramR.x + vramR.w + 4},${vramR.y + vramR.h * 0.6} Z`, 'pcb-flex');
+    k.hit({ x: scr.x - 7, y: scr.y - 7, w: scr.w + 14, h: scr.h + 14 }, { at: [mc('display.rs'), mc('host_display.rs'), mc('shm_present.rs'), mc('png.rs')], title: '画面', sub: 'VRAM を窓や PNG に出す', layer: 'emu', key: 'panel' });
+    // myemu's host side: a laptop with what it does on its screen
+    const Hh = R.host, lid = { x: Hh.x + Hh.w * 0.08, y: Hh.y, w: Hh.w * 0.84, h: Hh.h * 0.78 };
+    k.rect(lid, 'pcb-bezel', 6);
+    const scr2 = k.inset(lid, 6);
+    k.rect(scr2, 'pcb-screen', 3);
+    k.path(`M${Hh.x},${lid.y + lid.h + Hh.h * 0.18} L${lid.x},${lid.y + lid.h} H${lid.x + lid.w} L${Hh.x + Hh.w},${lid.y + lid.h + Hh.h * 0.18} Z`, 'pcb-case');
+    const host = [
       [[em('main.rs'), em('app.rs'), em('cli.rs'), em('loader.rs'), em('signals.rs'), em('constants.rs'), em('build.rs'), em('Makefile')], '起動と設定', 'firmware を 0 番地に置く'],
       [[mc('mod.rs'), mc('run_loop.rs'), mc('execution_state.rs'), mc('devices.rs'), mc('diagnostics.rs')], '回す輪', '命令を進め、装置を見る'],
       [[mc('profiler.rs'), mc('trace.rs'), mc('timeline.rs')], '記録', 'MyProfiler へ'],
     ];
-    const hr = k.col(k.inset({ x: host.x, y: host.y + 26, w: host.w, h: host.h - 26 }, 8), hs.length, 6);
-    hs.forEach(([ids, name, sub], i) => k.chip(hr[i], { at: ids, title: name, sub, layer: 'emu' }));
-    const bb = s ? k.at(0.77, 0.7, 0.21, 0.26) : k.at(0.6, 0.74, 0.37, 0.24);
-    k.room(bb, { at: P('machine', 'cpu.v（Verilog）'), title: 'cpu.v', sub: '同じ命令の CPU（Verilog）', layer: 'emu' });
+    k.text(scr2.x + 6, scr2.y + 13, '$ myemu', { cls: 'pcb-termhi' });
+    const lh = (scr2.h - 20) / host.length;
+    host.forEach(([ids, name, sub], i) => {
+      const r = { x: scr2.x + 3, y: scr2.y + 18 + i * lh, w: scr2.w - 6, h: lh - 2 };
+      k.text(r.x + 4, r.y + Math.min(lh * 0.5, 13), `▸ ${name}`, { cls: 'pcb-term', max: r.w - 8 });
+      if (lh > 26) k.text(r.x + 14, r.y + Math.min(lh * 0.5, 13) + 12, sub, { cls: 'pcb-term', max: r.w - 18 });
+      k.hit(r, { at: ids, title: name, sub, layer: 'emu', rx: 3 });
+    });
+    if (s) k.path(`M${B.x + B.w - 2},${B.y + B.h * 0.93} C${B.x + B.w + 20},${B.y + B.h * 0.93} ${Hh.x - 24},${lid.y + lid.h * 0.8} ${Hh.x + 4},${lid.y + lid.h + 6}`, 'pcb-cable');
+    // cpu.v: a second, smaller board with an FPGA
+    const Fp = R.fpga;
+    k.rect(Fp, 'pcb-board', 8);
+    const fs = Math.min(Fp.h * 0.56, Fp.w * 0.3), fr = { x: Fp.x + Fp.w * 0.08, y: Fp.y + (Fp.h - fs) / 2, w: fs, h: fs };
+    chip(fr, { n: 9, lines: [['FPGA', 'pcb-ink2']] });
+    k.text(fr.x + fr.w + 14, Fp.y + Fp.h / 2 - 2, 'cpu.v（Verilog）', { cls: 'pcb-silk' });
+    k.text(fr.x + fr.w + 14, Fp.y + Fp.h / 2 + 12, '同じ命令の別の CPU', { cls: 'pcb-silk2', max: Fp.x + Fp.w - fr.x - fr.w - 20 });
+    k.hit(Fp, { at: P('machine', 'cpu.v（Verilog）'), title: 'cpu.v', sub: '同じ命令の CPU（Verilog）', layer: 'emu', rx: 8 });
   },
 });
 
-// The SDK as a mailroom: markup becomes element calls, each call is packed into a 15-word request, posted
-// through one slot (r1 = 10, syscall) and answered by reply; events come back as postcards into a rack of handler
-// slots, and only bound values that changed are mailed again.
+// The SDK as a mailroom. The app's markup is a letter (Editor's real one); the compiler turns each tag into a call
+// to one of the element stamps on the rack; each stamp fills one envelope, a request of 15 named words, posted
+// through the one slot in the wall (OS_CALL, movi r1, 10). Events come back as cards sorted into a rack of handler
+// pigeonholes; the watch list sends a bound value again only when it changed; the app goes round its loop.
 SCENE(P('sdk'), {
-  lead: `SDK は郵便室。<Label> のような部品は要求 1 通（15 語）に詰められ、r1 = 10 の syscall 1 つの口から出ていく。返事とイベントは戻ってきて、${nf(F('sdk.handlers'))} の受け口の棚に仕分けられる。見張る値（${nf(F('sdk.bindings'))}）は変わった時だけ送り直す。`,
+  lead: `SDK は郵便室。アプリの書く部品（Editor の本物の画面）は判子の 1 つになり、判子 1 つで要求 1 通（${nf((F('os.request_names') || []).filter((x) => x !== 'REPLY_CHANNEL').length || 15)} 語）の封筒ができ、OS_CALL の口 1 つから出ていく。返事とイベントは戻ってきて ${nf(F('sdk.handlers'))} の受け棚に仕分けられ、見張る値（${nf(F('sdk.bindings'))}）は変わった時だけ送り直す。`,
   draw(k) {
     const sd = (...x) => idOf(P('sdk'), ...x);
-    k.caption('郵便室：部品は 15 語の封筒に、出口は syscall 1 つ');
+    k.css('sdk', `
+      .ml-letter { fill: var(--surface); stroke: var(--border-strong); }
+      .ml-ruled { stroke: color-mix(in srgb, var(--accent) 18%, transparent); stroke-width: 0.8; }
+      .ml-hand { font: 600 10.5px var(--font-mono); fill: var(--text); }
+      .ml-rack { fill: var(--wood); stroke: var(--wood-2); stroke-width: 1.2; }
+      .ml-shelf { fill: var(--wood-2); }
+      .ml-handle { fill: var(--wood-2); }
+      .ml-rubber { fill: color-mix(in srgb, var(--l-lib) 55%, var(--surface)); stroke: color-mix(in srgb, var(--l-lib) 70%, var(--text-3)); stroke-width: 0.8; }
+      .ml-stampname { font: 650 9.5px var(--font-sans); fill: var(--text); }
+      .ml-env { fill: var(--kraft); stroke: var(--kraft-2); stroke-width: 1.2; }
+      .ml-flap { fill: none; stroke: var(--kraft-2); stroke-width: 1.2; }
+      .ml-word { fill: var(--surface); stroke: var(--kraft-2); stroke-width: 0.9; stroke-dasharray: 2 2; }
+      .ml-wordname { font: 650 9px var(--font-mono); fill: var(--text); }
+      .ml-wordnum { font: 500 8.5px var(--font-sans); fill: var(--text-2); }
+      .ml-wall { fill: color-mix(in srgb, var(--text-3) 22%, var(--surface)); stroke: var(--border-strong); }
+      .ml-brick { stroke: color-mix(in srgb, var(--text-3) 40%, transparent); stroke-width: 0.7; }
+      .ml-slot { fill: var(--chip); }
+      .ml-plate { fill: var(--pin); stroke: color-mix(in srgb, var(--pin) 55%, black); }
+      .ml-code { font: 700 10.5px var(--font-mono); fill: var(--text); }
+      .ml-hole { fill: color-mix(in srgb, var(--wood) 18%, var(--surface)); stroke: var(--wood-2); stroke-width: 0.6; }
+      .ml-card { fill: var(--surface); stroke: var(--text-3); stroke-width: 0.6; }
+      .ml-clip { fill: var(--pin); stroke: color-mix(in srgb, var(--pin) 55%, black); }
+      .ml-note { font: 400 10px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
+      .ml-name { font: 650 12.5px var(--font-sans); fill: var(--text); }
+      .ml-loop { fill: none; stroke: var(--l-lib); stroke-width: 2.2; }
+      .ml-loophead { fill: var(--l-lib); }
+      .ml-node { fill: var(--surface); stroke: var(--l-lib); stroke-width: 1.4; }
+      .ml-route { fill: none; stroke: var(--text-2); stroke-width: 1.6; stroke-dasharray: 6 4; }
+      .ml-routehead { fill: var(--text-2); }
+    `);
+    Object.assign(FONTS, { 'ml-hand': `600 10.5px ${FONT_MONO}`, 'ml-stampname': `650 9.5px ${FONT_SANS}`, 'ml-wordname': `650 9px ${FONT_MONO}`, 'ml-code': `700 10.5px ${FONT_MONO}`, 'ml-note': `400 10px ${FONT_SANS}`, 'ml-name': `650 12.5px ${FONT_SANS}` });
+    k.caption('郵便室：部品は判子、判子 1 つで封筒 1 通、出口は OS_CALL の口ひとつ');
     const s = k.wide;
     const L = s
-      ? { tag: k.at(0.02, 0.12, 0.2, 0.36), elems: k.at(0.26, 0.12, 0.22, 0.36), env: k.at(0.52, 0.12, 0.22, 0.36), slot: k.at(0.78, 0.12, 0.2, 0.36),
-          rack: k.at(0.26, 0.56, 0.36, 0.4), loop: k.at(0.02, 0.56, 0.2, 0.4), side: k.at(0.66, 0.56, 0.32, 0.4) }
-      : { tag: k.at(0.03, 0.1, 0.46, 0.17), elems: k.at(0.51, 0.1, 0.46, 0.17), env: k.at(0.03, 0.3, 0.46, 0.17), slot: k.at(0.51, 0.3, 0.46, 0.17),
-          rack: k.at(0.03, 0.5, 0.94, 0.22), loop: k.at(0.03, 0.75, 0.46, 0.23), side: k.at(0.51, 0.75, 0.46, 0.23) };
-    // what the app writes
-    k.rect(L.tag, 'paper', 10);
-    k.text(L.tag.x + 10, L.tag.y + 18, 'アプリが書くもの', { cls: 'label' });
-    (F('sdk.example') || []).forEach((line, i) => k.text(L.tag.x + 10 + (i ? 10 : 0), L.tag.y + 40 + i * 16, line, { cls: 'mono', max: L.tag.w - 20 - (i ? 10 : 0) }));
-    k.text(L.tag.x + 10, L.tag.y + L.tag.h - 10, 'editor.dom.mln の画面（本物）', { cls: 'tiny', max: L.tag.w - 16 });
-    const elems = k.room(L.elems, { at: sd('elements.mln'), title: '部品', sub: '1 つ作るごとに要求 1 通' });
-    const env = k.room(L.env, { at: sd('runtime', 'runtime.unsafe.mln'), title: '封筒に詰める', sub: '要求 15 語・返事を待つ' });
-    const er = { x: L.env.x + 12, y: L.env.y + 64, w: L.env.w - 24, h: Math.min(40, L.env.h - 72) };
-    if (er.h > 10) for (let i = 0; i < 15; i++) k.rect({ x: er.x + (i % 5) * (er.w / 5) + 1, y: er.y + Math.floor(i / 5) * (er.h / 3) + 1, w: er.w / 5 - 2, h: er.h / 3 - 2 }, 'tint l-lib', 2);
-    const slot = k.room(L.slot, { at: [sd('runtime', 'transport.unsafe.mln')], title: '出口', sub: 'REQUEST。満杯なら待って出し直す' });
-    k.text(L.slot.x + 12, L.slot.y + L.slot.h - 14, 'movi r1, 10 ; syscall', { cls: 'mono', max: L.slot.w - 20 });
-    const rack = k.room(L.rack, { at: sd('runtime', 'runtime.unsafe.mln'), key: 'rack', title: '受け口の棚', sub: `イベントを ${nf(F('sdk.handlers'))} のハンドラへ仕分ける`, number: false });
-    const rr = { x: L.rack.x + 12, y: L.rack.y + 46, w: L.rack.w - 24, h: L.rack.h - 54 };
-    const nh = F('sdk.handlers') || 256, cols = 32;
-    if (rr.h > 20) for (let i = 0; i < nh; i++) k.rect({ x: rr.x + (i % cols) * (rr.w / cols) + 0.5, y: rr.y + Math.floor(i / cols) * (rr.h / (nh / cols)) + 0.5, w: rr.w / cols - 1, h: rr.h / (nh / cols) - 1 }, 'paper', 1);
-    const loop = k.room(L.loop, { at: [sd('app.unsafe.mln'), sd('annotations.unsafe.mln')], title: 'アプリの輪', sub: 'start → 表示 → 次のイベント → 変わった値だけ送る' });
-    const sideIds = [[sd('ui.mln'), 'ui', '色・キー・open'], [sd('runtime', 'allocator.unsafe.mln'), 'ヒープ', 'SBRK の上に'], [sd('terminal.unsafe.mln'), 'Terminal', 'sh を起こす']];
-    k.text(L.side.x, L.side.y + 12, 'ほかの部品', { cls: 'note' });
-    const sc = k.col({ x: L.side.x, y: L.side.y + 18, w: L.side.w, h: L.side.h - 18 }, sideIds.length, 6);
-    sideIds.forEach(([id, title, sub], i) => k.chip(sc[i], { at: id, title, sub }));
-    k.pipe(L.tag, elems, { from: 'r', to: 'l' });
-    if (s) k.text(L.tag.x + L.tag.w + 4, L.tag.y + L.tag.h + 16, 'コンパイラが部品の呼び出しに書き換える', { cls: 'tiny', max: L.elems.x + L.elems.w - L.tag.x - L.tag.w });
-    k.pipe(elems, env, { label: '詰める', from: 'r', to: 'l' });
-    k.pipe(env, slot, { label: '出す', from: s ? 'r' : 'r', to: 'l' });
-    k.pipe(slot, rack, { label: 'POLL：イベントのはがき', from: 'b', to: s ? 'r' : 't', kind: 'faint', labelAt: 0.4 });
-    k.pipe(rack, loop, { label: 'ハンドラを呼ぶ', from: 'l', to: s ? 'r' : 't', kind: 'faint' });
-    if (s) k.pipe(slot, [W - 6, L.slot.y - 6], { kind: 'flow', straight: true, label: 'OS_CALL → MyOS の受付', anchor: 'end', dx: -6, dy: -4 });
+      ? { letter: k.at(0.015, 0.1, 0.19, 0.38), rack: k.at(0.225, 0.1, 0.25, 0.38), env: k.at(0.5, 0.1, 0.32, 0.38), wall: k.at(0.845, 0.085, 0.14, 0.41),
+          loop: k.at(0.015, 0.56, 0.2, 0.41), holes: k.at(0.24, 0.56, 0.4, 0.41), watch: k.at(0.665, 0.56, 0.15, 0.41), side: k.at(0.835, 0.56, 0.15, 0.41) }
+      : { letter: k.at(0.03, 0.09, 0.45, 0.2), rack: k.at(0.52, 0.09, 0.45, 0.2), env: k.at(0.03, 0.315, 0.66, 0.17), wall: k.at(0.72, 0.305, 0.25, 0.18),
+          loop: k.at(0.03, 0.51, 0.45, 0.2), holes: k.at(0.52, 0.51, 0.45, 0.2), watch: k.at(0.03, 0.735, 0.45, 0.25), side: k.at(0.52, 0.735, 0.45, 0.25) };
+    const arrow = (d, end, dir, label, at) => {
+      k.path(d, 'ml-route');
+      const [x, y] = end, [dx, dy] = dir;
+      k.path(`M${x},${y} L${x - dx * 8 - dy * 4},${y - dy * 8 + dx * 4} L${x - dx * 8 + dy * 4},${y - dy * 8 - dx * 4} Z`, 'ml-routehead');
+      if (label && at) k.text(at[0], at[1], label, { cls: 'plabel', anchor: 'middle' });
+    };
+
+    // --- the letter: what the app writes (Editor's real view)
+    const Lt = L.letter;
+    k.path(`M${Lt.x},${Lt.y} H${Lt.x + Lt.w - 16} L${Lt.x + Lt.w},${Lt.y + 16} V${Lt.y + Lt.h} H${Lt.x} Z`, 'ml-letter');
+    k.path(`M${Lt.x + Lt.w - 16},${Lt.y} V${Lt.y + 16} H${Lt.x + Lt.w}`, 'ml-letter');
+    k.text(Lt.x + 10, Lt.y + 18, 'アプリが書く手紙', { cls: 'ml-name', max: Lt.w - 30 });
+    const ex = F('sdk.example') || [];
+    const lh = 15;
+    for (let y = Lt.y + 36; y < Lt.y + Lt.h - 20; y += lh) k.line(Lt.x + 8, y + 4, Lt.x + Lt.w - 8, y + 4, 'ml-ruled');
+    ex.forEach((line, i) => { if (Lt.y + 36 + i * lh * 2 < Lt.y + Lt.h - 26) k.lines(Lt.x + 10 + (i ? 8 : 0), Lt.y + 36 + i * lh * 2, line, Lt.w - 20 - (i ? 8 : 0), { cls: 'ml-hand', n: 2, lh }); });
+    k.text(Lt.x + 10, Lt.y + Lt.h - 8, 'editor.dom.mln（本物）', { cls: 'ml-note', max: Lt.w - 16 });
+
+    // --- the rack of element stamps
+    const Rk = L.rack;
+    const elems = k.kids(sd('elements.mln')).filter((n) => n.kind === 'fn' && /^[A-Z][A-Za-z]*$/.test(n.name)).map((n) => n.name);
+    k.rect(Rk, 'ml-rack', 6);
+    k.text(Rk.x + 10, Rk.y + 18, `部品の判子 ${elems.length}`, { cls: 'ml-name' });
+    const per = s ? 5 : 3, rows = Math.ceil(elems.length / per);
+    const area = { x: Rk.x + 8, y: Rk.y + 28, w: Rk.w - 16, h: Rk.h - 34 };
+    const cw = area.w / per, ch = area.h / rows;
+    for (let r = 0; r < rows; r++) k.rect({ x: area.x - 2, y: area.y + (r + 1) * ch - 4, w: area.w + 4, h: 4 }, 'ml-shelf', 1);
+    elems.forEach((nm, i) => {
+      const x = area.x + (i % per) * cw, y = area.y + Math.floor(i / per) * ch;
+      const hw = cw * 0.3, hh = ch > 34 ? ch * 0.3 : 0;
+      if (hh) k.rect({ x: x + cw / 2 - hw / 2, y: y + 2, w: hw, h: hh }, 'ml-handle', hw / 2);
+      const body = { x: x + 3, y: y + 2 + hh, w: cw - 6, h: ch - hh - (hh ? 8 : 3) };
+      k.rect(body, 'ml-rubber', 2);
+      if (body.h > 10) k.text(body.x + body.w / 2, body.y + body.h / 2 + 3.5, nm, { cls: 'ml-stampname', anchor: 'middle', max: body.w - 2 });
+    });
+    k.hit(Rk, { at: sd('elements.mln'), title: '部品', sub: `${elems.length} の部品。1 つ作るごとに要求 1 通`, rx: 6 });
+
+    // --- the envelope: one request, its words by name
+    const Ev = L.env;
+    const words = (F('os.request_names') || []).filter((x) => x !== 'REPLY_CHANNEL');
+    k.rect(Ev, 'ml-env', 4);
+    k.path(`M${Ev.x},${Ev.y} L${Ev.x + Ev.w / 2},${Ev.y + Ev.h * 0.3} L${Ev.x + Ev.w},${Ev.y}`, 'ml-flap');
+    k.text(Ev.x + 10, Ev.y + Ev.h * 0.3 + 4, `要求 1 通 = ${words.length} 語`, { cls: 'ml-name', max: Ev.w * 0.45 });
+    const wa = { x: Ev.x + 10, y: Ev.y + Ev.h * 0.36, w: Ev.w - 20, h: Ev.h * 0.6 };
+    const wper = 5, wrows = Math.ceil(words.length / wper), ww = wa.w / wper, wh = wa.h / wrows;
+    words.forEach((nm, i) => {
+      const r = { x: wa.x + (i % wper) * ww + 2, y: wa.y + Math.floor(i / wper) * wh + 2, w: ww - 4, h: wh - 4 };
+      k.rect(r, 'ml-word', 2);
+      if (r.h > 26) k.text(r.x + 4, r.y + 10, String(i), { cls: 'ml-wordnum' });
+      k.text(r.x + r.w / 2, r.y + r.h / 2 + (r.h > 26 ? 6 : 4), nm, { cls: 'ml-wordname', anchor: 'middle', max: r.w - 4 });
+    });
+    k.hit(Ev, { at: sd('runtime', 'runtime.unsafe.mln'), title: '封筒に詰める', sub: `要求 ${words.length} 語・返事を待つ`, key: 'envelope', rx: 4 });
+
+    // --- the slot in the wall: the one way out
+    const Wl = L.wall;
+    k.rect(Wl, 'ml-wall', 4);
+    for (let y = Wl.y + 12; y < Wl.y + Wl.h; y += 12) { k.line(Wl.x, y, Wl.x + Wl.w, y, 'ml-brick'); const off = ((y - Wl.y) / 12) % 2 ? 0 : 14; for (let x = Wl.x + off; x < Wl.x + Wl.w; x += 28) k.line(x, y - 12, x, y, 'ml-brick'); }
+    const plate = { x: Wl.x + 10, y: Wl.y + Wl.h * 0.3, w: Wl.w - 20, h: Math.min(64, Wl.h * 0.36) };
+    k.rect(plate, 'ml-plate', 5);
+    k.rect({ x: plate.x + 10, y: plate.y + plate.h * 0.38, w: plate.w - 20, h: Math.max(4, plate.h * 0.16) }, 'ml-slot', 2);
+    k.text(plate.x + plate.w / 2, plate.y + 14, 'OS_CALL', { cls: 'ml-code', anchor: 'middle' });
+    k.text(plate.x + plate.w / 2, plate.y + plate.h - 8, 'movi r1, 10', { cls: 'ml-code', anchor: 'middle', max: plate.w - 6 });
+    k.lines(Wl.x + Wl.w / 2, plate.y + plate.h + 18, 'REQUEST を出し、REPLY を待つ。満杯なら待って出し直す', Wl.w - 12, { cls: 'ml-note', anchor: 'middle', n: s ? 3 : 2, lh: 12 });
+    k.hit(Wl, { at: sd('runtime', 'transport.unsafe.mln'), title: '出口', sub: 'REQUEST。満杯なら待って出し直す', rx: 4 });
+
+    // --- the pigeonholes: one per handler
+    const Hl = L.holes, nh = F('sdk.handlers') || 256;
+    k.rect(Hl, 'ml-rack', 6);
+    k.text(Hl.x + 10, Hl.y + 18, `受け棚：イベントを ${nf(nh)} のハンドラへ`, { cls: 'ml-name', max: Hl.w - 20 });
+    const ga = { x: Hl.x + 8, y: Hl.y + 26, w: Hl.w - 16, h: Hl.h - 32 };
+    const gcols = 32, grows = Math.ceil(nh / gcols), gw = ga.w / gcols, gh = ga.h / grows;
+    for (let i = 0; i < nh; i++) k.rect({ x: ga.x + (i % gcols) * gw + 0.5, y: ga.y + Math.floor(i / gcols) * gh + 0.5, w: gw - 1, h: gh - 1 }, 'ml-hole', 0.8);
+    k.hit(Hl, { at: sd('runtime', 'runtime.unsafe.mln'), title: '受け棚', sub: `イベントを ${nf(nh)} のハンドラへ仕分ける`, key: 'rack', rx: 6 });
+
+    // --- the app's loop
+    const Lp = L.loop, lc = [Lp.x + Lp.w / 2, Lp.y + Lp.h / 2 + 8], lr = Math.min(Lp.w * 0.62, Lp.h - 40) * 0.38;
+    k.text(Lp.x, Lp.y + 12, 'アプリの輪', { cls: 'ml-name' });
+    const steps = ['start', '表示', '次のイベント', '変わった値だけ送る'];
+    k.circle(lc[0], lc[1], lr, 'ml-loop');
+    steps.forEach((st, i) => {
+      const a = -Math.PI / 2 + (i / steps.length) * Math.PI * 2, x = lc[0] + Math.cos(a) * lr, y = lc[1] + Math.sin(a) * lr;
+      // an arrowhead halfway to the next step, along the circle (clockwise)
+      const ah = a + Math.PI / steps.length, P0 = [lc[0] + Math.cos(ah) * lr, lc[1] + Math.sin(ah) * lr], tg = [-Math.sin(ah), Math.cos(ah)], nr = [Math.cos(ah), Math.sin(ah)];
+      k.path(`M${P0[0] + tg[0] * 6},${P0[1] + tg[1] * 6} L${P0[0] - tg[0] * 4 + nr[0] * 4.5},${P0[1] - tg[1] * 4 + nr[1] * 4.5} L${P0[0] - tg[0] * 4 - nr[0] * 4.5},${P0[1] - tg[1] * 4 - nr[1] * 4.5} Z`, 'ml-loophead');
+      k.circle(x, y, 5, 'ml-node');
+      const right = Math.cos(a) > 0.3, left = Math.cos(a) < -0.3;
+      const room = right ? Lp.x + Lp.w - x - 10 : left ? x - Lp.x - 10 : Lp.w * 0.8;
+      k.lines(x + (right ? 9 : left ? -9 : 0), y + (Math.sin(a) < -0.5 ? -9 : Math.sin(a) > 0.5 ? 17 : -2), st, room, { cls: 'ml-note', anchor: right ? 'start' : left ? 'end' : 'middle', n: 2, lh: 12 });
+    });
+    k.hit(Lp, { at: [sd('app.unsafe.mln'), sd('annotations.unsafe.mln')], title: 'アプリの輪', sub: 'start → 表示 → 次のイベント → 変わった値だけ送る', rx: 6 });
+
+    // --- the watch list: the bound values
+    const Wt = L.watch, nb = F('sdk.bindings') || 32;
+    const board = { x: Wt.x, y: Wt.y + 10, w: Wt.w, h: Wt.h - 10 };
+    k.rect(board, 'ml-rack', 6);
+    const sheet = k.inset(board, 8, 10);
+    k.rect(sheet, 'ml-letter', 2);
+    k.rect({ x: board.x + board.w / 2 - 22, y: board.y - 4, w: 44, h: 14 }, 'ml-clip', 3);
+    k.text(sheet.x + 8, sheet.y + 18, `見張る値 ${nf(nb)}`, { cls: 'ml-name', max: sheet.w - 12 });
+    k.lines(sheet.x + 8, sheet.y + 34, '前に送った値と比べ、変わったものだけ送り直す', sheet.w - 14, { cls: 'ml-note', n: 3, lh: 12 });
+    const ly0 = sheet.y + 76;
+    for (let y = ly0; y < sheet.y + sheet.h - 6; y += 12) { k.rect({ x: sheet.x + 8, y: y - 7, w: 7, h: 7 }, 'ml-word', 1); k.line(sheet.x + 20, y - 3, sheet.x + sheet.w - 10, y - 3, 'ml-ruled'); }
+    k.hit(board, { at: sd('runtime', 'runtime.unsafe.mln'), title: '見張る値', sub: `${nf(nb)} まで。変わった時だけ送り直す`, key: 'watch', rx: 6 });
+
+    // --- the other parts
+    const Sd = L.side;
+    k.text(Sd.x, Sd.y + 12, 'ほかの部品', { cls: 'ml-name' });
+    const others = [[sd('ui.mln'), 'ui', '色・キー・open'], [sd('runtime', 'allocator.unsafe.mln'), 'ヒープ', 'SBRK の上に'], [sd('terminal.unsafe.mln'), 'Terminal', 'sh を起こす']];
+    const oc = k.col({ x: Sd.x, y: Sd.y + 20, w: Sd.w, h: Sd.h - 20 }, others.length, 6);
+    others.forEach(([id, name, sub], i) => {
+      const r = oc[i];
+      k.path(`M${r.x},${r.y} H${r.x + r.w - 10} L${r.x + r.w},${r.y + 10} V${r.y + r.h} H${r.x} Z`, 'ml-letter');
+      k.text(r.x + 8, r.y + Math.min(17, r.h / 2 + 4), name, { cls: 'ml-name', max: r.w - 16 });
+      if (r.h > 32) k.text(r.x + 8, r.y + 31, sub, { cls: 'ml-note', max: r.w - 12 });
+      k.hit(r, { at: id, title: name, sub, rx: 3 });
+    });
+
+    // --- the routes between them
+    if (s) {
+      arrow(`M${Lt.x + Lt.w + 2},${Lt.y + Lt.h * 0.5} H${Rk.x - 4}`, [Rk.x - 2, Lt.y + Lt.h * 0.5], [1, 0]);
+      k.lines((Lt.x + Lt.w + Rk.x) / 2, Lt.y + Lt.h * 0.5 + 16, 'タグは判子に', 30, { cls: 'ml-note', anchor: 'middle', n: 2, lh: 11 });
+      arrow(`M${Rk.x + Rk.w + 2},${Rk.y + Rk.h * 0.6} H${Ev.x - 4}`, [Ev.x - 2, Rk.y + Rk.h * 0.6], [1, 0], '1 通', [(Rk.x + Rk.w + Ev.x) / 2, Rk.y + Rk.h * 0.6 - 7]);
+      arrow(`M${Ev.x + Ev.w + 2},${Ev.y + Ev.h * 0.6} H${Wl.x - 4}`, [Wl.x - 2, Ev.y + Ev.h * 0.6], [1, 0], '出す', [(Ev.x + Ev.w + Wl.x) / 2, Ev.y + Ev.h * 0.6 - 7]);
+      const out = [Wl.x + Wl.w / 2, Wl.y + Wl.h + 2];
+      const into = [Hl.x + Hl.w - 40, Hl.y - 3];
+      arrow(`M${out[0]},${out[1]} C${out[0]},${into[1] - 34} ${into[0]},${into[1] - 40} ${into[0]},${into[1]}`, into, [0, 1], 'POLL：イベントと返事', [(out[0] + into[0]) / 2, into[1] - 30]);
+      arrow(`M${Hl.x - 2},${Hl.y + Hl.h * 0.5} H${Lp.x + Lp.w + 4}`, [Lp.x + Lp.w + 2, Hl.y + Hl.h * 0.5], [-1, 0], 'ハンドラ', [(Hl.x + Lp.x + Lp.w) / 2, Hl.y + Hl.h * 0.5 - 7]);
+      k.text(Wl.x + Wl.w / 2, Wl.y - 2, '→ MyOS の受付', { cls: 'ml-note', anchor: 'middle' });
+    }
   },
 });
 
-// MyLangCompiler: a conveyor. One source goes past the stations in a fixed order: cut into tokens, pressed into
-// a tree, flattened by ten rewrites, checked, printed as assembly; imports come off a shelf, read once.
+// MyLangCompiler as an X-ray of one line. On the left, the real main of count.mln; pick a line and watch it go down
+// the line of stations: the characters the driver reads, the tokens the lexer cuts, the tree the parser builds, the
+// ten rewrites in the order the front end runs them, the checker, and the assembly the code generator prints, with
+// the words myas makes of it. Everything shown for the line is from the compiler page's recorded compile.
 SCENE(P('mlc'), {
-  lead: `mlc は流れ作業。ソースは字句（${nf(F('mlc.tokens'))} 種類のトークン）、構文（${nf(F('mlc.ast'))} 種類の節の木）、10 段の書き換え、検査（${nf(F('mlc.diagnostics'))} 種類の誤り）を通り、アセンブリとして打ち出される。import した先は棚から 1 度だけ読む。`,
+  lead: `mlc は流れ作業。左の count.mln（本物）の行を押すと、その行が字句（${nf(F('mlc.tokens'))} 種類のトークン）・構文（${nf(F('mlc.ast'))} 種類の節）・${nf((F('mlc.passes') || []).length || 10)} 段の書き換え・検査・印字を通って、どう変わるかが見える。どれも記録した本物のコンパイル。`,
   draw(k) {
     const m = (...x) => idOf(P('mlc'), ...x), fe = (...x) => m('frontend', ...x), inc = (x) => m('inc/mylang', x);
-    k.caption('流れ作業：字句 → 構文 → 書き換え → 検査 → 印字');
+    k.css('mlc', `
+      .xr-src { fill: var(--term); }
+      .xr-srcline { font: 600 11px var(--font-mono); fill: var(--term-ink); }
+      .xr-srcno { font: 500 10px var(--font-mono); fill: color-mix(in srgb, var(--term-ink) 45%, transparent); }
+      .xr-srcon { fill: color-mix(in srgb, var(--accent) 30%, var(--term)); }
+      .xr-title { font: 650 12.5px var(--font-sans); fill: var(--text); }
+      .xr-note { font: 400 10.5px var(--font-sans); fill: var(--text-2); }
+      .xr-station { fill: color-mix(in srgb, var(--g-make) 20%, var(--surface)); stroke: var(--text-2); stroke-width: 1.2; }
+      .xr-plate { fill: var(--text); }
+      .xr-platetext { font: 700 12px var(--font-sans); fill: var(--surface); letter-spacing: 0.08em; }
+      .xr-window { fill: var(--surface); stroke: var(--border-strong); }
+      .xr-belt { fill: color-mix(in srgb, var(--text-3) 25%, var(--surface)); stroke: var(--text-3); }
+      .xr-roller { fill: var(--surface); stroke: var(--text-3); stroke-width: 1; }
+      .xr-tok { fill: color-mix(in srgb, var(--g-make) 18%, var(--surface)); stroke: color-mix(in srgb, var(--g-make) 60%, var(--text-3)); stroke-width: 0.9; }
+      .xr-tokv { font: 700 12px var(--font-mono); fill: var(--text); }
+      .xr-tokk { font: 500 8.5px var(--font-mono); fill: var(--text-2); }
+      .xr-tree { stroke: var(--text-3); stroke-width: 1; fill: none; }
+      .xr-node { font: 600 11px var(--font-mono); fill: var(--text); }
+      .xr-dot { fill: var(--g-make); }
+      .xr-pass { fill: color-mix(in srgb, var(--g-make) 30%, var(--surface)); stroke: var(--text-3); stroke-width: 0.8; }
+      .xr-passtext { font: 600 9.5px var(--font-sans); fill: var(--text); }
+      .xr-stamp { fill: none; stroke: var(--l-emu); stroke-width: 2.2; }
+      .xr-stamptext { font: 800 14px var(--font-sans); fill: var(--l-emu); }
+      .xr-asm { font: 600 11px var(--font-mono); fill: var(--text); }
+      .xr-hex { font: 500 10.5px var(--font-mono); fill: var(--text-2); }
+      .xr-addr { font: 500 9.5px var(--font-mono); fill: var(--text-3); }
+      .xr-arrow { fill: none; stroke: var(--text-2); stroke-width: 1.4; }
+      .xr-arrowhead { fill: var(--text-2); }
+      .xr-ctl > rect { fill: var(--surface); stroke: var(--border-strong); }
+      .xr-ctltext { font: 700 13px var(--font-sans); fill: var(--text); }
+      .xr-chars { font: 600 12px var(--font-mono); fill: var(--text); }
+      .xr-col { font: 500 8.5px var(--font-mono); fill: var(--text-3); }
+    `);
+    Object.assign(FONTS, { 'xr-srcline': `600 11px ${FONT_MONO}`, 'xr-title': `650 12.5px ${FONT_SANS}`, 'xr-note': `400 10.5px ${FONT_SANS}`, 'xr-tokv': `700 12px ${FONT_MONO}`, 'xr-tokk': `500 8.5px ${FONT_MONO}`,
+      'xr-node': `600 11px ${FONT_MONO}`, 'xr-passtext': `600 9.5px ${FONT_SANS}`, 'xr-asm': `600 11px ${FONT_MONO}`, 'xr-hex': `500 10.5px ${FONT_MONO}`, 'xr-chars': `600 12px ${FONT_MONO}` });
+    k.caption('1 行の透視図：行を選ぶと、工程ごとの本物の姿');
+    const s = k.wide;
+    const comp = k.extras.compile;
+    const lines = (comp && comp.lines) || [];
+    if (k.state.line == null) k.state.line = 10;
+    const cur = lines.find((l) => l.line === k.state.line) || lines[0] || { line: 0, text: '', tokens: [], tree: [], masm: [], words: [] };
+    const set = (n) => { k.state.line = n; k.redraw(); };
     const lowerRe = /^parser_(instantiate|import_generics|lower.*|trait_lower|payload_.*|method_resolve|borrow_.*|rewrite.*|check)\.c$/;
     const parserFiles = k.kids(fe('parser')).map((f) => f.id);
     const lowering = parserFiles.filter((id) => lowerRe.test(byId.get(id).name)), parsing = parserFiles.filter((id) => !lowerRe.test(byId.get(id).name));
-    const s = k.wide;
-    const belt = s ? k.at(0.02, 0.34, 0.96, 0.32) : k.at(0.03, 0.22, 0.94, 0.5);
-    const st = s ? k.row(belt, 6, 22, [0.9, 1, 1.1, 1.6, 1.1, 1.1]) : k.col(belt, 6, 8);
-    if (s) k.rect({ x: belt.x, y: belt.y + belt.h + 6, w: belt.w, h: 10 }, 'bus', 5);
+    const L = s
+      ? { src: k.at(0.015, 0.09, 0.27, 0.66), extra: k.at(0.015, 0.775, 0.27, 0.2), pipe: k.at(0.305, 0.085, 0.68, 0.895) }
+      : { src: k.at(0.03, 0.085, 0.94, 0.17), extra: null, pipe: k.at(0.03, 0.27, 0.94, 0.715) };
+
+    // --- the source, its lines pressable
+    const Sr = L.src;
+    k.rect(Sr, 'xr-src', 8);
+    k.text(Sr.x + 10, Sr.y + 16, `${(comp && comp.source || '').split('/').pop()} の main（本物）`, { cls: 'xr-srcno', max: Sr.w - 20 });
+    const shown = s ? lines : (() => { const i = Math.max(0, lines.indexOf(cur)); const a = Math.max(0, Math.min(lines.length - 5, i - 2)); return lines.slice(a, a + 5); })();
+    const la = { x: Sr.x + 6, y: Sr.y + 24, w: Sr.w - 12 - (s ? 0 : 40), h: Sr.h - 30 - (s ? 30 : 0) };
+    const lh = Math.min(s ? 22 : 18, la.h / Math.max(1, shown.length));
+    shown.forEach((l, i) => {
+      const r = { x: la.x, y: la.y + i * lh, w: la.w, h: lh - 1 };
+      const on = l.line === cur.line;
+      if (on) k.rect(r, 'xr-srcon', 3);
+      k.text(r.x + 6, r.y + lh * 0.68, String(l.line).padStart(2, ' '), { cls: 'xr-srcno' });
+      k.text(r.x + 30, r.y + lh * 0.68, l.text.replace(/^ {4}/, '') || ' ', { cls: 'xr-srcline', max: r.w - 34 });
+      k.press(r, { on, onPress: () => set(l.line), aria: `${l.line} 行目：${l.text.trim()}` });
+    });
+    // step buttons
+    const idx = lines.indexOf(cur);
+    const btn = (r, label, n) => { const g2 = k.press(r, { onPress: () => n != null && set(n), aria: label === '‹' ? '前の行' : '次の行', rx: r.h / 2 }); g2.classList.add('xr-ctl'); k.text(r.x + r.w / 2, r.y + r.h / 2 + 4.5, label, { cls: 'xr-ctltext', anchor: 'middle' }); };
+    const bw = 34, bh = 22;
+    if (s) { btn({ x: Sr.x + Sr.w - 2 * bw - 14, y: Sr.y + Sr.h - bh - 6, w: bw, h: bh }, '‹', lines[Math.max(0, idx - 1)] && lines[Math.max(0, idx - 1)].line); btn({ x: Sr.x + Sr.w - bw - 8, y: Sr.y + Sr.h - bh - 6, w: bw, h: bh }, '›', lines[Math.min(lines.length - 1, idx + 1)] && lines[Math.min(lines.length - 1, idx + 1)].line); }
+    else { btn({ x: Sr.x + Sr.w - bw - 4, y: Sr.y + 22, w: bw, h: bh }, '‹', lines[Math.max(0, idx - 1)] && lines[Math.max(0, idx - 1)].line); btn({ x: Sr.x + Sr.w - bw - 4, y: Sr.y + 22 + bh + 6, w: bw, h: bh }, '›', lines[Math.min(lines.length - 1, idx + 1)] && lines[Math.min(lines.length - 1, idx + 1)].line); }
+    if (s) k.text(Sr.x + 10, Sr.y + Sr.h - 12, '行を押すか ‹ › で選ぶ', { cls: 'xr-srcno' });
+
+    // --- the stations, top to bottom, each with what the line looks like there
+    const P0 = L.pipe;
+    const names = { check_borrow_positions: '借用の位置', instantiate_generics: '総称', lower_annotations: '注釈', lower_dom_block: 'DOM', lower_fun_literals_block: 'クロージャ',
+      resolve_method_calls: 'メソッド', rewrite_node: '名前', fill_default_arguments: '既定の引数', lower_payload_call_arguments: 'ペイロード', lower_borrow_places: '借用の置き場' };
+    const passes = (F('mlc.passes') || []).map((f) => names[f] || f);
     const stations = [
-      k.room(st[0], { at: [m('driver'), m('support'), m('type'), inc('driver'), inc('support'), inc('type')], title: '入口', sub: '--check と --serve' }),
-      k.room(st[1], { at: [fe('lexer'), fe('model')], title: '字句', sub: `${nf(F('mlc.tokens'))} 種類のトークンに` }),
-      k.room(st[2], { at: [...parsing, m('ast'), inc('ast'), inc('frontend')], title: '構文', sub: `${nf(F('mlc.ast'))} 種類の節の木に`, key: 'parse' }),
-      k.room(st[3], { at: [fe('pipeline'), ...lowering], title: '書き換え', sub: '10 段で木を平らに', key: 'lower' }),
-      k.room(st[4], { at: [m('semantic'), inc('semantic')], title: '検査', sub: `型と借用（${nf(F('mlc.diagnostics'))} 種の誤り）` }),
-      k.room(st[5], { at: [m('backend/codegen'), inc('backend')], title: '印字', sub: '.masm を打つ' }),
+      ['入口', [m('driver'), m('support'), m('type'), inc('driver'), inc('support'), inc('type')], 'driver が 1 行を読む', 'src'],
+      ['字句', [fe('lexer'), fe('model')], `トークン（${nf(F('mlc.tokens'))} 種類）`, 'tok'],
+      ['構文', [...parsing, m('ast'), inc('ast'), inc('frontend')], `節の木（${nf(F('mlc.ast'))} 種類）`, 'tree'],
+      ['書き換え', [fe('pipeline'), ...lowering], `${passes.length} 段を順に`, 'pass'],
+      ['検査', [m('semantic'), inc('semantic')], `型と借用（${nf(F('mlc.diagnostics'))} 種の誤り）`, 'check'],
+      ['印字', [m('backend/codegen'), inc('backend')], '.masm を打ち、myas が語に', 'asm'],
     ];
-    // what each station leaves on the belt: a row of tokens, a tree, a flat tree, a stamp, lines of assembly
-    const glyph = (r, i) => {
-      const g = { x: r.x + 12, y: r.y + 68, w: r.w - 24, h: r.h - 76 };
-      if (g.h < 24 || i === 3) return;
-      const cx = g.x + g.w / 2, cy = g.y + g.h / 2;
-      if (i === 0) { k.rect({ x: cx - 26, y: cy - 14, w: 52, h: 28 }, 'paper', 4); k.text(cx, cy + 4, 'mlc', { cls: 'mono', anchor: 'middle' }); }
-      if (i === 1) for (let j = 0; j < 5; j++) k.rect({ x: g.x + j * (g.w / 5) + 2, y: cy - 8, w: g.w / 5 - 4, h: 16 }, 'tint g-make', 3);
-      if (i === 2) { const pts = [[cx, cy - 18], [cx - 22, cy], [cx + 22, cy], [cx - 32, cy + 18], [cx - 12, cy + 18], [cx + 22, cy + 18]]; [[0, 1], [0, 2], [1, 3], [1, 4], [2, 5]].forEach(([a, b]) => k.line(pts[a][0], pts[a][1], pts[b][0], pts[b][1], 'wire')); pts.forEach(([x, y]) => k.circle(x, y, 4, 'solid g-make')); }
-      if (i === 4) { k.circle(cx, cy, 16, 'ghost'); k.text(cx, cy + 5, '可', { cls: 'title', anchor: 'middle' }); }
-      if (i === 5) ['push lr', 'push bp', 'mov bp, sp'].forEach((l, j) => k.text(g.x + 4, g.y + 14 + j * 15, l, { cls: 'mono', max: g.w - 6 }));
-    };
-    st.forEach((r, i) => glyph(r, i));
-    const rolls = ['借用の位置', '総称', '注釈', 'DOM', 'クロージャ', 'メソッド', '名前', '既定の引数', 'ペイロード', '借用の置き場'];
-    const rr = { x: st[3].x + 10, y: st[3].y + 70, w: st[3].w - 20, h: st[3].h - 78 };
-    if (rr.h > 30) {
-      const cols = s ? 2 : 5, rows = Math.ceil(rolls.length / cols), cw = rr.w / cols, ch = Math.min(18, rr.h / rows - 2);
-      rolls.forEach((r, i) => {
-        const x = rr.x + (i % cols) * cw, y = rr.y + Math.floor(i / cols) * (ch + 2);
-        k.circle(x + 7, y + ch / 2, Math.min(6, ch / 2 - 1), 'solid g-make');
-        k.text(x + 16, y + ch / 2 + 4, `${i + 1} ${r}`, { cls: 'tiny', max: cw - 18 });
+    const weights = s ? [0.8, 1, 1.25, 0.9, 0.75, 1.5] : [0.75, 1, 1.15, 0.95, 0.7, 1.45];
+    const rows = k.col(P0, stations.length, s ? 10 : 6, weights);
+    const sw = s ? 128 : 84;
+    // the belt runs down the left of the stations
+    const belt = { x: P0.x + sw / 2 - 9, y: P0.y, w: 18, h: P0.h };
+    k.rect(belt, 'xr-belt', 9);
+    for (let y = P0.y + 12; y < P0.y + P0.h - 6; y += 22) k.circle(belt.x + 9, y, 5, 'xr-roller');
+    stations.forEach(([name, ids, sub, kind], i) => {
+      const r = rows[i];
+      const st = { x: r.x, y: r.y, w: sw, h: r.h };
+      k.rect(st, 'xr-station', 6);
+      k.rect({ x: st.x + 8, y: st.y + 8, w: st.w - 16, h: 22 }, 'xr-plate', 3);
+      k.text(st.x + st.w / 2, st.y + 23, name, { cls: 'xr-platetext', anchor: 'middle', max: st.w - 20 });
+      if (st.h > 52) k.lines(st.x + 8, st.y + 46, sub, st.w - 14, { cls: 'xr-note', n: st.h > 74 ? 2 : 1, lh: 13 });
+      k.hit(st, { at: ids, title: name, sub, key: `st-${kind}`, rx: 6 });
+      const wnd = { x: r.x + sw + 14, y: r.y, w: r.w - sw - 14, h: r.h };
+      k.rect(wnd, 'xr-window', 6);
+      k.path(`M${st.x + st.w},${st.y + st.h / 2} H${wnd.x}`, 'xr-arrow');
+      const pad = 10, inner = k.inset(wnd, pad, 8);
+      if (kind === 'src') {
+        // the characters, with their columns
+        const text = cur.text, cw = Math.min(11, inner.w / Math.max(1, text.length));
+        [...text].forEach((ch, j) => { k.text(inner.x + j * cw + cw / 2, inner.y + inner.h / 2 + 2, ch === ' ' ? '·' : ch, { cls: 'xr-chars', anchor: 'middle' }); if (j % 4 === 0 && inner.h > 34) k.text(inner.x + j * cw + cw / 2, inner.y + inner.h / 2 + 16, String(j), { cls: 'xr-col', anchor: 'middle' }); });
+        k.text(inner.x, inner.y + 8, `${cur.line} 行目・${text.length} 文字`, { cls: 'xr-addr' });
+      } else if (kind === 'tok') {
+        let x = inner.x;
+        const th = Math.min(36, inner.h - 4), ty = inner.y + (inner.h - th) / 2;
+        for (const [kk, v] of cur.tokens) {
+          const w = Math.max(k.textWidth(v, 'xr-tokv') + 14, Math.min(k.textWidth(kk, 'xr-tokk') + 8, 96));
+          if (x + w > inner.x + inner.w) { k.text(x, ty + th / 2 + 4, '…', { cls: 'xr-tokv' }); break; }
+          k.rect({ x, y: ty, w, h: th }, 'xr-tok', 4);
+          k.text(x + w / 2, ty + th * 0.48, v, { cls: 'xr-tokv', anchor: 'middle', max: w - 6 });
+          if (th > 26) k.text(x + w / 2, ty + th - 5, kk, { cls: 'xr-tokk', anchor: 'middle', max: w - 4 });
+          x += w + 5;
+        }
+        if (!cur.tokens.length) k.text(inner.x, inner.y + 14, '（トークンなし）', { cls: 'xr-note' });
+      } else if (kind === 'tree') {
+        const tl = cur.tree, rh = Math.min(15, inner.h / Math.max(1, tl.length));
+        const cols = s && tl.length * 15 > inner.h ? 2 : 1, perCol = Math.ceil(tl.length / cols);
+        tl.forEach(([dd, text], j) => {
+          const col = Math.floor(j / perCol), x = inner.x + col * (inner.w / cols) + dd * 14, y = inner.y + (j % perCol) * rh + rh * 0.75;
+          if (y > inner.y + inner.h + 2) return;
+          k.circle(x + 3, y - 4, 2.5, 'xr-dot');
+          if (dd) k.path(`M${x - 11},${y - 4 - rh * 0.6} V${y - 4} H${x}`, 'xr-tree');
+          k.text(x + 10, y, text, { cls: 'xr-node', max: inner.w / cols - dd * 14 - 14 });
+        });
+      } else if (kind === 'pass') {
+        const per = 5, pr = Math.ceil(passes.length / per), pw = inner.w / per, ph = Math.min(28, inner.h / pr - 4);
+        passes.forEach((nm, j) => {
+          const r2 = { x: inner.x + (j % per) * pw + 1, y: inner.y + Math.floor(j / per) * (ph + 4) + (inner.h - pr * (ph + 4)) / 2, w: pw - 4, h: ph };
+          k.rect(r2, 'xr-pass', ph / 2);
+          k.text(r2.x + r2.w / 2, r2.y + r2.h / 2 + 3.5, `${j + 1} ${nm}`, { cls: 'xr-passtext', anchor: 'middle', max: r2.w - 4 });
+        });
+      } else if (kind === 'check') {
+        const cx = inner.x + 34, cy = inner.y + inner.h / 2, rr = Math.min(24, inner.h / 2 - 2);
+        k.circle(cx, cy, rr, 'xr-stamp');
+        k.text(cx, cy + 5, '通過', { cls: 'xr-stamptext', anchor: 'middle' });
+        k.lines(cx + rr + 14, cy - 2, '誤り無しでコンパイルできた（記録した本物）', inner.w - rr * 2 - 30, { cls: 'xr-note', n: 2, lh: 13 });
+      } else if (kind === 'asm') {
+        const ws = cur.words || [];
+        if (!ws.length) {
+          const prev = [...lines].reverse().find((l) => l.line < cur.line && (l.words || []).length);
+          const isCall = cur.tree.some(([, tx]) => /^Call:/.test(tx));
+          k.lines(inner.x, inner.y + 14, isCall && prev ? `行の表（count.mbin.lines）にこの行は無い。.loc が無く、呼び出しの命令は表では ${prev.line} 行目の分に入る` : 'この行だけの命令は無い', inner.w, { cls: 'xr-note', n: 3, lh: 14 });
+        } else {
+          const rh = Math.min(16, (inner.h - 2) / Math.min(ws.length, 12)), fit2 = Math.floor((inner.h - 2) / rh);
+          const two = s && ws.length > fit2;
+          const colW = two ? inner.w / 2 : inner.w;
+          ws.slice(0, two ? fit2 * 2 : fit2).forEach(([asm, , w, a, fix, o], j) => {
+            const col = two ? Math.floor(j / fit2) : 0, x = inner.x + col * colW, y = inner.y + (j % fit2) * rh + rh * 0.78;
+            k.text(x, y, `0x${(a >>> 0).toString(16)}`, { cls: 'xr-addr' });
+            k.text(x + 78, y, (w >>> 0).toString(16).padStart(8, '0'), { cls: 'xr-hex' });
+            // a word the linker changed: myas left a hole there for a label in another file
+            k.text(x + 148, y, `${asm}${fix && o !== w ? '  ← リンカが埋めた' : ''}`, { cls: 'xr-asm', max: colW - 154 });
+          });
+          if (ws.length > (two ? fit2 * 2 : fit2)) k.text(inner.x + inner.w, inner.y + inner.h + 4, `ほか ${ws.length - (two ? fit2 * 2 : fit2)} 語`, { cls: 'xr-addr', anchor: 'end' });
+        }
+      }
+    });
+    // what the stations use besides: the module shelf and the editor's checker
+    if (L.extra) {
+      const ex = k.col(L.extra, 2, 8);
+      [[fe('module'), 'モジュールの棚', 'import した先を 1 度だけ読む'], [m('tools'), '構文の検査道具', 'syntax_check：エディタに JSON を返す']].forEach(([id, name, sub], i) => {
+        k.rect(ex[i], 'xr-station', 6);
+        k.text(ex[i].x + 10, ex[i].y + 18, name, { cls: 'xr-title', max: ex[i].w - 16 });
+        if (ex[i].h > 34) k.text(ex[i].x + 10, ex[i].y + 33, sub, { cls: 'xr-note', max: ex[i].w - 16 });
+        k.hit(ex[i], { at: id, title: name, sub, rx: 6 });
       });
     }
-    for (let i = 0; i + 1 < stations.length; i++) k.pipe(stations[i], stations[i + 1], { from: s ? 'r' : 'b', to: s ? 'l' : 't' });
-    // what travels along the belt between the stations
-    if (s) ['ソース', 'トークン', '木', '平らな木', '確かな木'].forEach((nm, i) => k.text((st[i].x + st[i].w + st[i + 1].x) / 2, belt.y + belt.h + 30, nm, { cls: 'tiny', anchor: 'middle' }));
-    const shelf = s ? k.at(0.24, 0.1, 0.5, 0.17) : k.at(0.03, 0.1, 0.94, 0.09);
-    const mod = k.room(shelf, { at: fe('module'), title: 'モジュールの棚', sub: 'import した先は 1 度だけ読み、--serve の間とっておく', band: true });
-    k.pipe(mod, stations[2], { from: 'b', to: 't', kind: 'faint', label: 'import' });
-    const out = s ? k.at(0.8, 0.1, 0.18, 0.17) : null;
-    if (out) { k.rect(out, 'ghost', 10); k.text(out.x + 10, out.y + 20, '出ていくもの', { cls: 'label' }); k.text(out.x + 10, out.y + 38, '.masm → myas', { cls: 'mono' }); k.text(out.x + 10, out.y + 54, '依存の一覧（MYDEPS）', { cls: 'tiny' }); k.pipe(stations[5], out, { from: 't', to: 'b', kind: 'faint' }); }
-    const chk = s ? k.at(0.02, 0.78, 0.46, 0.18) : k.at(0.03, 0.76, 0.94, 0.2);
-    const sc = k.room(chk, { at: m('tools'), title: '構文の検査道具（syntax_check）', sub: 'この字句と MySyntaxEngine の文法で、エディタに JSON を返す', band: true });
-    k.pipe(stations[1], sc, { from: 'b', to: 't', kind: 'faint', label: '同じ字句' });
   },
 });
 
-// MyAssembler: a two-stage press. Pass one walks the blocks with a ruler and marks where every label lands;
-// pass two presses each line into one of three 32-bit moulds and leaves a hole and a tag for the linker where
-// a label lives in another file.
+// MyAssembler as a datasheet. Figure 1 is pass one: the labels of count.mln's main measured onto an address ruler.
+// Figure 2 is pass two: one real word of each of the three encodings the CPU reads, bit by bit. Figure 3 is the hole
+// it leaves where a label lives in another file. Table 1 is the opcode table, and Figure 4 the block diagram of the
+// files that do it. Every number is from the recorded compile and instructions.c.
 SCENE(P('myas'), {
-  lead: `myas は 2 回の通しで .masm を 32 ビットの語にする。1 回目は物差しでラベルの位置を測り、2 回目は 1 行ずつ型に押す（${nf(F('myas.mnemonics'))} の命令）。よそのラベルは穴を空け、リンカへの札を付ける。`,
+  lead: `myas は 2 回の通しで .masm を 32 ビットの語にする。1 回目はラベルの番地を測り、2 回目は 1 行を 3 つの型のどれかに押す（${nf(F('myas.mnemonics'))} の命令）。よそのラベルは穴を空けて、リンカに任せる。図の語とラベルは count.mln の本物。`,
   draw(k) {
     const a = (...x) => idOf(P('myas'), ...x);
-    k.caption('2 段の型押し：1 回目に測り、2 回目に 32 ビットへ押す');
+    k.css('myas', `
+      .ds-page { fill: var(--surface); stroke: var(--border-strong); }
+      .ds-band { fill: var(--text); }
+      .ds-bandtext { font: 700 12px var(--font-sans); fill: var(--surface); letter-spacing: 0.08em; }
+      .ds-bandsub { font: 500 10px var(--font-mono); fill: color-mix(in srgb, var(--surface) 75%, transparent); }
+      .ds-h { font: 700 12px var(--font-sans); fill: var(--text); }
+      .ds-cap { font: 400 10px var(--font-sans); fill: var(--text-2); }
+      .ds-rule { stroke: var(--text); stroke-width: 1; }
+      .ds-hair { stroke: var(--border-strong); stroke-width: 0.8; }
+      .ds-cell { fill: var(--surface); stroke: var(--text); stroke-width: 0.8; }
+      .ds-cell.op { fill: color-mix(in srgb, var(--l-os) 28%, var(--surface)); }
+      .ds-cell.reg { fill: color-mix(in srgb, var(--g-make) 22%, var(--surface)); }
+      .ds-cell.hole { fill: color-mix(in srgb, var(--l-kernel) 22%, var(--surface)); }
+      .ds-bit { font: 600 10px var(--font-mono); fill: var(--text); }
+      .ds-bitno { font: 500 8.5px var(--font-mono); fill: var(--text-2); }
+      .ds-field { font: 600 10px var(--font-mono); fill: var(--text); }
+      .ds-brace { fill: none; stroke: var(--text-2); stroke-width: 0.9; }
+      .ds-asm { font: 700 12px var(--font-mono); fill: var(--text); }
+      .ds-hex { font: 500 10.5px var(--font-mono); fill: var(--text-2); }
+      .ds-op { font: 500 10px var(--font-mono); fill: var(--text); font-variant-numeric: tabular-nums; }
+      .ds-opn { font: 500 10px var(--font-mono); fill: var(--text-3); }
+      .ds-tick { stroke: var(--text); stroke-width: 1; }
+      .ds-lab { font: 600 9.5px var(--font-mono); fill: var(--text); }
+      .ds-box { fill: var(--surface); stroke: var(--text); stroke-width: 1.2; }
+      .ds-boxtext { font: 650 11px var(--font-sans); fill: var(--text); }
+      .ds-boxsub { font: 500 9.5px var(--font-mono); fill: var(--text-2); }
+      .ds-wire { fill: none; stroke: var(--text); stroke-width: 1.1; }
+      .ds-wirehead { fill: var(--text); }
+    `);
+    Object.assign(FONTS, { 'ds-h': `700 12px ${FONT_SANS}`, 'ds-cap': `400 10px ${FONT_SANS}`, 'ds-bit': `600 10px ${FONT_MONO}`, 'ds-field': `600 10px ${FONT_MONO}`, 'ds-asm': `700 12px ${FONT_MONO}`,
+      'ds-hex': `500 10.5px ${FONT_MONO}`, 'ds-op': `500 10px ${FONT_MONO}`, 'ds-lab': `600 9.5px ${FONT_MONO}`, 'ds-boxtext': `650 11px ${FONT_SANS}`, 'ds-boxsub': `500 9.5px ${FONT_MONO}`, 'ds-bandtext': `700 12px ${FONT_SANS}` });
+    k.caption('データシート：1 回目に測り、2 回目に 32 ビットへ。語とラベルは count.mln の本物');
     const s = k.wide;
-    const L = s
-      ? { lex: k.at(0.02, 0.12, 0.17, 0.24), parse: k.at(0.02, 0.42, 0.17, 0.24), table: k.at(0.02, 0.72, 0.17, 0.24), pass: k.at(0.23, 0.12, 0.52, 0.84), out: k.at(0.79, 0.12, 0.19, 0.84) }
-      : { lex: k.at(0.03, 0.1, 0.3, 0.12), parse: k.at(0.35, 0.1, 0.3, 0.12), table: k.at(0.67, 0.1, 0.3, 0.12), pass: k.at(0.03, 0.25, 0.94, 0.5), out: k.at(0.03, 0.78, 0.94, 0.2) };
-    const lex = k.room(L.lex, { at: [a('lexer.c'), a('inc', 'lexer.h')], title: '字句', sub: '1 行ずつトークンに' });
-    const parse = k.room(L.parse, { at: [a('parser.c'), a('inc', 'parser.h')], title: '構文', sub: 'ラベルごとの塊に' });
-    const table = k.room(L.table, { at: [a('instructions.c'), a('inc', 'instructions.h')], title: '命令表', sub: `${nf(F('myas.mnemonics'))} の命令・13 のレジスタ` });
-    const press = k.room(L.pass, { at: [a('codeGen.c'), a('inc', 'codeGen.h')], title: '2 回の通し', sub: '測って、押す（codeGen.c）', number: true });
-    const inner = { x: L.pass.x + 14, y: L.pass.y + 64, w: L.pass.w - 28, h: L.pass.h - 72 };
-    if (inner.h > 120) {
-      // pass one: a ruler along the sections, with the labels' places marked
-      k.text(inner.x, inner.y + 10, '1 回目：ラベルの位置を測る', { cls: 'label' });
-      const ruler = { x: inner.x, y: inner.y + 22, w: inner.w, h: 26 };
-      [['TEXT', 0, 0.62], ['DATA', 0.63, 0.25], ['注釈', 0.89, 0.11]].forEach(([nm, x0, w0]) => {
-        const r = { x: ruler.x + ruler.w * x0, y: ruler.y, w: ruler.w * w0, h: ruler.h };
-        k.rect(r, 'tint g-make', 3);
-        k.text(r.x + 4, r.y + 16, nm, { cls: 'tiny' });
+    const comp = k.extras.compile || {};
+    const page = s ? k.at(0.015, 0.085, 0.97, 0.895) : k.at(0.025, 0.085, 0.95, 0.9);
+    k.rect(page, 'ds-page', 4);
+    const band = { x: page.x, y: page.y, w: page.w, h: 26 };
+    k.rect(band, 'ds-band', 4);
+    k.rect({ x: band.x, y: band.y + 18, w: band.w, h: 8 }, 'ds-band', 0);
+    k.text(band.x + 12, band.y + 18, 'MyAssembler　命令の形', { cls: 'ds-bandtext' });
+    k.text(band.x + band.w - 12, band.y + 17, s ? 'myas · .masm → .mobj（LNK3）' : 'myas', { cls: 'ds-bandsub', anchor: 'end' });
+    const body = { x: page.x + 16, y: page.y + 40, w: page.w - 32, h: page.h - 52 };
+    const left = s ? { x: body.x, y: body.y, w: body.w * 0.64, h: body.h } : { x: body.x, y: body.y, w: body.w, h: body.h * 0.63 };
+    const right = s ? { x: body.x + body.w * 0.68, y: body.y, w: body.w * 0.32, h: body.h * 0.62 } : { x: body.x, y: body.y + body.h * 0.645, w: body.w, h: body.h * 0.225 };
+    const blocks = s ? { x: body.x + body.w * 0.68, y: body.y + body.h * 0.66, w: body.w * 0.32, h: body.h * 0.34 } : { x: body.x, y: body.y + body.h * 0.885, w: body.w, h: body.h * 0.115 };
+    const fig = (y, no, title, cap) => { k.text(left.x, y, `図 ${no}　${title}`, { cls: 'ds-h', max: left.w }); if (cap) k.text(left.x, y + 14, cap, { cls: 'ds-cap', max: left.w }); };
+
+    // --- figure 1: pass one, the labels measured onto the addresses
+    const labels = (comp.labels || []).filter(([, ad]) => ad != null);
+    const lay = comp.layout || {};
+    const f1 = { x: left.x, y: left.y, w: left.w, h: left.h * (s ? 0.22 : 0.24) };
+    fig(f1.y + 10, 1, '1 回目の通し：ラベルの番地', s ? 'count.mln の main を、番地の物差しに測る（記録した本物）' : '');
+    if (labels.length && lay.main) {
+      const a0 = lay.main[0], a1 = lay.main[1];
+      const ru = { x: f1.x + 6, y: f1.y + (s ? 66 : 34), w: f1.w - 12 };
+      const X = (ad) => ru.x + (ru.w * (ad - a0)) / (a1 - a0);
+      k.line(ru.x, ru.y, ru.x + ru.w, ru.y, 'ds-rule');
+      for (let ad = a0; ad <= a1; ad += 16) k.line(X(ad), ru.y, X(ad), ru.y + ((ad - a0) % 64 === 0 ? 6 : 3), 'ds-tick');
+      k.text(ru.x, ru.y + 17, `0x${a0.toString(16)}`, { cls: 'ds-bitno' });
+      k.text(ru.x + ru.w, ru.y + 17, `0x${a1.toString(16)}`, { cls: 'ds-bitno', anchor: 'end' });
+      labels.forEach(([nm, ad], i) => {
+        const x = X(ad), up = i % 2 === 0;
+        k.line(x, ru.y, x, ru.y - (up ? 10 : 22), 'ds-tick');
+        k.text(x + 2, ru.y - (up ? 12 : 24), s ? nm.replace(/^b_L_/, '') : '', { cls: 'ds-lab', max: s ? 120 : 60 });
       });
-      ['main', 'loop', 'done', 'msg'].forEach((lb, i) => { const x = ruler.x + ruler.w * [0.04, 0.2, 0.47, 0.7][i]; k.line(x, ruler.y + ruler.h, x, ruler.y + ruler.h + 10, 'wire'); k.text(x, ruler.y + ruler.h + 21, `${lb}:`, { cls: 'tiny', anchor: 'middle' }); });
-      // pass two: three moulds, by the encodings the CPU reads
-      const y0 = ruler.y + 64;
-      k.text(inner.x, y0, '2 回目：1 行を 32 ビットの型に押す', { cls: 'label' });
-      const bin = (v, n) => (v == null ? '?'.repeat(n) : v.toString(2).padStart(n, '0'));
-      const moulds = [
-        ['add r1, r2', [[6, bin(F('myas.op.add'), 6), true], [5, bin(1, 5)], [5, bin(2, 5)], [16, '使わない']]],
-        ['movi r1, 100', [[6, bin(F('myas.op.movi'), 6), true], [5, bin(1, 5)], [21, bin(100, 21)]]],
-        ['call print', [[6, bin(F('myas.op.call'), 6), true], [26, '穴：飛び先はリンカが埋める']]],
-      ];
-      const mh = Math.min(34, (inner.y + inner.h - y0 - 30) / 3 - 10);
-      moulds.forEach(([line, fields], i) => {
-        const y = y0 + 12 + i * (mh + 14);
-        const lw = Math.min(130, inner.w * 0.28);
-        k.text(inner.x, y + mh / 2 + 4, line, { cls: 'mono' });
-        let x = inner.x + lw;
-        const bw = inner.w - lw;
-        fields.forEach(([bits, text, op]) => {
-          const r = { x, y, w: (bw * bits) / 32 - 2, h: mh };
-          k.rect(r, op ? 'tint l-os' : 'tint g-make', 3);
-          k.text(r.x + 4, r.y + mh / 2 + 4, text, { cls: /^[01?]+$/.test(text) ? 'mono' : 'tiny', max: r.w - 6 });
-          x += (bw * bits) / 32;
-        });
-      });
-      k.text(inner.x, inner.y + inner.h - 4, '色の付いた 6 ビットが命令の番号（instructions.c の表から）。よそのラベルは穴のまま、リンカが埋める', { cls: 'tiny', max: inner.w });
     }
-    const out = k.room(L.out, { at: [a('assembler.c'), a('main.c'), a('utils.c'), a('inc', 'assembler.h'), a('inc', 'utils.h'), a('Makefile')], title: '書き出し', sub: '.mobj（LNK3）と依存の一覧' });
-    k.pipe(lex, parse, { from: s ? 'b' : 'r', to: s ? 't' : 'l' });
-    k.pipe(parse, press, { from: s ? 'r' : 'b', to: s ? 'l' : 't', label: '塊' });
-    k.pipe(table, press, { from: s ? 'r' : 'b', to: s ? 'l' : 't', label: '番号', kind: 'faint' });
-    k.pipe(press, out, { from: s ? 'r' : 'b', to: s ? 'l' : 't', label: '語と札' });
+
+    // --- figure 2: pass two, one real word of each encoding
+    const forms = (comp.forms || []).filter(Boolean);
+    const ops = (comp.isa && comp.isa.ops) || {};
+    const f2 = { x: left.x, y: f1.y + f1.h + 6, w: left.w, h: left.h * (s ? 0.56 : 0.5) };
+    fig(f2.y + 10, 2, '2 回目の通し：1 行を 32 ビットの型に', s ? '色の付いた 6 ビットが命令の番号（表 1）。下は欄の名前と値' : '');
+    const diag = (y, h, [asm, fields, w, ad], label) => {
+      const cw = (f2.w - (s ? 160 : 0)) / 32, x0 = f2.x + (s ? 160 : 0);
+      const ch = Math.min(18, h * 0.36);
+      const hex = `0x${(w >>> 0).toString(16).padStart(8, '0')}`;
+      if (s) { k.text(f2.x, y + ch * 0.78, asm, { cls: 'ds-asm', max: 154 }); k.text(f2.x, y + ch + 16, `${label} ${hex}`, { cls: 'ds-hex', max: 154 }); }
+      else { k.text(f2.x, y - 16, asm, { cls: 'ds-asm', max: f2.w * 0.55 }); k.text(f2.x + f2.w, y - 16, `${label} ${hex}`, { cls: 'ds-hex', anchor: 'end' }); }
+      for (let b = 31; b >= 0; b--) {
+        const f = fields.find((ff) => b <= ff[1] && b >= ff[2]);
+        const kind = f && f[0] === 'op' ? 'op' : f && (f[0] === 'ra' || f[0] === 'rb') ? 'reg' : '';
+        const x = x0 + (31 - b) * cw;
+        k.rect({ x, y, w: cw, h: ch }, `ds-cell ${kind}`, 0);
+        if (cw > 7) k.text(x + cw / 2, y + ch / 2 + 3.5, String((w >>> b) & 1), { cls: 'ds-bit', anchor: 'middle' });
+      }
+      fields.forEach(([nm, hi, lo, v, name]) => {
+        const xa = x0 + (31 - hi) * cw, xb = x0 + (32 - lo) * cw;
+        k.text(xa + 1, y - 3, String(hi), { cls: 'ds-bitno' });
+        if (hi !== lo) k.text(xb - 1, y - 3, String(lo), { cls: 'ds-bitno', anchor: 'end' });
+        const by = y + ch + 4;
+        k.path(`M${xa + 1},${by} v3 H${xb - 1} v-3`, 'ds-brace');
+        const signed = nm === 'imm' && hi - lo === 20 && v >= 1 << 20 ? v - (1 << 21) : v;
+        const say = nm === 'op' ? `op ${v}（${ops[v] || name}）` : nm === 'pad' ? '使わない' : name ? `${nm} ${v}（${name}）` : `${nm} ${signed}`;
+        k.text((xa + xb) / 2, by + 15, say, { cls: 'ds-field', anchor: 'middle', max: xb - xa });
+      });
+    };
+    const fh = (f2.h - 30) / Math.max(1, forms.length);
+    forms.forEach((form, i) => diag(f2.y + 30 + i * fh + (s ? 14 : 26), fh - (s ? 14 : 26), form, ['R 型', 'I 型', 'J 型'][i]));
+
+    // --- figure 3: the hole a label in another file leaves
+    const fx = (comp.fixups || []).find(([, asm]) => /^call /.test(asm));
+    const f3 = { x: left.x, y: f2.y + f2.h + 6, w: left.w, h: left.y + left.h - f2.y - f2.h - 6 };
+    fig(f3.y + 10, 3, 'よそのラベルは穴のまま', s ? 'myas が .mobj に書く語と、リンカが埋めたあとの語' : '');
+    if (fx && f3.h > 40) {
+      const [ad, asm, o, w] = fx, row = (y, label, word, hole) => {
+        k.text(f3.x, y + 10, label, { cls: 'ds-cap' });
+        const x0 = f3.x + (s ? 160 : 90), cw = (f3.w - (s ? 160 : 90)) / 32, ch = 14;
+        for (let b = 31; b >= 0; b--) k.rect({ x: x0 + (31 - b) * cw, y, w: cw, h: ch }, `ds-cell ${b >= 26 ? 'op' : hole ? 'hole' : ''}`, 0);
+        for (let b = 31; b >= 0; b--) if (cw > 7) k.text(x0 + (31 - b) * cw + cw / 2, y + 10.5, String((word >>> b) & 1), { cls: 'ds-bit', anchor: 'middle' });
+      };
+      const y0 = f3.y + (s ? 46 : 30);
+      k.text(f3.x, y0 - 2, `${asm}（0x${(ad >>> 0).toString(16)}）`, { cls: 'ds-asm', max: f3.w });
+      row(y0 + 6, s ? 'myas が書く：穴' : 'myas', o, true);
+      row(y0 + 26, s ? 'リンカが埋めた' : 'リンカ', w, false);
+    }
+
+    // --- table 1: the opcodes
+    const Rt = right;
+    k.text(Rt.x, Rt.y + 10, `表 1　命令の番号（instructions.c・${Object.keys(ops).length} 個）`, { cls: 'ds-h', max: Rt.w });
+    const ents = Object.entries(ops).map(([n, nm]) => [Number(n), nm]).sort((x, y) => x[0] - y[0]);
+    const tcols = s ? 3 : 4, trows = Math.ceil(ents.length / tcols);
+    const ta = { x: Rt.x, y: Rt.y + 22, w: Rt.w, h: Rt.h - 26 };
+    k.line(ta.x, ta.y, ta.x + ta.w, ta.y, 'ds-rule');
+    const tw = ta.w / tcols, trh = Math.min(16, ta.h / trows);
+    ents.forEach(([n, nm], i) => {
+      const x = ta.x + Math.floor(i / trows) * tw, y = ta.y + (i % trows) * trh + trh * 0.78;
+      k.text(x + 4, y, String(n).padStart(2, ' '), { cls: 'ds-opn' });
+      k.text(x + 24, y, nm, { cls: 'ds-op', max: tw - 28 });
+    });
+    k.line(ta.x, ta.y + trows * trh + 2, ta.x + ta.w, ta.y + trows * trh + 2, 'ds-rule');
+    k.hit({ x: Rt.x - 4, y: Rt.y - 4, w: Rt.w + 8, h: Rt.h + 8 }, { at: [a('instructions.c'), a('inc', 'instructions.h')], title: '命令表', sub: `${nf(F('myas.mnemonics'))} の命令・13 のレジスタ`, rx: 4 });
+
+    // --- figure 4: the block diagram of the files
+    const Bk = blocks;
+    k.text(Bk.x, Bk.y + 10, s ? '図 4　ブロック図' : '', { cls: 'ds-h' });
+    const bx = { x: Bk.x, y: Bk.y + (s ? 22 : 0), w: Bk.w, h: Bk.h - (s ? 22 : 0) };
+    const cells = s
+      ? [['字句', 'lexer.c', [a('lexer.c'), a('inc', 'lexer.h')], [0, 0]], ['構文', 'parser.c', [a('parser.c'), a('inc', 'parser.h')], [1, 0]], ['2 回の通し', 'codeGen.c', [a('codeGen.c'), a('inc', 'codeGen.h')], [1, 1]],
+         ['書き出し', 'assembler.c ほか', [a('assembler.c'), a('main.c'), a('utils.c'), a('inc', 'assembler.h'), a('inc', 'utils.h'), a('Makefile')], [0, 1]]]
+      : [['字句', 'lexer.c', [a('lexer.c'), a('inc', 'lexer.h')], [0, 0]], ['構文', 'parser.c', [a('parser.c'), a('inc', 'parser.h')], [1, 0]], ['2 回の通し', 'codeGen.c', [a('codeGen.c'), a('inc', 'codeGen.h')], [2, 0]],
+         ['書き出し', 'assembler.c', [a('assembler.c'), a('main.c'), a('utils.c'), a('inc', 'assembler.h'), a('inc', 'utils.h'), a('Makefile')], [3, 0]]];
+    const gcols = s ? 2 : 4, grows = s ? 2 : 1, gw = bx.w / gcols, gh = bx.h / grows;
+    const boxes = cells.map(([name, file, ids, [c2, r2]]) => {
+      const r = { x: bx.x + c2 * gw + 6, y: bx.y + r2 * gh + 6, w: gw - 12, h: gh - 12 };
+      k.rect(r, 'ds-box', 2);
+      k.text(r.x + r.w / 2, r.y + r.h / 2 - (r.h > 34 ? 2 : -4), name, { cls: 'ds-boxtext', anchor: 'middle', max: r.w - 6 });
+      if (r.h > 34) k.text(r.x + r.w / 2, r.y + r.h / 2 + 12, file, { cls: 'ds-boxsub', anchor: 'middle', max: r.w - 6 });
+      k.hit(r, { at: ids, title: name, sub: file, rx: 2 });
+      return r;
+    });
+    const wire = (p, q, dir) => { k.path(`M${p[0]},${p[1]} L${q[0]},${q[1]}`, 'ds-wire'); const [dx, dy] = dir; k.path(`M${q[0]},${q[1]} l${-dx * 6 - dy * 3},${-dy * 6 + dx * 3} l${dy * 6},${-dx * 6} Z`, 'ds-wirehead'); };
+    if (s) {
+      const [b0, b1, b2, b3] = boxes;
+      wire([b0.x + b0.w, b0.y + b0.h / 2], [b1.x, b1.y + b1.h / 2], [1, 0]);
+      wire([b1.x + b1.w / 2, b1.y + b1.h], [b2.x + b2.w / 2, b2.y], [0, 1]);
+      wire([b2.x, b2.y + b2.h / 2], [b3.x + b3.w, b3.y + b3.h / 2], [-1, 0]);
+    } else boxes.slice(1).forEach((b2, i) => wire([boxes[i].x + boxes[i].w, boxes[i].y + boxes[i].h / 2], [b2.x, b2.y + b2.h / 2], [1, 0]));
+    // the passes themselves: the figures stand for codeGen.c too
+    k.hit({ x: f1.x - 4, y: f1.y - 4, w: f1.w + 8, h: f3.y + f3.h - f1.y + 8 }, { at: [a('codeGen.c'), a('inc', 'codeGen.h')], title: '2 回の通し', sub: '測って、押す（codeGen.c）', key: 'passes', rx: 4 });
   },
 });
 
-// MyLinker: a rail yard. The objects reachable from __START__ are coupled along a track that starts at the
-// image's base, text first and data after, the rest left on a siding; each hole is wired to its symbol. The
-// train drawn is kernel_linked.mbin as the kernel page's recording measured it, by the part each byte is from.
+// MyLinker as a railway. The line is count.mbin's addresses from 0x40000000: a platform for each piece the linker
+// laid out (the entry, main, the four library functions main calls, its strings), as long as the piece; above it,
+// the connections the linker made, from each hole myas left to the station it now reaches. Below, the kernel
+// image as a goods train from 0x00100000, a car per part by its bytes; beside it, the signal box whose levers are
+// the linker's five steps.
 SCENE(P('ld'), {
-  lead: `mllinker は操車場。__START__ から辿れる .mobj だけを番地の線路に連結し（text の後に data）、残りは側線へ。穴は ${nf(F('ld.relocs'))} 種類の再配置で印へつなぐ。カーネルは 0x00100000 から、アプリは 0x40000000 から。`,
+  lead: `mllinker は操車場。__START__ から辿れる .mobj を番地の線路に並べ（text の後に data）、myas が空けた穴を ${nf(F('ld.relocs'))} 種類の再配置で駅へつなぐ。上はアプリ count.mbin の本物の配置、下はカーネル（0x00100000 から）の部品ごとの大きさ。`,
   draw(k) {
     const l = (...x) => idOf(P('ld'), ...x), fn = (name) => l('Linker.cpp', name);
+    k.css('ld', `
+      .rw-rail { stroke: var(--rail); stroke-width: 2; }
+      .rw-sleeper { stroke: var(--sleeper); stroke-width: 3; }
+      .rw-plat { fill: color-mix(in srgb, var(--k) 30%, var(--surface)); stroke: color-mix(in srgb, var(--k) 70%, var(--text-3)); stroke-width: 1; }
+      .rw-board { fill: var(--text); }
+      .rw-boardtext { font: 700 10.5px var(--font-mono); fill: var(--surface); }
+      .rw-addr { font: 500 9.5px var(--font-mono); fill: var(--text-2); }
+      .rw-spur { fill: none; stroke: var(--k); stroke-width: 2.2; }
+      .rw-switch { fill: var(--surface); stroke: var(--text); stroke-width: 1.2; }
+      .rw-note { font: 400 10.5px var(--font-sans); fill: var(--text-2); }
+      .rw-title { font: 650 12.5px var(--font-sans); fill: var(--text); }
+      .rw-break { fill: var(--surface-2); }
+      .rw-car { fill: color-mix(in srgb, var(--k) 45%, var(--surface)); stroke: var(--text-2); stroke-width: 1; }
+      .rw-wheel { fill: var(--text-2); }
+      .rw-cartext { font: 650 11px var(--font-sans); fill: var(--text); }
+      .rw-carsub { font: 400 9.5px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
+      .rw-cabin { fill: color-mix(in srgb, var(--wood) 30%, var(--surface)); stroke: var(--wood-2); stroke-width: 1.4; }
+      .rw-roof { fill: var(--wood-2); }
+      .rw-lever { stroke: var(--text); stroke-width: 3; stroke-linecap: round; }
+      .rw-knob { fill: var(--l-kernel); }
+      .rw-plate { fill: var(--surface); stroke: var(--wood-2); stroke-width: 0.8; }
+      .rw-platetext { font: 650 10px var(--font-sans); fill: var(--text); }
+      .rw-kind { font: 700 10px var(--font-mono); fill: var(--text); }
+      .rw-kindsub { font: 400 9.5px var(--font-sans); fill: var(--text-2); }
+    `);
+    Object.assign(FONTS, { 'rw-boardtext': `700 10.5px ${FONT_MONO}`, 'rw-addr': `500 9.5px ${FONT_MONO}`, 'rw-note': `400 10.5px ${FONT_SANS}`, 'rw-title': `650 12.5px ${FONT_SANS}`,
+      'rw-cartext': `650 11px ${FONT_SANS}`, 'rw-carsub': `400 9.5px ${FONT_SANS}`, 'rw-platetext': `650 10px ${FONT_SANS}`, 'rw-kind': `700 10px ${FONT_MONO}`, 'rw-kindsub': `400 9.5px ${FONT_SANS}` });
+    k.caption('線路図：count.mbin の番地に駅を並べ、穴を駅へつなぐ。下はカーネルの貨車');
+    const s = k.wide;
+    const comp = k.extras.compile || {}, lay = comp.layout;
+    const hex = (x) => `0x${(x >>> 0).toString(16)}`;
+    const L = s
+      ? { line: k.at(0.015, 0.09, 0.97, 0.4), train: k.at(0.015, 0.54, 0.64, 0.2), kinds: k.at(0.015, 0.78, 0.64, 0.19), box: k.at(0.68, 0.53, 0.305, 0.31), side: k.at(0.68, 0.87, 0.305, 0.1) }
+      : { line: k.at(0.03, 0.085, 0.94, 0.42), train: k.at(0.03, 0.52, 0.94, 0.14), kinds: k.at(0.03, 0.675, 0.94, 0.12), box: k.at(0.03, 0.805, 0.6, 0.18), side: k.at(0.65, 0.805, 0.32, 0.18) };
+
+    // --- the line: count.mbin's addresses, broken between text and data
+    const Ln = L.line;
+    k.text(Ln.x, Ln.y + 10, `count.mbin：${lay ? hex(lay.base) : ''} から（リンクした本物）`, { cls: 'rw-title', max: Ln.w });
+    if (lay) {
+      const stations = [['入口', lay.base, lay.entry[0], 'l-other', l('main.cpp')], ['main', lay.main[0], lay.main[1] - lay.main[0], 'l-app', null],
+        ...lay.callees.map(([nm, at, size]) => [nm.replace(/^ulib_/, ''), at, size, 'l-lib', null])];
+      const strs = lay.strings.map(([nm, at, len, text]) => [`"${text}"`, at, Math.max(4, len), 'l-os', nm]);
+      const textEnd = Math.max(...stations.map(([, at, size]) => at + size)), dataStart = Math.min(...strs.map(([, at]) => at)), dataEnd = Math.max(...strs.map(([, at, size]) => at + size));
+      // along the line: the text gets most of it, a break, then the data
+      const len = (s ? Ln.w : Ln.h - 40) - 20, gapL = 26, textL = (len - gapL) * 0.84, dataL = len - gapL - textL;
+      const U = (ad) => (ad <= textEnd ? (textL * (ad - lay.base)) / (textEnd - lay.base) : textL + gapL + (dataL * (ad - dataStart)) / (dataEnd - dataStart));
+      const trackV = s ? Ln.y + Ln.h * 0.62 : Ln.x + Ln.w * 0.36;
+      const P2 = (u, v) => (s ? [Ln.x + 10 + u, trackV + v] : [trackV + v, Ln.y + 30 + u]);
+      // rails and sleepers
+      for (let u = 0; u <= len; u += 9) { if (u > textL + 4 && u < textL + gapL - 4) continue; const [x1, y1] = P2(u, -7), [x2, y2] = P2(u, 7); k.line(x1, y1, x2, y2, 'rw-sleeper'); }
+      for (const v of [-4, 4]) {
+        const [a1, b1] = P2(0, v), [a2, b2] = P2(textL, v), [a3, b3] = P2(textL + gapL, v), [a4, b4] = P2(len, v);
+        k.line(a1, b1, a2, b2, 'rw-rail'); k.line(a3, b3, a4, b4, 'rw-rail');
+      }
+      const [gx, gy] = P2(textL + gapL / 2, 0);
+      k.text(gx, gy + (s ? 26 : 4), s ? '≈' : '', { cls: 'rw-title', anchor: 'middle' });
+      // the platforms, as long as the pieces, and their boards
+      const all3 = [...stations, ...strs];
+      const sites = new Map();
+      let nextFree = -Infinity;   // tall: boards go down the line without covering each other
+      all3.forEach(([nm, at, size, cls], i) => {
+        const u0 = U(at), u1 = Math.max(u0 + 3, U(at + size));
+        const side = s ? 1 : 1;
+        const [x0, y0] = P2(u0, 10 * side), [x1, y1] = P2(u1, 22 * side);
+        const r = { x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) };
+        k.rect(r, `rw-plat ${cls}`, 1);
+        sites.set(nm.replace(/"/g, ''), [u0, u1]);
+        // the board: staggered so neighbours do not cover each other
+        const stag = s ? (i % 3) * 30 : 0;
+        const uc = s ? (u0 + u1) / 2 : Math.max((u0 + u1) / 2, nextFree + 18);
+        if (!s) nextFree = uc;
+        const [bx, by] = P2(uc, s ? 34 + stag : 30);
+        const label = nm, bw = k.textWidth(label, 'rw-boardtext') + 10;
+        const br = s ? { x: bx - bw / 2, y: by, w: bw, h: 16 } : { x: bx, y: by - 8, w: bw, h: 16 };
+        if (s) k.line(bx, r.y + r.h, bx, by, 'rw-addr');
+        else { const [px, py] = P2((u0 + u1) / 2, 22); k.path(`M${px},${py} L${bx},${by}`, 'rw-spur l-other'); }
+        k.rect(br, 'rw-board', 2);
+        k.text(br.x + bw / 2, br.y + 12, label, { cls: 'rw-boardtext', anchor: 'middle' });
+        k.text(s ? br.x + bw / 2 : br.x + bw + 6, s ? br.y + 28 : br.y + 12, `${hex(at)}・${fmt.format(size)} B`, { cls: 'rw-addr', anchor: s ? 'middle' : null });
+      });
+      k.hit({ x: Ln.x, y: Ln.y + 16, w: Ln.w, h: Ln.h - 16 }, { at: ['lay_out_objects', 'lay_out_collected_sections', 'define_symbols', 'layout_and_define_symbols', 'data_base_address', 'symbol_address', 'object_defines_symbol'].map(fn), title: '並べる', sub: '番地と印を決める', key: 'line', rx: 6 });
+      // the connections: each hole the linker filled, from its site to the station it reaches
+      const fixups = (comp.fixups || []).filter(([, , o, w]) => o !== w);
+      const local = (comp.fixups || []).length - fixups.length;
+      fixups.forEach(([ad, asm], i) => {
+        const target = asm.split(/[ ,]+/).pop(), tgt = target.replace(/^ulib_/, '');
+        const key = [...sites.keys()].find((x) => x === tgt) || (lay.strings.find(([nm]) => nm === target) ? `${lay.strings.find(([nm]) => nm === target)[3]}` : null);
+        const span = key != null ? sites.get(key) : null;
+        if (!span) return;
+        const from = U(ad), to = span[0];
+        const lift = 30 + (i % 4) * 14 + Math.min(70, Math.abs(to - from) * 0.12);
+        const [x1, y1] = P2(from, -6), [x2, y2] = P2(to, -6), [c1x, c1y] = P2(from, -6 - lift), [c2x, c2y] = P2(to, -6 - lift);
+        const kind = /^call|^j/.test(asm) ? 'l-lib' : 'l-os';
+        k.path(`M${x1},${y1} C${c1x},${c1y} ${c2x},${c2y} ${x2},${y2}`, `rw-spur ${kind}`);
+        k.path(`M${x1},${y1 - 5} l4,5 l-4,5 l-4,-5 Z`.replace(`M${x1},${y1 - 5}`, `M${x1},${y1 - 5}`), 'rw-switch');
+      });
+      const [nx, ny] = P2(4, -Ln.h * 0.42);
+      if (s) k.lines(nx, ny, `渡り線：リンカが埋めた穴 ${fixups.length}（呼び出し ${fixups.filter(([, a2]) => /^call/.test(a2)).length}・文字列の番地 ${fixups.filter(([, a2]) => /^lui/.test(a2)).length}）。main の中の飛び先 ${local} は myas が決めた`, Ln.w * 0.5, { cls: 'rw-note', n: 2, lh: 13 });
+      const [gx2, gy2] = P2((U(lay.main[1]) + U(lay.callees[0][1])) / 2, -12);
+      if (s) k.text(gx2, gy2, '同じ .mobj の呼ばれない関数', { cls: 'rw-addr', anchor: 'middle' });
+    }
+
+    // --- the goods train: the kernel image, a car per part by its bytes
+    const Tr = L.train;
     const bt = DATA.measures.bytes;
     const text = bt.text ? bt.text[1] - bt.text[0] : null, data = bt.data ? bt.data[1] - bt.data[0] : null;
-    k.caption('操車場：生きている物だけを番地の線路に連結し、穴を印へつなぐ');
-    const s = k.wide;
-    const track = s ? k.at(0.02, 0.12, 0.96, 0.24) : k.at(0.03, 0.1, 0.94, 0.18);
-    k.text(track.x, track.y + 10, 'kernel_linked.mbin：0x00100000 から', { cls: 'label' });
-    const w = track.w;
-    if (text && data) {
-      const tw = (w * text) / (text + data), y1 = track.y + 18, h1 = 22;
-      k.rect({ x: track.x, y: y1, w: tw - 2, h: h1 }, 'tint g-make', 3);
-      k.rect({ x: track.x + tw, y: y1, w: w - tw, h: h1 }, 'ghost', 3);
-      k.text(track.x + 6, y1 + 15, `text ${KB(text)}`, { cls: 'tiny' });
-      k.text(track.x + tw + 6, y1 + 15, `data ${KB(data)}`, { cls: 'tiny' });
-    }
-    // the train: each part's bytes in the image, in proportion
-    const parts = ROOT.c.filter((p2) => p2.v[1]).sort((a, b) => b.v[1] - a.v[1]);
-    const total = parts.reduce((a, p2) => a + p2.v[1], 0);
-    const y2 = track.y + 48, h2 = track.h - 60;
-    let x = track.x;
+    k.text(Tr.x, Tr.y + 10, `kernel_linked.mbin：0x00100000 から ${KB(DATA.measures.bytes.total)}${text && data ? `（text ${KB(text)}・data ${KB(data)}）` : ''}`, { cls: 'rw-title', max: Tr.w });
+    const parts = ROOT.c.filter((p2) => p2.v[1]).sort((x, y) => y.v[1] - x.v[1]);
+    const total = parts.reduce((x, p2) => x + p2.v[1], 0);
+    const ty = Tr.y + 24, th = Tr.h - 46;
+    k.line(Tr.x, ty + th + 12, Tr.x + Tr.w, ty + th + 12, 'rw-rail');
+    let x = Tr.x + 30;
+    k.path(`M${Tr.x},${ty + th} V${ty + th * 0.35} H${Tr.x + 18} L${Tr.x + 26},${ty + th * 0.55} V${ty + th} Z`, 'rw-car l-other');
+    const room = Tr.w - 34;
     parts.forEach((p2) => {
-      const cw = (w * p2.v[1]) / total;
-      const car = { x: x + 1, y: y2, w: Math.max(1, cw - 2), h: h2 };
+      const cw = (room * p2.v[1]) / total;
+      const car = { x: x + 1.5, y: ty, w: Math.max(2, cw - 3), h: th };
       x += cw;
-      if (cw < 4) return;   // too thin to press: the panel lists it
-      k.hit(car, { at: p2.id, title: p2.name, sub: KB(p2.v[1]), layer: p2.layer || 'other', scene: null });
-      k.rect(car, `tint ${colorClass(p2)}`, 4);
-      if (cw > 60) k.text(car.x + 6, car.y + h2 / 2 + 4, `${p2.name} ${pct(p2.v[1], total)}`, { cls: 'tiny', max: cw - 10 });
+      k.rect(car, `rw-car ${colorClass(p2)}`, 3);
+      for (const wx of [car.x + Math.min(10, car.w * 0.2), car.x + car.w - Math.min(10, car.w * 0.2)]) if (car.w > 8) k.circle(wx, ty + th + 6, Math.min(5, car.w * 0.12), 'rw-wheel');
+      if (cw > 58) { k.text(car.x + 6, car.y + 16, p2.name, { cls: 'rw-cartext', max: car.w - 10 }); k.text(car.x + 6, car.y + 30, `${KB(p2.v[1])}・${pct(p2.v[1], total)}`, { cls: 'rw-carsub', max: car.w - 10 }); }
+      if (cw >= 4) k.hit(car, { at: p2.id, title: p2.name, sub: KB(p2.v[1]), layer: p2.layer || 'other', scene: null, rx: 3 });
     });
-    k.rect({ x: track.x, y: y2 + h2 + 4, w, h: 4 }, 'bus', 2);
-    const L = s
-      ? { load: k.at(0.02, 0.44, 0.18, 0.22), live: k.at(0.22, 0.44, 0.18, 0.22), lay: k.at(0.42, 0.44, 0.18, 0.22), patch: k.at(0.62, 0.44, 0.18, 0.22), write: k.at(0.82, 0.44, 0.16, 0.22),
-          relocs: k.at(0.02, 0.73, 0.56, 0.23), side: k.at(0.62, 0.73, 0.36, 0.23) }
-      : { load: k.at(0.03, 0.31, 0.46, 0.12), live: k.at(0.51, 0.31, 0.46, 0.12), lay: k.at(0.03, 0.45, 0.46, 0.12), patch: k.at(0.51, 0.45, 0.46, 0.12), write: k.at(0.03, 0.59, 0.94, 0.11),
-          relocs: k.at(0.03, 0.72, 0.94, 0.12), side: k.at(0.03, 0.86, 0.94, 0.12) };
-    const load = k.room(L.load, { at: ['ObjectReader.ObjectReader', 'ObjectReader.read', 'ObjectReader.read_records', 'check_object_tables', 'load_object_file', 'known_section', 'name_terminated'].map(fn), title: '0 読み込み', sub: '.mobj を読んで確かめる' });
-    const live = k.room(L.live, { at: [fn('keep_live_objects')], title: '生き残り', sub: '__START__ から辿れる物だけ' });
-    const lay = k.room(L.lay, { at: ['lay_out_objects', 'lay_out_collected_sections', 'define_symbols', 'layout_and_define_symbols', 'data_base_address', 'symbol_address', 'object_defines_symbol'].map(fn), title: '1 並べる', sub: '番地と印を決める' });
-    const patch = k.room(L.patch, { at: ['apply_relocations', 'patch_word', 'redirect_for', 'known_reloc_type', 'private_addresses'].map(fn), title: '2 結ぶ', sub: '穴を印の番地で埋める' });
-    const write = k.room(L.write, { at: ['write_output', 'collect_map_symbols', 'write_map', 'write_lines', 'link_objects'].map(fn), title: '3・4 書き出す', sub: '.mbin・.map・.lines' });
-    [load, live, lay, patch, write].reduce((a, b) => (k.pipe(a, b, { from: s ? 'r' : 'b', to: s ? 'l' : 't' }), b));
-    k.rect(L.relocs, 'paper', 10);
-    k.text(L.relocs.x + 12, L.relocs.y + 20, `穴の種類（${nf(F('ld.relocs'))}）`, { cls: 'label' });
-    const kinds = [['RELATIVE', '呼ぶ・飛ぶ 26 ビット'], ['ABSOLUTE', 'movi の 21 ビット'], ['HI21', 'lui の上 21 ビット'], ['LO11', 'addis の下 11 ビット'], ['WORD32', 'データの 1 語']];
-    const kr = k.row(k.inset({ x: L.relocs.x, y: L.relocs.y + 28, w: L.relocs.w, h: L.relocs.h - 28 }, 10), kinds.length, 6);
-    kinds.forEach(([nm, sub], i) => { k.rect(kr[i], 'tint g-make', 6); k.text(kr[i].x + 6, kr[i].y + 16, nm, { cls: 'mono', max: kr[i].w - 10 }); k.text(kr[i].x + 6, kr[i].y + 31, sub, { cls: 'tiny', max: kr[i].w - 10 }); });
-    const side = k.col(L.side, 3, 6);
-    k.chip(side[0], { at: [l('inc', 'ObjectFormat.h'), l('inc', 'Linker.h')], title: '形式：LNK3・MBIN v2', sub: '' });
-    k.chip(side[1], { at: [l('main.cpp'), l('Makefile')], title: '口：--map --lines --base --header', sub: '' });
-    k.chip(side[2], { at: l('tools'), title: '道具：.mobj を読む・作る（Python）', sub: '' });
+
+    // --- the relocation kinds, as signal plates
+    const Kd = L.kinds;
+    k.text(Kd.x, Kd.y + 10, `穴の種類（${nf(F('ld.relocs'))}）`, { cls: 'rw-title' });
+    const kinds = [['RELATIVE', '呼ぶ・飛ぶ：26 ビットの差'], ['ABSOLUTE', 'movi：21 ビットの番地'], ['HI21', 'lui：番地の上 21 ビット'], ['LO11', 'addis：番地の下 11 ビット'], ['WORD32', 'データの 1 語に番地']];
+    const kr = k.row({ x: Kd.x, y: Kd.y + 18, w: Kd.w, h: Kd.h - 18 }, kinds.length, 6);
+    // the kinds count's own holes are: calls and jumps relative, lui the high bits, addis the low
+    const usedKinds = new Set((comp.fixups || []).map(([, asm]) => (/^(call|j)/.test(asm) ? 'RELATIVE' : /^lui/.test(asm) ? 'HI21' : /^addis/.test(asm) ? 'LO11' : /^movi/.test(asm) ? 'ABSOLUTE' : null)).filter(Boolean));
+    if (s && usedKinds.size) k.text(Kd.x + Kd.w, Kd.y + 10, '● は count が使う種類', { cls: 'rw-kindsub', anchor: 'end' });
+    kinds.forEach(([nm, sub], i) => {
+      const r = kr[i];
+      k.rect(r, 'rw-plate', 4);
+      k.circle(r.x + 12, r.y + 13, 5, usedKinds.has(nm) ? 'rw-knob' : 'rw-wheel');
+      k.text(r.x + 22, r.y + 17, nm, { cls: 'rw-kind', max: r.w - 26 });
+      if (r.h > 34) k.lines(r.x + 8, r.y + 32, sub, r.w - 12, { cls: 'rw-kindsub', n: 2, lh: 12 });
+    });
+    k.hit({ x: Kd.x, y: Kd.y + 16, w: Kd.w, h: Kd.h - 16 }, { at: ['apply_relocations', 'patch_word', 'redirect_for', 'known_reloc_type', 'private_addresses'].map(fn), title: '2 結ぶ', sub: '穴を印の番地で埋める', key: 'kinds', rx: 4 });
+
+    // --- the signal box: a lever for each step
+    const Bx = L.box;
+    const roofH = Math.min(18, Bx.h * 0.14);
+    k.path(`M${Bx.x - 6},${Bx.y + roofH} L${Bx.x + Bx.w / 2},${Bx.y} L${Bx.x + Bx.w + 6},${Bx.y + roofH} Z`, 'rw-roof');
+    const cab = { x: Bx.x, y: Bx.y + roofH, w: Bx.w, h: Bx.h - roofH };
+    k.rect(cab, 'rw-cabin', 2);
+    k.text(cab.x + 10, cab.y + 16, '信号所：リンカの手順', { cls: 'rw-title', max: cab.w - 16 });
+    const steps = [
+      ['0 読み込み', ['ObjectReader.ObjectReader', 'ObjectReader.read', 'ObjectReader.read_records', 'check_object_tables', 'load_object_file', 'known_section', 'name_terminated'].map(fn), '.mobj を読んで確かめる'],
+      ['生き残り', [fn('keep_live_objects')], '__START__ から辿れる物だけ'],
+      ['1 並べる', ['lay_out_objects', 'lay_out_collected_sections', 'define_symbols', 'layout_and_define_symbols', 'data_base_address', 'symbol_address', 'object_defines_symbol'].map(fn), '番地と印を決める'],
+      ['2 結ぶ', ['apply_relocations', 'patch_word', 'redirect_for', 'known_reloc_type', 'private_addresses'].map(fn), '穴を印の番地で埋める'],
+      ['3・4 書き出す', ['write_output', 'collect_map_symbols', 'write_map', 'write_lines', 'link_objects'].map(fn), '.mbin・.map・.lines'],
+    ];
+    const la = { x: cab.x + 8, y: cab.y + 24, w: cab.w - 16, h: cab.h - 30 }, lw = la.w / steps.length;
+    steps.forEach(([nm, ids, sub], i) => {
+      const cx = la.x + (i + 0.5) * lw, base = la.y + la.h * 0.62;
+      k.line(cx, base, cx + (i % 2 ? 6 : -6), la.y + 6, 'rw-lever');
+      k.circle(cx + (i % 2 ? 6 : -6), la.y + 6, 4.5, 'rw-knob');
+      const pl = { x: cx - lw / 2 + 3, y: base + 4, w: lw - 6, h: la.y + la.h - base - 4 };
+      k.rect(pl, 'rw-plate', 3);
+      k.lines(cx, pl.y + 13, nm, lw - 8, { cls: 'rw-platetext', anchor: 'middle', n: 2, lh: 12 });
+      k.hit({ x: cx - lw / 2 + 1, y: la.y, w: lw - 2, h: la.h }, { at: ids, title: nm, sub, key: `lever${i}`, rx: 3 });
+    });
+
+    // --- the rest: the formats and the tools
+    const Sd = L.side, sc = k.col(Sd, 3, 4);
+    [[[l('inc', 'ObjectFormat.h'), l('inc', 'Linker.h')], '形式：LNK3・MBIN v2'], [[l('main.cpp'), l('Makefile')], '口：--map --lines --base'], [l('tools'), '道具：.mobj を読む（Python）']].forEach(([ids, name], i) => {
+      k.rect(sc[i], 'rw-plate', 3);
+      k.text(sc[i].x + 8, sc[i].y + sc[i].h / 2 + 4, name, { cls: 'rw-platetext', max: sc[i].w - 12 });
+      k.hit(sc[i], { at: ids, title: name, sub: '', rx: 3 });
+    });
   },
 });
 
-// The tests: a bench. Test files wait on a shelf; mytest clamps one into a harness, clips mocks over chosen
-// calls, powers it in the emulator for a fixed budget of instructions and reads one line back on the lamp.
+// The tests: a bookcase and a bench. The 46 test files stand on the shelves as binders, by the repository they
+// live in, their real names on the spines. On the bench, mytest's three steps, the test clamped into the TestKit
+// fixture (a real one), the instruction budget on a counter, the leads that swap calls for mocks, and the lamp
+// that reads the one serial line back. Beside it, the rest of mytest.
 SCENE(P('test'), {
-  lead: `mytest（Java）は ${nf(F('test.files'))} 本の *.test.mln から /*@Test*/ の関数を集め、TestKit と一緒にビルドし、myemu で ${nf(F('test.budget'))} 命令まで走らせ、シリアルの 1 行（TEST_PASS か TEST_FAIL）で判定する。呼び出しは ${nf(F('test.mocks'))} か所まで差し替えられる。`,
+  lead: `mytest（Java）は ${nf(F('test.files'))} 本の *.test.mln から /*@Test*/ の関数を集め、TestKit と一緒にビルドし、myemu で決まった命令の数まで走らせ（既定 ${nf(F('test.budget'))}）、シリアルの 1 行（TEST_PASS か TEST_FAIL）で判定する。呼び出しは ${nf(F('test.mocks'))} か所まで差し替えられる。`,
   draw(k) {
     const t = (...x) => idOf(P('test'), ...x), my = (f) => t('mytest', f);
-    k.caption('テスト台：棚のテストを台に留め、決まった命令の数だけ動かし、ランプで判定する');
-    const s = k.wide;
-    const shelf = s ? k.at(0.02, 0.12, 0.2, 0.84) : k.at(0.03, 0.1, 0.94, 0.14);
-    k.rect(shelf, 'paper', 10);
-    k.text(shelf.x + 10, shelf.y + 20, `${nf(F('test.files'))} 本の .test.mln`, { cls: 'label' });
-    const nfiles = F('test.files') || 0, sr = { x: shelf.x + 10, y: shelf.y + 30, w: shelf.w - 20, h: shelf.h - 40 };
-    const cols = s ? 4 : 23, rows = Math.max(1, Math.ceil(nfiles / cols));
-    for (let i = 0; i < nfiles; i++) k.rect({ x: sr.x + (i % cols) * (sr.w / cols) + 2, y: sr.y + Math.floor(i / cols) * Math.min(26, sr.h / rows) + 2, w: sr.w / cols - 4, h: Math.min(22, sr.h / rows - 4) }, 'paper', 2);
-    // the rig
-    const rig = s ? k.at(0.26, 0.12, 0.5, 0.84) : k.at(0.03, 0.27, 0.94, 0.48);
-    k.rect(rig, 'tint g-make', 14);
-    k.text(rig.x + 14, rig.y + 22, 'テスト台', { cls: 'title' });
-    const steps = [[my('TestDiscoverer.java'), '探す'], [my('TestParser.java'), '印を読む'], [my('TestRunner.java'), '組んで走らせる']];
-    const sc = k.row({ x: rig.x + 14, y: rig.y + 34, w: rig.w - 28, h: 40 }, steps.length, 8);
-    const sch = steps.map(([id, title], i) => k.chip(sc[i], { at: id, title }));
-    sch.reduce((a, b) => (k.pipe(a, b, { from: 'r', to: 'l' }), b));
-    const bench = { x: rig.x + 14, y: rig.y + 92, w: rig.w - 28, h: rig.h - 106 };
-    const harness = { x: bench.x, y: bench.y, w: bench.w * 0.6, h: bench.h * 0.55 };
-    k.rect(harness, 'paper', 8);
-    k.text(harness.x + 10, harness.y + 18, '台に留めたテスト', { cls: 'label' });
-    (F('test.example') || []).forEach((line, i) => k.text(harness.x + 10, harness.y + 38 + i * 15, line, { cls: 'mono', max: harness.w - 16 }));
-    k.text(harness.x + 10, harness.y + harness.h - 10, 'MyStdLib の annotations_in_image.unsafe.test.mln（本物）。mytest が kernel_main で包む', { cls: 'tiny', max: harness.w - 16 });
-    // the mock leads, the power, the lamp
-    const leads = { x: harness.x + harness.w + 12, y: harness.y, w: bench.w - harness.w - 12, h: harness.h };
-    k.rect(leads, 'paper', 8);
-    k.text(leads.x + 8, leads.y + 18, `差し替え ${nf(F('test.mocks'))} まで`, { cls: 'label', max: leads.w - 12 });
-    for (let i = 0; i < (F('test.mocks') || 8); i++) k.path(`M${leads.x + 10 + i * ((leads.w - 20) / 8)},${leads.y + 30} q6,${leads.h * 0.4} 0,${leads.h - 40}`, 'wire');
-    const power = { x: bench.x, y: harness.y + harness.h + 12, w: bench.w * 0.6, h: bench.h - harness.h - 12 };
-    k.room(power, { at: t('MyLangTestKit'), title: `myemu の中で ${nf(F('test.budget'))} 命令まで`, sub: 'TestKit：判定と差し替えの土台（テストにだけ入る）' });
-    const lamp = { x: leads.x, y: power.y, w: leads.w, h: power.h };
-    k.rect(lamp, 'paper', 8);
-    k.circle(lamp.x + 22, lamp.y + lamp.h / 2, 11, 'solid l-emu');
-    k.text(lamp.x + 40, lamp.y + lamp.h / 2 - 4, 'TEST_PASS', { cls: 'mono' });
-    k.text(lamp.x + 40, lamp.y + lamp.h / 2 + 12, 'TEST_FAIL:<理由>', { cls: 'tiny', max: lamp.w - 46 });
-    // the compiler's own fixtures, and the rest of mytest
-    const side = s ? k.at(0.8, 0.12, 0.18, 0.84) : k.at(0.03, 0.78, 0.94, 0.2);
-    const sp = s ? k.col(side, 3, 8, [2, 1, 1]) : k.row(side, 3, 8);
-    k.chip(sp[0], { at: my('CompilerTestRunner.java'), title: 'コンパイラの試験', sub: '通る・落ちる・警告と e2e' });
-    k.chip(sp[1], { at: [my('Main.java'), my('SourceScanner.java'), my('TestMeta.java'), my('Toolchain.java'), my('Processes.java')], title: 'mytest の口', sub: '' });
-    k.chip(sp[2], { at: my('unit'), title: '自分のテスト', sub: 'JDK だけで' });
-    k.pipe(shelf, rig, { from: s ? 'r' : 'b', to: s ? 'l' : 't', label: '1 本ずつ' });
-  },
-});
-
-// MyAtlas: a cartographer's desk. Hand-written sheets on the left, a light table in the middle where each node
-// card lies over the code it names and a recorded run feeds in, and a press on the right that prints the map,
-// its films and the pages as one set.
-SCENE(P('atlas'), {
-  lead: `MyAtlas は地図職人の机。左は手で書いた紙（節 ${nf(Object.keys(DATA.atlas).length)} 枚、流れ ${nf(DATA.flows.filter((f) => !f.paper).length)} 本）、中はそれをコードに重ねて確かめる明かり台と記録のリール、右は文書マップ・動画・ページを束にする印刷機。この地図もここで刷られる。`,
-  draw(k) {
-    const a = (...x) => idOf(P('atlas'), ...x), my = (f) => a('myatlas', f);
-    k.caption('地図職人の机：手書きの紙 → 明かり台で確かめる → 束に刷る');
+    k.css('test', `
+      .ts-case { fill: var(--wood); stroke: var(--wood-2); stroke-width: 1.5; }
+      .ts-back { fill: color-mix(in srgb, var(--wood) 55%, var(--surface)); }
+      .ts-shelf { fill: var(--wood-2); }
+      .ts-spine { fill: color-mix(in srgb, var(--k) 45%, var(--surface)); stroke: color-mix(in srgb, var(--k) 70%, var(--text-3)); stroke-width: 0.6; }
+      .ts-spinetext { font: 600 9px var(--font-mono); fill: var(--text); }
+      .ts-tab { fill: var(--surface); stroke: var(--wood-2); stroke-width: 0.8; }
+      .ts-tabtext { font: 650 9.5px var(--font-sans); fill: var(--text); }
+      .ts-bench { fill: color-mix(in srgb, var(--g-make) 16%, var(--surface)); stroke: var(--text-2); stroke-width: 1.2; }
+      .ts-card { fill: var(--surface); stroke: var(--border-strong); }
+      .ts-code { font: 600 10.5px var(--font-mono); fill: var(--text); }
+      .ts-clamp { fill: var(--pin); stroke: color-mix(in srgb, var(--pin) 55%, black); stroke-width: 1; }
+      .ts-fixture { fill: color-mix(in srgb, var(--l-lib) 25%, var(--surface)); stroke: var(--text-2); stroke-width: 1.2; }
+      .ts-meter { fill: var(--panel); }
+      .ts-lead { fill: none; stroke: var(--l-app); stroke-width: 1.8; }
+      .ts-clip { fill: var(--l-app); }
+      .ts-lamp { fill: var(--lamp-off); stroke: var(--text-2); stroke-width: 1.2; }
+      .ts-lampglass { fill: color-mix(in srgb, var(--l-emu) 35%, var(--surface)); opacity: 0.6; }
+      .ts-title { font: 650 12.5px var(--font-sans); fill: var(--text); }
+      .ts-note { font: 400 10px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
+      .ts-mono { font: 700 11px var(--font-mono); fill: var(--text); }
+      .ts-step { fill: var(--surface); stroke: var(--text-2); stroke-width: 1; }
+      .ts-arrow { fill: none; stroke: var(--text-2); stroke-width: 1.4; }
+      .ts-folder { fill: color-mix(in srgb, var(--kraft) 70%, var(--surface)); stroke: var(--kraft-2); stroke-width: 1; }
+      .ts-pnote { font: 400 10px var(--font-sans); fill: var(--panel-dim); }
+    `);
+    Object.assign(FONTS, { 'ts-spinetext': `600 9px ${FONT_MONO}`, 'ts-tabtext': `650 9.5px ${FONT_SANS}`, 'ts-code': `600 10.5px ${FONT_MONO}`, 'ts-title': `650 12.5px ${FONT_SANS}`, 'ts-note': `400 10px ${FONT_SANS}`, 'ts-mono': `700 11px ${FONT_MONO}` });
+    k.caption('本棚と試験台：テストは棚から 1 本ずつ台に留め、決まった命令の数まで動かして、ランプで判定');
     const s = k.wide;
     const L = s
-      ? { sheets: k.at(0.02, 0.12, 0.24, 0.84), table: k.at(0.3, 0.12, 0.36, 0.52), reel: k.at(0.3, 0.7, 0.36, 0.26), press: k.at(0.7, 0.12, 0.28, 0.6), circuit: k.at(0.7, 0.76, 0.28, 0.2) }
-      : { sheets: k.at(0.03, 0.1, 0.94, 0.17), table: k.at(0.03, 0.3, 0.94, 0.24), reel: k.at(0.03, 0.57, 0.46, 0.16), press: k.at(0.51, 0.57, 0.46, 0.26), circuit: k.at(0.03, 0.76, 0.46, 0.1) };
-    const nodes = Object.keys(DATA.atlas).length, flows = DATA.flows.filter((f) => !f.paper), papers = DATA.flows.filter((f) => f.paper);
-    const steps = flows.reduce((n, f) => n + f.steps.length, 0);
-    const placed = all.filter((n) => n.a && n.a.length).reduce((n, x) => n + x.a.length, 0);
-    const sheets = k.room(L.sheets, { at: my('read.py'), title: '手で書いた紙', sub: 'docs/atlas の層と流れを読む' });
-    const sr = { x: L.sheets.x + 12, y: L.sheets.y + 64, w: L.sheets.w - 24, h: L.sheets.h - 72 };
-    if (sr.h > 60) {
-      const rows = [[`節 ${nodes} 枚`, nodes], [`流れ ${flows.length} 本・${steps} 手順`, flows.length], [`中の紙 ${papers.length} 枚`, papers.length]];
-      rows.forEach(([label, n], i) => {
-        const y = sr.y + i * (sr.h / 3);
-        k.text(sr.x, y + 12, label, { cls: 'tiny' });
-        for (let j = 0; j < Math.min(n, 80); j++) k.rect({ x: sr.x + (j % 10) * (sr.w / 10) + 1, y: y + 18 + Math.floor(j / 10) * 9, w: sr.w / 10 - 2, h: 7 }, 'paper', 1);
+      ? { case: k.at(0.015, 0.09, 0.4, 0.88), bench: k.at(0.435, 0.09, 0.39, 0.88), side: k.at(0.845, 0.09, 0.14, 0.88) }
+      : { case: k.at(0.03, 0.09, 0.94, 0.27), bench: k.at(0.03, 0.38, 0.94, 0.45), side: k.at(0.03, 0.845, 0.94, 0.14) };
+
+    // --- the bookcase: every test file, by repository
+    const names = F('test.names') || [];
+    const repoOf = (n) => (n.startsWith('qa/') ? 'qa' : n.split('/').slice(0, 2).join('/'));
+    const groups = [];
+    for (const n of names) { const r = repoOf(n); let g = groups.find((x) => x[0] === r); if (!g) groups.push(g = [r, []]); g[1].push(n); }
+    groups.sort((x, y) => y[1].length - x[1].length);
+    const layerOfRepo = { 'system/MyOS': 'l-os', 'system/MyKernel': 'l-kernel', 'toolchain/MyStdLib': 'l-lib', 'system/MyAppFramework': 'l-lib' };
+    const Cs = L.case;
+    k.rect(Cs, 'ts-case', 6);
+    const inner = k.inset(Cs, 10, 10);
+    k.rect(inner, 'ts-back', 2);
+    k.text(inner.x + 6, inner.y + 16, `${names.length} 本の .test.mln`, { cls: 'ts-title' });
+    const shelves = s ? 3 : 2, shH = (inner.h - 26) / shelves;
+    const perShelf = Math.ceil(names.length / shelves);
+    let n0 = 0;
+    const flat = groups.flatMap(([repo, files]) => files.map((f, i) => [repo, f, i === 0]));
+    for (let sh = 0; sh < shelves; sh++) {
+      const y = inner.y + 24 + sh * shH, bookH = shH - 16;
+      k.rect({ x: inner.x, y: y + shH - 8, w: inner.w, h: 8 }, 'ts-shelf', 1);
+      const items = flat.slice(n0, n0 + perShelf);
+      n0 += perShelf;
+      const bw = inner.w / perShelf;
+      items.forEach(([repo, f, first], i) => {
+        const x = inner.x + i * bw;
+        const hgt = bookH * (0.82 + ((f.length * 7) % 18) / 100);
+        const r = { x: x + 1, y: y + shH - 8 - hgt, w: bw - 2, h: hgt };
+        k.rect(r, `ts-spine ${layerOfRepo[repo] || 'g-make'}`, 1.5);
+        if (bw > 11) k.text(r.x + r.w / 2 + 3, r.y + 6, f.split('/').pop().replace(/(\.dom)?(\.unsafe)?\.test\.mln$/, ''), { cls: 'ts-spinetext', rotate: 90, max: r.h - 10 });
+        if (first) {
+          const label = `${repo.split('/').pop()} ${groups.find((g) => g[0] === repo)[1].length}`, tw = k.textWidth(label, 'ts-tabtext') + 8;
+          k.rect({ x: r.x, y: y + shH - 7, w: tw, h: 12 }, 'ts-tab', 2);
+          k.text(r.x + 4, y + shH + 2, label, { cls: 'ts-tabtext' });
+        }
       });
     }
-    const table = k.room(L.table, { at: [my('check.py'), my('code_mylang.py'), my('code_rust.py'), my('dsa.py'), my('project.py')], title: '明かり台', sub: `節をコードに重ねて確かめる（コードを指す節 ${placed}）` });
-    const tr = { x: L.table.x + 14, y: L.table.y + 64, w: L.table.w - 28, h: L.table.h - 72 };
-    if (tr.h > 40) for (let i = 0; i < 6; i++) {
-      const c = { x: tr.x + (i % 3) * (tr.w / 3) + 4, y: tr.y + Math.floor(i / 3) * (tr.h / 2) + 4, w: tr.w / 3 - 8, h: tr.h / 2 - 8 };
-      k.rect(c, 'paper', 3);
-      k.rect({ x: c.x + 6, y: c.y + 6, w: c.w * 0.6, h: c.h * 0.5 }, 'tint g-see', 2);
-      for (let j = 0; j < 3; j++) k.line(c.x + 6, c.y + c.h * 0.65 + j * 5, c.x + c.w - 8, c.y + c.h * 0.65 + j * 5, 'wire');
-    }
-    const reel = k.room(L.reel, { at: my('traces.py'), title: '記録のリール', sub: 'MyProfiler の記録を節に当てる' });
-    const press = k.room(L.press, { at: [my('build.py'), a('viewer.html'), a('layout.js'), a('film'), my('film.py'), my('pages.py'), my('cli.py'), a('myatlas.py'), my('__init__.py')], title: '印刷機', sub: '文書マップ・動画・ページを 1 つの束に' });
-    const pr = { x: L.press.x + 14, y: L.press.y + 64, w: L.press.w - 28, h: L.press.h - 72 };
-    if (pr.h > 50) ['文書マップ', `動画 ${flows.length}`, '手描きのページ（この地図も）'].forEach((nm, i) => { const r = { x: pr.x + i * 8, y: pr.y + i * (pr.h / 3.4), w: pr.w - 16, h: pr.h / 3.4 - 6 }; k.rect(r, 'paper', 4); k.text(r.x + 8, r.y + 16, nm, { cls: 'tiny', max: r.w - 12 }); });
-    k.room(L.circuit, { at: a('circuit'), title: '回路の図を刷る', sub: 'cpu.v を Verilator で動かして' });
-    k.pipe(sheets, table, { from: s ? 'r' : 'b', to: s ? 'l' : 't', label: '節と流れ' });
-    k.pipe(reel, table, { from: 't', to: 'b', label: '走った記録' });
-    k.pipe(table, press, { from: s ? 'r' : 'r', to: s ? 'l' : 't', label: '確かめた地図' });
-  },
-});
+    k.hit(Cs, { at: my('TestDiscoverer.java'), title: '探す', sub: '*.test.mln を集める', key: 'case', rx: 6 });
 
-// MyProfiler: an itemised receipt. One typed key, charged line by line to the functions that spent it, as the
-// paint page's recording counted them; around it, the profiler's own parts.
-SCENE(P('profiler'), {
-  lead: `MyProfiler は明細書を書く。Editor に x を打った 1 打鍵（${man(DATA.measures.instr.total, '命令')}）を、使った関数ごとの行に分ける。番地は MyLinker の .map と .lines で名前にする。`,
-  draw(k) {
-    const p = (...x) => idOf(P('profiler'), 'myprofiler', ...x);
-    k.caption('明細書：1 打鍵の命令を、使った関数ごとに');
-    const s = k.wide;
-    const paper = s ? k.at(0.33, 0.1, 0.34, 0.87) : k.at(0.03, 0.1, 0.94, 0.56);
-    k.path(`M${paper.x},${paper.y} h${paper.w} v${paper.h - 10} l-10,10 l-10,-10 l-10,10 l-10,-10 l-10,10 L${paper.x},${paper.y + paper.h} Z`, 'paper');
-    k.text(paper.x + paper.w / 2, paper.y + 24, '1 打鍵の明細', { cls: 'title', anchor: 'middle' });
-    k.text(paper.x + paper.w / 2, paper.y + 40, 'Editor に x を打った 1 回（記録）', { cls: 'tiny', anchor: 'middle' });
-    // the line items: the functions that ran the most instructions themselves
-    const items = all.filter((n) => n.parent && n.parent.kind === 'file' && n.v[2]).sort((a, b) => b.v[2] - a.v[2]);
-    const rowsArea = { x: paper.x + 12, y: paper.y + 54, w: paper.w - 24, h: paper.h - 120 };
-    const rowH = 22, n = Math.max(0, Math.floor(rowsArea.h / rowH));
-    items.slice(0, n).forEach((it, i) => {
-      const r = { x: rowsArea.x, y: rowsArea.y + i * rowH, w: rowsArea.w, h: rowH - 3 };
-      k.chip(r, { at: it.id, title: `${it.name} · ${it.parent.name.replace(/(\.unsafe|\.model)?\.mln$/, '')}`, mono: true, num: man(it.v[2], '命令'), layer: (it.layer || 'other') });
+    // --- the bench
+    const Bn = L.bench;
+    k.rect(Bn, 'ts-bench', 10);
+    k.text(Bn.x + 12, Bn.y + 20, '試験台', { cls: 'ts-title' });
+    // mytest's three steps
+    const stepsR = k.row({ x: Bn.x + 12, y: Bn.y + 30, w: Bn.w - 24, h: s ? 40 : 34 }, 3, 16);
+    [[my('TestDiscoverer.java'), '1 探す'], [my('TestParser.java'), '2 印を読む'], [my('TestRunner.java'), '3 組んで走らせる']].forEach(([id, name], i) => {
+      k.rect(stepsR[i], 'ts-step', 6);
+      k.text(stepsR[i].x + stepsR[i].w / 2, stepsR[i].y + stepsR[i].h / 2 + 4, name, { cls: 'ts-title', anchor: 'middle', max: stepsR[i].w - 8 });
+      k.hit(stepsR[i], { at: id, title: name, sub: '', rx: 6 });
+      if (i) k.path(`M${stepsR[i - 1].x + stepsR[i - 1].w + 2},${stepsR[i].y + stepsR[i].h / 2} H${stepsR[i].x - 2}`, 'ts-arrow');
     });
-    const tot = DATA.measures.instr;
-    const ty = paper.y + paper.h - 56;
-    k.line(paper.x + 12, ty, paper.x + paper.w - 12, ty, 'wire');
-    k.text(paper.x + 14, ty + 18, '合計', { cls: 'label' });
-    k.text(paper.x + paper.w - 14, ty + 18, man(tot.total, '命令'), { cls: 'label', anchor: 'end' });
-    k.text(paper.x + 14, ty + 34, `うち名前の分からない小さな呼び出し ${pct(tot.folded || 0, tot.total)}`, { cls: 'tiny', max: paper.w - 28 });
-    // the profiler's own parts, around the receipt
-    const left = s ? k.at(0.02, 0.1, 0.28, 0.87) : k.at(0.03, 0.69, 0.46, 0.29);
-    const right = s ? k.at(0.7, 0.1, 0.28, 0.87) : k.at(0.51, 0.69, 0.46, 0.29);
-    const lp = [[[p('images.py'), p('mylinker.py')], '番地を名前に', '.map と .lines を読む'], [[p('profile.py'), p('report.py'), p('compare.py'), p('runs.py'), p('session.py')], '数える', '関数・行・費目・スレッドごと'], [[p('trace.py')], '1 打鍵を記録する', 'Editor にキーを打たせて']];
-    const rp = [[[p('bench.py'), p('uibench.py')], '測る', 'e2e の表・UI の値段'], [[p('frames.py'), p('pictures.py')], '時間の帯と絵', '1 コマずつ'], [[p('cli.py'), p('__init__.py'), idOf(P('profiler'), 'myprofiler.py')], '口', `${nf(F('profiler.commands'))} のコマンド`]];
-    const lc = k.col(left, lp.length, 10), rc = k.col(right, rp.length, 10);
-    lp.forEach(([ids, title, sub], i) => k.room(lc[i], { at: ids, title, sub }));
-    rp.forEach(([ids, title, sub], i) => k.room(rc[i], { at: ids, title, sub }));
+    // the fixture with the test clamped in it
+    const area = { x: Bn.x + 12, y: stepsR[0].y + stepsR[0].h + 16, w: Bn.w - 24, h: Bn.y + Bn.h - stepsR[0].y - stepsR[0].h - 28 };
+    const fx = { x: area.x, y: area.y + area.h * 0.08, w: area.w * 0.64, h: area.h * 0.6 };
+    k.rect(fx, 'ts-fixture', 8);
+    k.text(fx.x + 10, fx.y + 16, 'TestKit の台（テストにだけ入る土台）', { cls: 'ts-note', max: fx.w - 20 });
+    const card = { x: fx.x + 12, y: fx.y + 24, w: fx.w - 24, h: fx.h - 34 };
+    k.rect(card, 'ts-card', 3);
+    k.rect({ x: card.x + card.w * 0.2, y: card.y - 8, w: 30, h: 14 }, 'ts-clamp', 3);
+    k.rect({ x: card.x + card.w * 0.7, y: card.y - 8, w: 30, h: 14 }, 'ts-clamp', 3);
+    (F('test.example') || []).forEach((line, i) => { if (card.y + 22 + i * 15 < card.y + card.h - 16) k.text(card.x + 10, card.y + 20 + i * 15, line, { cls: 'ts-code', max: card.w - 16 }); });
+    k.text(card.x + 10, card.y + card.h - 8, 'MyStdLib の annotations_in_image（本物）', { cls: 'ts-note', max: card.w - 16 });
+    k.hit(fx, { at: t('MyLangTestKit'), title: 'TestKit', sub: '判定と差し替えの土台（テストにだけ入る）', rx: 8 });
+    // the budget counter
+    const mt = { x: fx.x + fx.w + 14, y: fx.y, w: area.x + area.w - fx.x - fx.w - 14, h: fx.h * 0.46 };
+    k.rect(mt, 'ts-meter', 6);
+    k.text(mt.x + 8, mt.y + 15, '命令の上限（既定）', { cls: 'ts-pnote', max: mt.w - 12 });
+    const budget = String(F('test.budget') || ''), dh = Math.min(22, (mt.w - 16) / Math.max(1, budget.length) / 0.72);
+    k.seg7(mt.x + 8, mt.y + 24, budget, dh);
+    if (mt.h > 64) k.text(mt.x + 8, mt.y + mt.h - 6, 'step: で 1 本ずつ変えられる', { cls: 'ts-pnote', max: mt.w - 12 });
+    k.hit(mt, { at: my('TestMeta.java'), title: '命令の上限', sub: `既定 ${nf(F('test.budget'))}`, rx: 6 });
+    // the lamp: the one serial line read back
+    const lp = { x: mt.x, y: mt.y + mt.h + 10, w: mt.w, h: fx.h - mt.h - 10 };
+    const lr = Math.min(18, lp.h * 0.25, lp.w * 0.18);
+    k.circle(lp.x + lr + 6, lp.y + lr + 6, lr, 'ts-lamp');
+    k.circle(lp.x + lr + 6, lp.y + lr + 6, lr * 0.7, 'ts-lampglass');
+    k.text(lp.x + 2 * lr + 14, lp.y + lr + 2, 'TEST_PASS', { cls: 'ts-mono', max: lp.w - 2 * lr - 16 });
+    k.text(lp.x + 2 * lr + 14, lp.y + lr + 16, 'TEST_FAIL:<理由>', { cls: 'ts-note', max: lp.w - 2 * lr - 16 });
+    if (lp.h > 70) k.lines(lp.x, lp.y + 2 * lr + 26, 'シリアルの 1 行を読んで判定する', lp.w, { cls: 'ts-note', n: 2, lh: 12 });
+    k.hit(lp, { at: my('TestRunner.java'), title: '判定', sub: 'シリアルの 1 行（TEST_PASS か TEST_FAIL）', key: 'lamp', rx: 6 });
+    // the mock leads
+    const ml = { x: area.x, y: fx.y + fx.h + 14, w: area.w, h: area.y + area.h - fx.y - fx.h - 14 };
+    const nm = F('test.mocks') || 8;
+    k.text(ml.x, ml.y + 10, `差し替えのクリップ ${nm}：決めた呼び出しを、テストの用意した関数へ`, { cls: 'ts-note', max: ml.w });
+    for (let i = 0; i < nm; i++) {
+      const x = ml.x + 16 + i * ((ml.w - 32) / Math.max(1, nm - 1)), y0 = ml.y + 18, y1 = ml.y + ml.h - 8;
+      k.path(`M${x},${y0} C${x + 12},${(y0 + y1) / 2} ${x - 12},${(y0 + y1) / 2} ${x},${y1 - 8}`, 'ts-lead');
+      k.path(`M${x - 5},${y1 - 8} L${x + 5},${y1 - 8} L${x + 3},${y1} L${x - 3},${y1} Z`, 'ts-clip');
+    }
+    k.hit(ml, { at: my('TestRunner.java'), title: '差し替え', sub: `${nm} か所まで`, key: 'mocks', rx: 6 });
+
+    // --- the rest of mytest
+    const Sd = L.side;
+    const rest = [[my('CompilerTestRunner.java'), 'コンパイラの試験', '通る・落ちる・警告と e2e'], [[my('Main.java'), my('SourceScanner.java'), my('Toolchain.java'), my('Processes.java')], 'mytest の口', 'Main・Toolchain ほか'], [my('unit'), '自分のテスト', 'JDK だけで']];
+    const rr = s ? k.col(Sd, 3, 12) : k.row(Sd, 3, 8);
+    rest.forEach(([ids, name, sub], i) => {
+      const r = rr[i], tab = Math.min(40, r.w * 0.4);
+      k.path(`M${r.x},${r.y + 8} H${r.x + 6} L${r.x + 12},${r.y} H${r.x + tab} L${r.x + tab + 6},${r.y + 8} H${r.x + r.w} V${r.y + r.h} H${r.x} Z`, 'ts-folder');
+      k.lines(r.x + 8, r.y + 26, name, r.w - 14, { cls: 'ts-title', n: 2, lh: 15 });
+      if (r.h > 60) k.lines(r.x + 8, r.y + 58, sub, r.w - 14, { cls: 'ts-note', n: 2, lh: 12 });
+      k.hit(r, { at: ids, title: name, sub, rx: 4 });
+    });
   },
 });
 
-// The editor's support: a switchboard. VS Code hands each edit to the Python operator, which forwards it down a
-// pipe to a C checker (the compiler's own lexer feeding an LR(1) table built by MySyntaxEngine) and paints the
-// answer in token colours; on save, a slower line asks mlc itself.
-SCENE(P('lsp'), {
-  lead: `エディタの支えは交換台。VS Code の拡張が Python の言語サーバを起こし、サーバは C の検査道具（コンパイラの字句 + MySyntaxEngine の LR(1) 表）に文字を渡して、返った JSON を ${nf(F('lsp.token_types'))} 種類の色に塗る。保存したときは mlc --check にも聞く。`,
+// MyAtlas as an investigation wall. Every node of the document map is a card pinned on the cork board, in a column
+// for its layer, by its real name; each of the three flows is a thread of its own colour, run from card to card
+// in the order of its steps. Beside the board: the light table where cards are laid over the code they name, the
+// reel of recorded runs, the circuit, and the press with the pages it prints (this map among them).
+SCENE(P('atlas'), {
+  lead: `MyAtlas は調べものの壁。手で書いた節 ${nf(Object.keys(DATA.atlas).length)} 枚を層ごとにボードに留め、流れ ${nf(DATA.flows.filter((f) => !f.paper).length)} 本の手順を糸でつなぐ。明かり台でそれをコードに重ねて確かめ、記録のリールを当て、印刷機が文書マップと動画と手描きのページを刷る。この地図もここで刷られる。`,
   draw(k) {
-    const l = (...x) => idOf(P('lsp'), ...x);
-    k.caption('交換台：VS Code → 言語サーバ → C の検査道具、保存のときは mlc にも');
+    const a = (...x) => idOf(P('atlas'), ...x), my = (f) => a('myatlas', f);
+    k.css('atlas', `
+      .at-frame { fill: var(--wood); stroke: var(--wood-2); stroke-width: 1.5; }
+      .at-cork { fill: color-mix(in srgb, var(--kraft) 80%, var(--l-app)); }
+      .at-fleck { fill: color-mix(in srgb, var(--kraft-2) 70%, transparent); }
+      .at-card { fill: var(--surface); stroke: color-mix(in srgb, var(--k) 60%, var(--border-strong)); stroke-width: 0.8; }
+      .at-cardband { fill: var(--k); }
+      .at-cardtext { font: 600 9.5px var(--font-mono); fill: var(--text); }
+      .at-col { font: 700 10.5px var(--font-sans); fill: var(--surface); letter-spacing: 0.06em; }
+      .at-colbg { fill: color-mix(in srgb, var(--text) 70%, transparent); }
+      .at-thread { fill: none; stroke-width: 1.8; stroke-linecap: round; opacity: 0.9; }
+      .at-thread.f0 { stroke: var(--l-kernel); } .at-thread.f1 { stroke: var(--accent); } .at-thread.f2 { stroke: var(--l-emu); }
+      .at-pin.f0 { fill: var(--l-kernel); } .at-pin.f1 { fill: var(--accent); } .at-pin.f2 { fill: var(--l-emu); }
+      .at-legend { font: 600 10.5px var(--font-sans); fill: var(--text); }
+      .at-glow { fill: var(--glow); stroke: var(--border-strong); }
+      .at-tablebody { fill: color-mix(in srgb, var(--text-3) 40%, var(--surface)); }
+      .at-code { fill: none; stroke: color-mix(in srgb, var(--text-3) 70%, transparent); stroke-width: 2; stroke-linecap: round; }
+      .at-over { fill: color-mix(in srgb, var(--l-os) 28%, transparent); stroke: var(--l-os); stroke-width: 1; }
+      .at-reel { fill: var(--chip); }
+      .at-reelhole { fill: var(--surface-2); }
+      .at-film { fill: var(--chip); }
+      .at-press { fill: color-mix(in srgb, var(--g-see) 25%, var(--surface)); stroke: var(--text-2); stroke-width: 1.3; }
+      .at-roller { fill: var(--text-2); }
+      .at-sheet { fill: var(--surface); stroke: var(--border-strong); }
+      .at-sheettext { font: 600 10px var(--font-sans); fill: var(--text); }
+      .at-blue { fill: color-mix(in srgb, var(--accent) 22%, var(--surface)); stroke: var(--accent); stroke-width: 1; }
+      .at-blueline { fill: none; stroke: var(--accent); stroke-width: 1; opacity: 0.7; }
+      .at-title { font: 650 12.5px var(--font-sans); fill: var(--text); }
+      .at-note { font: 400 10px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
+    `);
+    Object.assign(FONTS, { 'at-cardtext': `600 9.5px ${FONT_MONO}`, 'at-col': `700 10.5px ${FONT_SANS}`, 'at-legend': `600 10.5px ${FONT_SANS}`, 'at-sheettext': `600 10px ${FONT_SANS}`, 'at-title': `650 12.5px ${FONT_SANS}`, 'at-note': `400 10px ${FONT_SANS}` });
+    k.caption('調べものの壁：節のカードを層ごとに留め、流れの手順を糸でつなぐ');
     const s = k.wide;
     const L = s
-      ? { code: k.at(0.02, 0.12, 0.22, 0.84), server: k.at(0.3, 0.12, 0.3, 0.52), check: k.at(0.66, 0.12, 0.32, 0.36), engine: k.at(0.66, 0.56, 0.32, 0.4), mlc: k.at(0.3, 0.74, 0.3, 0.22) }
-      : { code: k.at(0.03, 0.1, 0.94, 0.2), server: k.at(0.03, 0.33, 0.94, 0.16), check: k.at(0.03, 0.52, 0.46, 0.16), engine: k.at(0.51, 0.52, 0.46, 0.16), mlc: k.at(0.03, 0.71, 0.94, 0.12) };
-    const code = k.room(L.code, { at: l('VS Code 拡張'), title: 'VS Code', sub: `${nf(F('lsp.token_types'))} 種類の色で塗る` });
-    const names = F('lsp.token_names') || [];
-    const cr = { x: L.code.x + 12, y: L.code.y + 64, w: L.code.w - 24, h: L.code.h - 72 };
-    if (cr.h > 40 && names.length) {
-      const cols = s ? 1 : 4, rows = Math.ceil(names.length / cols), rh = Math.min(22, cr.h / rows), cw = cr.w / cols;
-      names.forEach((nm, i) => { const x = cr.x + Math.floor(i / rows) * cw, y = cr.y + (i % rows) * rh; k.rect({ x, y: y + 3, w: 10, h: rh - 6 }, 'tint g-see', 2); k.text(x + 16, y + rh - 6, nm, { cls: 'mono', max: cw - 18 }); });
-      k.text(cr.x, Math.min(cr.y + cr.h - 4, cr.y + rows * rh + 16), '色そのものはエディタのテーマが決める', { cls: 'tiny', max: cr.w });
+      ? { board: k.at(0.015, 0.09, 0.575, 0.88), table: k.at(0.615, 0.09, 0.37, 0.27), reel: k.at(0.615, 0.39, 0.17, 0.22), circuit: k.at(0.8, 0.39, 0.185, 0.22), press: k.at(0.615, 0.64, 0.37, 0.33) }
+      : { board: k.at(0.03, 0.09, 0.94, 0.48), table: k.at(0.03, 0.59, 0.46, 0.17), reel: k.at(0.51, 0.59, 0.22, 0.17), circuit: k.at(0.75, 0.59, 0.22, 0.17), press: k.at(0.03, 0.78, 0.94, 0.2) };
+
+    // --- the cork board, the cards by layer
+    const Bd = L.board;
+    k.rect(Bd, 'at-frame', 6);
+    const cork = k.inset(Bd, 9);
+    k.rect(cork, 'at-cork', 2);
+    for (let i = 0; i < 90; i++) k.circle(cork.x + ((i * 97) % 1000) / 1000 * cork.w, cork.y + ((i * 61) % 1000) / 1000 * cork.h, 1.2, 'at-fleck');
+    const order = ['app', 'lib', 'contract', 'os', 'kernel', 'emu', 'context', 'policy'];
+    const colName = { app: 'アプリ', lib: 'ライブラリ', contract: '決まり', os: 'OS', kernel: 'カーネル', emu: '機械', context: '外', policy: '方針' };
+    const nodes = Object.entries(DATA.atlas).map(([id, [name, layer]]) => ({ id, name, layer }));
+    const cols = order.filter((ly) => nodes.some((n) => n.layer === ly));
+    // the small columns share one column of the board
+    const merged = s ? [['app'], ['lib', 'contract'], ['os'], ['kernel'], ['emu', 'context', 'policy']] : [['app', 'lib'], ['contract', 'emu', 'context', 'policy'], ['os'], ['kernel']];
+    const colsUsed = merged.map((g) => g.filter((ly) => cols.includes(ly))).filter((g) => g.length);
+    const cw = (cork.w - 8) / colsUsed.length;
+    const where = new Map();
+    const layerCls = { app: 'l-app', lib: 'l-lib', contract: 'l-other', os: 'l-os', kernel: 'l-kernel', emu: 'l-emu', context: 'g-see', policy: 'g-make' };
+    colsUsed.forEach((group, c) => {
+      const items = group.flatMap((ly) => nodes.filter((n) => n.layer === ly).map((n) => ({ ...n, head: false })));
+      const x = cork.x + 4 + c * cw;
+      const headH = 18, ch = Math.min(26, (cork.h - headH - 12) / Math.max(1, items.length + group.length - 1) - 3);
+      k.rect({ x: x + 3, y: cork.y + 6, w: cw - 6, h: headH - 2 }, 'at-colbg', 3);
+      k.text(x + cw / 2, cork.y + 18, group.map((ly) => colName[ly]).join('・'), { cls: 'at-col', anchor: 'middle', max: cw - 10 });
+      let y = cork.y + headH + 10, last = null;
+      items.forEach((n, i) => {
+        if (last && last !== n.layer) y += ch * 0.5;
+        last = n.layer;
+        const r = { x: x + 5 + (i % 2) * 3, y, w: cw - 13, h: ch };
+        k.rect(r, `at-card ${layerCls[n.layer] || 'l-other'}`, 1.5);
+        k.rect({ x: r.x, y: r.y, w: 3, h: r.h }, `at-cardband ${layerCls[n.layer] || 'l-other'}`, 1);
+        if (ch >= 11) k.text(r.x + 7, r.y + Math.min(ch / 2 + 3.5, 13), n.name, { cls: 'at-cardtext', max: r.w - 10 });
+        where.set(n.id, [r.x + r.w * 0.5, r.y + r.h / 2, r]);
+        y += ch + 3;
+      });
+    });
+    // the threads: each flow from card to card, in the order of its steps
+    const flows = DATA.flows.filter((f) => !f.paper).slice(0, 3);
+    flows.forEach((f, fi) => {
+      let d = '';
+      f.steps.forEach(([from, to], j) => {
+        const p = where.get(from), q = where.get(to);
+        if (!p || !q) return;
+        const sag = 18 + ((j * 13) % 22);
+        d += `${d ? '' : `M${p[0]},${p[1]}`} Q${(p[0] + q[0]) / 2 + (fi - 1) * 6},${Math.max(p[1], q[1]) + sag} ${q[0]},${q[1]}`;
+        if (!d.startsWith('M')) d = `M${p[0]},${p[1]}${d}`;
+      });
+      if (d) k.path(d, `at-thread f${fi}`);
+      for (const [from, to] of f.steps) for (const id of [from, to]) { const p = where.get(id); if (p) k.circle(p[0] + (fi - 1) * 4, p[1], 2.6, `at-pin f${fi}`); }
+    });
+    // the legend of the threads
+    const lgW = Math.min(cork.w - 16, s ? cork.w * 0.62 : cork.w - 16), lgH = flows.length * 14 + 10;
+    const lg = { x: cork.x + 8, y: cork.y + cork.h - 8 - lgH };
+    k.rect({ x: lg.x, y: lg.y, w: lgW, h: lgH }, 'at-sheet', 2);
+    flows.forEach((f, fi) => {
+      const y = lg.y + 16 + fi * 14;
+      k.line(lg.x + 8, y - 3, lg.x + 26, y - 3, `at-thread f${fi}`);
+      k.text(lg.x + 32, y, `${f.title || f.name || f.id}（${f.steps.length} 手順）`, { cls: 'at-legend', max: lgW - 40 });
+    });
+    k.hit(Bd, { at: my('read.py'), title: '手で書いた紙', sub: 'docs/atlas の層と流れを読む', key: 'board', rx: 6 });
+
+    // --- the light table: a card laid over the code it names
+    const Tb = L.table;
+    k.rect(Tb, 'at-tablebody', 8);
+    const gl = k.inset(Tb, 10, 26);
+    k.rect(gl, 'at-glow', 4);
+    k.text(Tb.x + 10, Tb.y + 18, '明かり台：節をコードに重ねて確かめる', { cls: 'at-title', max: Tb.w - 16 });
+    for (let i = 0; i < Math.floor((gl.h - 10) / 9); i++) k.line(gl.x + 10 + (i % 3) * 12, gl.y + 8 + i * 9, gl.x + gl.w * (0.4 + ((i * 37) % 50) / 100), gl.y + 8 + i * 9, 'at-code');
+    const placed = all.filter((n) => n.a && n.a.length).reduce((nn, x) => nn + x.a.length, 0);
+    const ov = { x: gl.x + gl.w * 0.42, y: gl.y + gl.h * 0.22, w: gl.w * 0.5, h: gl.h * 0.5 };
+    k.rect(ov, 'at-over', 3);
+    k.text(ov.x + 6, ov.y + 14, `コードを指す節 ${placed}`, { cls: 'at-note', max: ov.w - 8 });
+    k.hit(Tb, { at: [my('check.py'), my('code_mylang.py'), my('code_rust.py'), my('dsa.py'), my('project.py')], title: '明かり台', sub: `節をコードに重ねて確かめる（コードを指す節 ${placed}）`, rx: 8 });
+
+    // --- the reel of recorded runs
+    const Rl = L.reel, rr = Math.min(Rl.w, Rl.h - 20) * 0.34, rc = [Rl.x + rr + 6, Rl.y + Rl.h / 2 + 6];
+    k.text(Rl.x, Rl.y + 10, '記録のリール', { cls: 'at-title', max: Rl.w });
+    k.path(`M${rc[0]},${rc[1] + rr - 2} H${Rl.x + Rl.w} V${rc[1] + rr - 14} H${rc[0]}`, 'at-film');
+    k.circle(rc[0], rc[1], rr, 'at-reel');
+    for (let i = 0; i < 5; i++) { const an = (i / 5) * Math.PI * 2; k.circle(rc[0] + Math.cos(an) * rr * 0.55, rc[1] + Math.sin(an) * rr * 0.55, rr * 0.2, 'at-reelhole'); }
+    k.circle(rc[0], rc[1], rr * 0.12, 'at-reelhole');
+    k.hit(Rl, { at: my('traces.py'), title: '記録のリール', sub: 'MyProfiler の記録を節に当てる', rx: 6 });
+
+    // --- the circuit
+    const Ci = L.circuit;
+    k.rect({ x: Ci.x, y: Ci.y + 16, w: Ci.w, h: Ci.h - 16 }, 'at-blue', 4);
+    k.text(Ci.x, Ci.y + 10, '回路の図', { cls: 'at-title', max: Ci.w });
+    const cb = k.inset({ x: Ci.x, y: Ci.y + 16, w: Ci.w, h: Ci.h - 16 }, 10);
+    k.rect({ x: cb.x + cb.w * 0.3, y: cb.y + cb.h * 0.25, w: cb.w * 0.4, h: cb.h * 0.5 }, 'at-blueline', 2);
+    for (let i = 0; i < 4; i++) { const y = cb.y + cb.h * (0.32 + i * 0.12); k.line(cb.x, y, cb.x + cb.w * 0.3, y, 'at-blueline'); k.line(cb.x + cb.w * 0.7, y, cb.x + cb.w, y, 'at-blueline'); }
+    k.hit(Ci, { at: a('circuit'), title: '回路の図を刷る', sub: 'cpu.v を Verilator で動かして', rx: 4 });
+
+    // --- the press and what it prints
+    const Pr = L.press;
+    k.text(Pr.x, Pr.y + 10, '印刷機：文書マップ・動画・手描きのページを 1 つの束に', { cls: 'at-title', max: Pr.w });
+    const pm = { x: Pr.x, y: Pr.y + 20, w: Pr.w * 0.34, h: Pr.h - 26 };
+    k.rect(pm, 'at-press', 6);
+    for (let i = 0; i < 2; i++) k.circle(pm.x + pm.w * (0.3 + i * 0.4), pm.y + pm.h * 0.4, Math.min(pm.w, pm.h) * 0.16, 'at-roller');
+    k.text(pm.x + pm.w / 2, pm.y + pm.h - 10, 'build.py', { cls: 'at-note', anchor: 'middle' });
+    const pages = ['文書マップ', `動画 ${flows.length} 本`, ...PAGES.map((p2) => p2.title), '全体の地図（これ）'];
+    const sx = pm.x + pm.w + 16, sw = Pr.x + Pr.w - sx, per = s ? 2 : 3, rows = Math.ceil(pages.length / per), shh = Math.min(20, (pm.h - 2) / rows - 3);
+    pages.forEach((nm, i) => {
+      const r = { x: sx + (i % per) * (sw / per), y: pm.y + Math.floor(i / per) * (shh + 3), w: sw / per - 6, h: shh };
+      k.rect(r, 'at-sheet', 2);
+      k.text(r.x + 6, r.y + shh / 2 + 3.5, nm, { cls: 'at-sheettext', max: r.w - 10 });
+    });
+    k.hit(Pr, { at: [my('build.py'), a('viewer.html'), a('layout.js'), a('film'), my('film.py'), my('pages.py'), my('cli.py'), a('myatlas.py'), my('__init__.py')], title: '印刷機', sub: '文書マップ・動画・ページを 1 つの束に', rx: 6 });
+  },
+});
+
+// MyProfiler as a cash register and its receipt. The key that was recorded (x, typed into the Editor) goes in; the
+// register's keys are the profiler's parts; the display shows the total; the receipt itemises the instructions by
+// part, with each part's dearest functions under it, the calls too small to have a name folded into one line, and
+// the total, as the paint page's recording counted them.
+SCENE(P('profiler'), {
+  lead: `MyProfiler はレジ。Editor に x を打った 1 打鍵（${man(DATA.measures.instr.total, '命令')}）を、部品ごとの小計と、命令を多く使った関数の明細に分けてレシートに打つ。番地は MyLinker の .map と .lines で名前にする。`,
+  draw(k) {
+    const p = (...x) => idOf(P('profiler'), 'myprofiler', ...x);
+    k.css('profiler', `
+      .rc-paper { fill: var(--receipt); stroke: var(--border-strong); }
+      .rc-head { font: 800 15px var(--font-mono); fill: var(--text); letter-spacing: 0.1em; }
+      .rc-text { font: 500 10.5px var(--font-mono); fill: var(--text); }
+      .rc-dim { font: 500 10px var(--font-mono); fill: var(--text-2); }
+      .rc-sec { font: 700 11px var(--font-mono); fill: var(--text); }
+      .rc-num { font: 600 10.5px var(--font-mono); fill: var(--text); font-variant-numeric: tabular-nums; }
+      .rc-total { font: 800 13px var(--font-mono); fill: var(--text); }
+      .rc-dash { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 3 3; }
+      .rc-rule { stroke: var(--text); stroke-width: 1.2; }
+      .rc-dots { stroke: var(--text-3); stroke-width: 1; stroke-dasharray: 1 3; }
+      .rc-body { fill: color-mix(in srgb, var(--g-see) 30%, var(--surface)); stroke: var(--text-2); stroke-width: 1.5; }
+      .rc-body2 { fill: color-mix(in srgb, var(--g-see) 45%, var(--surface)); stroke: var(--text-2); stroke-width: 1.2; }
+      .rc-display { fill: var(--panel); }
+      .rc-key { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.2; }
+      .rc-keyshadow { fill: color-mix(in srgb, var(--text) 25%, transparent); }
+      .rc-keytext { font: 650 11px var(--font-sans); fill: var(--text); }
+      .rc-keysub { font: 400 9px var(--font-mono); fill: var(--text-2); }
+      .rc-slot { fill: var(--chip); }
+      .rc-cap { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.5; }
+      .rc-capside { fill: color-mix(in srgb, var(--text-3) 30%, var(--surface)); stroke: var(--text-2); stroke-width: 1.2; }
+      .rc-capletter { font: 600 30px var(--font-sans); fill: var(--text); }
+      .rc-arrow { fill: none; stroke: var(--l-app); stroke-width: 2; stroke-dasharray: 5 4; }
+      .rc-arrowhead { fill: var(--l-app); }
+      .rc-note { font: 400 10.5px var(--font-sans); fill: var(--text-2); }
+      .rc-panel { font: 400 9.5px var(--font-sans); fill: var(--panel-dim); }
+    `);
+    Object.assign(FONTS, { 'rc-head': `800 15px ${FONT_MONO}`, 'rc-text': `500 10.5px ${FONT_MONO}`, 'rc-dim': `500 10px ${FONT_MONO}`, 'rc-sec': `700 11px ${FONT_MONO}`, 'rc-num': `600 10.5px ${FONT_MONO}`, 'rc-total': `800 13px ${FONT_MONO}`, 'rc-keytext': `650 11px ${FONT_SANS}`, 'rc-keysub': `400 9px ${FONT_MONO}`, 'rc-note': `400 10.5px ${FONT_SANS}` });
+    k.caption('レジとレシート：1 打鍵の命令を、部品の小計と関数の明細に');
+    const s = k.wide;
+    const ins = DATA.measures.instr;
+    const L = s
+      ? { key: k.at(0.02, 0.12, 0.17, 0.3), reg: k.at(0.03, 0.46, 0.4, 0.51), paper: k.at(0.47, 0.06, 0.33, 0.925), side: k.at(0.82, 0.1, 0.165, 0.87) }
+      : { key: null, reg: k.at(0.03, 0.72, 0.94, 0.26), paper: k.at(0.08, 0.085, 0.84, 0.62), side: null };
+
+    // --- the receipt
+    const Pp = L.paper;
+    const tooth = 8, bottom = Pp.y + Pp.h;
+    let d = `M${Pp.x},${Pp.y} H${Pp.x + Pp.w} V${bottom - tooth}`;
+    for (let x = Pp.x + Pp.w; x > Pp.x; x -= tooth * 2) d += ` L${Math.max(Pp.x, x - tooth)},${bottom} L${Math.max(Pp.x, x - tooth * 2)},${bottom - tooth}`;
+    k.path(`${d} Z`, 'rc-paper');
+    const inX = Pp.x + 14, inW = Pp.w - 28;
+    let y = Pp.y + 26;
+    const center = (text, cls) => { k.text(Pp.x + Pp.w / 2, y, text, { cls, anchor: 'middle', max: inW }); };
+    center('MyProfiler', 'rc-head'); y += 17;
+    center('1 打鍵の明細', 'rc-text'); y += 14;
+    center((ins.title || '').replace(/、すべての呼び出し$/, ''), 'rc-dim'); y += 13;
+    if (ins.date) { center(ins.date.replace('T', ' ').slice(0, 16), 'rc-dim'); y += 8; }
+    k.line(inX, y, inX + inW, y, 'rc-dash'); y += 16;
+    const row = (label, num, cls = 'rc-text', ncls = 'rc-num', indent = 0) => {
+      const nw = num ? k.textWidth(num, ncls) : 0;
+      const lt = k.text(inX + indent, y, label, { cls, max: inW - indent - nw - 14 });
+      const lw = lt ? k.textWidth(lt.textContent, cls) : 0;
+      if (num) { k.line(inX + indent + lw + 4, y - 3, inX + inW - nw - 4, y - 3, 'rc-dots'); k.text(inX + inW, y, num, { cls: ncls, anchor: 'end' }); }
+    };
+    // the parts, dearest first, each with its dearest functions
+    const parts = ROOT.c.filter((x) => x.v[2]).sort((a2, b2) => b2.v[2] - a2.v[2]);
+    const fns = all.filter((n) => n.parent && n.parent.kind === 'file' && n.v[2]);
+    const lineH = 14, room = bottom - tooth - 92 - y;
+    const perPart = Math.max(0, Math.min(4, Math.floor((room / lineH - parts.length * 1.4) / parts.length)));
+    for (const part of parts) {
+      row(part.name, fmt.format(part.v[2]), 'rc-sec', 'rc-sec');
+      y += lineH;
+      const mine = fns.filter((n) => lineage(n)[1] === part).sort((a2, b2) => b2.v[2] - a2.v[2]).slice(0, perPart);
+      // a name that comes twice says its file
+      const twice = new Set(mine.map((n) => n.name).filter((nm, i, arr) => arr.indexOf(nm) !== i));
+      for (const fn2 of mine) { row(twice.has(fn2.name) ? `${fn2.name} · ${fn2.parent.name.replace(/(\.unsafe|\.model)?\.mln$/, '')}` : fn2.name, fmt.format(fn2.v[2]), 'rc-dim', 'rc-num', 12); y += lineH - 1; }
+      y += 4;
     }
-    const server = k.room(L.server, { at: l('言語サーバ'), title: '言語サーバ（Python）', sub: '診断・意味の色・定義へ飛ぶ・参照' });
-    const check = k.room(L.check, { at: idOf(P('mlc'), 'tools'), title: '検査道具（C）', sub: 'コンパイラの字句で読み、JSON 1 行で返す' });
-    const engine = k.room(L.engine, { at: l('MySyntaxEngine'), title: 'MySyntaxEngine', sub: '文法から LR(1) の表を作って読む' });
-    const mlc = k.room(L.mlc, { at: idOf(P('mlc'), 'driver'), title: 'mlc --check', sub: '保存したとき、本物のコンパイラの誤り' });
-    k.pipe(code, server, { from: s ? 'r' : 'b', to: s ? 'l' : 't', label: 'LSP（JSON-RPC）' });
-    if (s) {
-      const ry = (f) => L.check.y + L.check.h * f;
-      k.pipe([L.server.x + L.server.w, ry(0.4)], [L.check.x, ry(0.4)], { straight: true, label: 'content <バイト数> と文字' });
-      k.pipe([L.check.x, ry(0.75)], [L.server.x + L.server.w, ry(0.75)], { straight: true, label: 'JSON 1 行', kind: 'faint', dy: 14 });
-    } else {
-      k.pipe(server, check, { from: 'b', to: 't', label: '文字' });
+    const named = parts.reduce((a2, x) => a2 + x.v[2], 0);
+    k.line(inX, y - 6, inX + inW, y - 6, 'rc-dash');
+    y += 8;
+    row('小計（名前の分かる分）', fmt.format(named)); y += lineH;
+    row('名前の無い小さな呼び出し', fmt.format(ins.folded || 0)); y += lineH;
+    if (ins.lost) { row('数え落とし', fmt.format(ins.lost)); y += lineH; }
+    k.line(inX, y - 6, inX + inW, y - 6, 'rc-rule');
+    k.line(inX, y - 3, inX + inW, y - 3, 'rc-rule');
+    y += 12;
+    row('合計（命令）', fmt.format(ins.total), 'rc-total', 'rc-total');
+    y += 20;
+    center('番地は .map と .lines で名前に', 'rc-dim');
+    k.hit(Pp, { at: [p('profile.py'), p('report.py')], title: '明細', sub: '関数・行・費目ごとに数える', key: 'receipt', rx: 4 });
+
+    // --- the register
+    const Rg = L.reg;
+    const top = { x: Rg.x + Rg.w * 0.08, y: Rg.y, w: Rg.w * 0.84, h: Rg.h * 0.3 };
+    k.path(`M${Rg.x},${Rg.y + Rg.h} L${Rg.x + Rg.w * 0.05},${top.y + top.h} H${Rg.x + Rg.w * 0.95} L${Rg.x + Rg.w},${Rg.y + Rg.h} Z`, 'rc-body');
+    k.rect(top, 'rc-body2', 8);
+    const disp = { x: top.x + 10, y: top.y + 10, w: top.w * 0.62, h: top.h - 20 };
+    k.rect(disp, 'rc-display', 4);
+    const digits = String(ins.total || 0);
+    const dh = Math.min(disp.h - 16, (disp.w - 16) / digits.length / 0.72);
+    k.seg7(disp.x + disp.w - 8 - (digits.length * dh * 0.72 - dh * 0.2), disp.y + disp.h - dh - 6, digits, dh);
+    k.text(disp.x + 6, disp.y + 11, '合計（命令）', { cls: 'rc-panel' });
+    const slot = { x: top.x + top.w * 0.7, y: top.y + top.h * 0.3, w: top.w * 0.26, h: 6 };
+    k.rect(slot, 'rc-slot', 2);
+    const keys = [
+      [[p('images.py'), p('mylinker.py')], '番地を名前に', '.map .lines'], [[p('profile.py'), p('report.py'), p('compare.py'), p('runs.py'), p('session.py')], '数える', 'profile.py'],
+      [[p('trace.py')], '1 打鍵を記録', 'trace.py'], [[p('bench.py'), p('uibench.py')], '測る', 'bench.py'],
+      [[p('frames.py'), p('pictures.py')], '時間の帯と絵', 'frames.py'], [[p('cli.py'), p('__init__.py'), idOf(P('profiler'), 'myprofiler.py')], '口', `${nf(F('profiler.commands'))} のコマンド`],
+    ];
+    const pad = { x: Rg.x + Rg.w * 0.1, y: top.y + top.h + 14, w: Rg.w * 0.8, h: Rg.y + Rg.h - top.y - top.h - 24 };
+    const kc = 3, kr = 2, kw = pad.w / kc, kh = pad.h / kr;
+    keys.forEach(([ids, name, sub], i) => {
+      const r = { x: pad.x + (i % kc) * kw + 5, y: pad.y + Math.floor(i / kc) * kh + 4, w: kw - 10, h: kh - 10 };
+      k.rect({ x: r.x + 2, y: r.y + 4, w: r.w, h: r.h }, 'rc-keyshadow', 6);
+      k.rect(r, 'rc-key', 6);
+      k.text(r.x + r.w / 2, r.y + r.h / 2 - (r.h > 34 ? 2 : -4), name, { cls: 'rc-keytext', anchor: 'middle', max: r.w - 8 });
+      if (r.h > 34) k.text(r.x + r.w / 2, r.y + r.h / 2 + 12, sub, { cls: 'rc-keysub', anchor: 'middle', max: r.w - 8 });
+      k.hit(r, { at: ids, title: name, sub, rx: 6 });
+    });
+
+    // --- the key that was recorded, going in
+    if (L.key) {
+      const Ky = L.key, cs = Math.min(Ky.w, Ky.h) * 0.62, cap = { x: Ky.x + (Ky.w - cs) / 2, y: Ky.y + 10, w: cs, h: cs };
+      k.rect({ x: cap.x - 6, y: cap.y + 6, w: cap.w + 12, h: cap.h + 6 }, 'rc-capside', 10);
+      k.rect(cap, 'rc-cap', 9);
+      k.text(cap.x + cap.w / 2, cap.y + cap.h / 2 + 10, 'x', { cls: 'rc-capletter', anchor: 'middle' });
+      k.text(Ky.x + Ky.w / 2, cap.y + cap.h + 30, '記録した 1 打鍵', { cls: 'rc-note', anchor: 'middle' });
+      k.path(`M${Ky.x + Ky.w / 2},${cap.y + cap.h + 40} C${Ky.x + Ky.w / 2},${top.y - 20} ${top.x + 40},${top.y - 30} ${top.x + 40},${top.y - 4}`, 'rc-arrow');
+      k.path(`M${top.x + 40},${top.y - 2} l-5,-9 l10,0 Z`, 'rc-arrowhead');
+      k.hit({ x: Ky.x, y: Ky.y, w: Ky.w, h: cap.h + 40 }, { at: p('trace.py'), title: '1 打鍵を記録する', sub: 'Editor にキーを打たせて', key: 'key', rx: 8 });
     }
-    k.pipe(check, engine, { from: s ? 'b' : 'r', to: s ? 't' : 'l', label: '記号の番号' });
-    k.pipe(server, mlc, { from: 'b', to: 't', label: '保存のとき', kind: 'faint' });
+    // --- beside it: what a part of the receipt says
+    if (L.side) {
+      const Sd = L.side;
+      k.lines(Sd.x, Sd.y + 14, `いちばん大きいのは ${parts[0] ? parts[0].name : ''}（${parts[0] ? pct(parts[0].v[2], ins.total) : ''}）。名前の無い小さな呼び出しが ${pct(ins.folded || 0, ins.total)} ある。`, Sd.w, { cls: 'rc-note', n: 6, lh: 15 });
+    }
+  },
+});
+
+// The editor's support as a manual switchboard. VS Code is the caller on the line; the board's jacks are the LSP
+// methods the language server answers (read from its dispatch); cords from the three that do the work run out to
+// the C checker (the compiler's own lexer and MySyntaxEngine's LR(1) table), to mlc --check on save, and to the
+// colour card of the token types the server paints with.
+SCENE(P('lsp'), {
+  lead: `エディタの支えは電話の交換台。VS Code の拡張が Python の言語サーバを起こし、サーバは受けた ${nf((F('lsp.methods') || []).length)} 種類の要求を盤でつなぐ。文字が変わると C の検査道具（コンパイラの字句 + MySyntaxEngine の LR(1) 表）に聞き、返った JSON を ${nf(F('lsp.token_types'))} 種類の色に塗る。保存したときは mlc --check にも聞く。`,
+  draw(k) {
+    const l = (...x) => idOf(P('lsp'), ...x);
+    k.css('lsp', `
+      .sw-cab { fill: var(--wood); stroke: var(--wood-2); stroke-width: 1.6; }
+      .sw-panel { fill: color-mix(in srgb, var(--chip) 88%, var(--wood)); }
+      .sw-jack { fill: var(--chip); stroke: var(--pin); stroke-width: 1.4; }
+      .sw-jackon { fill: var(--chip); stroke: var(--lamp); stroke-width: 2; }
+      .sw-lamp { fill: var(--lamp-off); } .sw-lampon { fill: var(--lamp); }
+      .sw-label { font: 600 9.5px var(--font-mono); fill: var(--chip-ink); }
+      .sw-group { font: 700 10px var(--font-sans); fill: var(--silk); letter-spacing: 0.08em; }
+      .sw-shelf { fill: var(--wood-2); }
+      .sw-plug { fill: var(--pin); stroke: color-mix(in srgb, var(--pin) 55%, black); stroke-width: 0.8; }
+      .sw-cord { fill: none; stroke-width: 3; stroke-linecap: round; }
+      .sw-cord.c0 { stroke: var(--l-os); } .sw-cord.c1 { stroke: var(--l-kernel); } .sw-cord.c2 { stroke: var(--l-lib); }
+      .sw-trunk { fill: none; stroke: var(--text-2); stroke-width: 3; stroke-linecap: round; }
+      .sw-box { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.3; }
+      .sw-title { font: 650 12.5px var(--font-sans); fill: var(--text); }
+      .sw-note { font: 400 10px var(--font-sans); fill: var(--text-2); }
+      .sw-mono { font: 600 10px var(--font-mono); fill: var(--text); }
+      .sw-swatch { fill: color-mix(in srgb, var(--text-3) 20%, var(--surface)); stroke: var(--border-strong); }
+      .sw-win { fill: var(--term); }
+      .sw-winbar { fill: color-mix(in srgb, var(--term) 70%, var(--text-3)); }
+      .sw-codeline { fill: none; stroke: var(--k, var(--term-ink)); stroke-width: 3; stroke-linecap: round; opacity: 0.85; }
+      .sw-outlet { fill: var(--chip); stroke: var(--pin); stroke-width: 1.2; }
+      .sw-grid { fill: none; stroke: var(--border-strong); stroke-width: 0.8; }
+      .sw-cell { font: 500 8.5px var(--font-mono); fill: var(--text-2); }
+    `);
+    Object.assign(FONTS, { 'sw-label': `600 9.5px ${FONT_MONO}`, 'sw-group': `700 10px ${FONT_SANS}`, 'sw-title': `650 12.5px ${FONT_SANS}`, 'sw-note': `400 10px ${FONT_SANS}`, 'sw-mono': `600 10px ${FONT_MONO}` });
+    k.caption('交換台：VS Code の要求を、盤でつなぐ。文字は C の検査道具へ、保存は mlc へ');
+    const s = k.wide;
+    const L = s
+      ? { code: k.at(0.015, 0.1, 0.18, 0.3), card: k.at(0.015, 0.44, 0.18, 0.53), board: k.at(0.215, 0.09, 0.46, 0.88), check: k.at(0.7, 0.1, 0.285, 0.25), engine: k.at(0.7, 0.4, 0.285, 0.3), mlc: k.at(0.7, 0.75, 0.285, 0.2) }
+      : { code: k.at(0.03, 0.09, 0.44, 0.13), card: k.at(0.5, 0.09, 0.47, 0.13), board: k.at(0.03, 0.235, 0.94, 0.515), check: k.at(0.03, 0.77, 0.46, 0.1), engine: k.at(0.51, 0.77, 0.46, 0.1), mlc: k.at(0.03, 0.885, 0.94, 0.1) };
+
+    // --- VS Code, the caller
+    const Cd = L.code;
+    k.rect(Cd, 'sw-win', 6);
+    k.rect({ x: Cd.x, y: Cd.y, w: Cd.w, h: 16 }, 'sw-winbar', 6);
+    k.text(Cd.x + 8, Cd.y + 12, 'VS Code', { cls: 'sw-label' });
+    const cls = ['l-os', 'l-kernel', 'l-lib', 'l-app', 'g-see'];
+    for (let i = 0; i < Math.floor((Cd.h - 26) / 11); i++) {
+      let x = Cd.x + 10 + (i % 3) * 10;
+      for (let j = 0; j < 3 && x < Cd.x + Cd.w - 20; j++) { const w = 12 + ((i * 7 + j * 13) % 30); k.line(x, Cd.y + 26 + i * 11, Math.min(x + w, Cd.x + Cd.w - 10), Cd.y + 26 + i * 11, `sw-codeline ${cls[(i + j * 2) % cls.length]}`); x += w + 6; }
+    }
+    k.hit(Cd, { at: l('VS Code 拡張'), title: 'VS Code', sub: '言語サーバを起こし、色で塗る', rx: 6 });
+    void cls;
+
+    // --- the board: a jack for every method the server answers
+    const Bd = L.board;
+    k.rect(Bd, 'sw-cab', 8);
+    const panel = { x: Bd.x + 12, y: Bd.y + 12, w: Bd.w - 24, h: Bd.h * (s ? 0.7 : 0.74) };
+    k.rect(panel, 'sw-panel', 4);
+    const methods = F('lsp.methods') || [];
+    const groupOf = (m) => (/^textDocument\/did|^workspace\//.test(m) ? '文書が変わった' : /^textDocument\//.test(m) ? '聞かれたことに答える' : '始めと終わり');
+    const groups = ['文書が変わった', '聞かれたことに答える', '始めと終わり'];
+    const live = new Map([['textDocument/didChange', 0], ['textDocument/didSave', 1], ['textDocument/semanticTokens/full', 2]]);
+    const jackAt = new Map();
+    const perOf = (n) => (s ? Math.max(4, n) : 2);
+    const rowsOf = groups.map((g) => Math.ceil(methods.filter((m) => groupOf(m) === g).length / perOf(methods.filter((m) => groupOf(m) === g).length)) || 1);
+    const unit = (panel.h - 10 - groups.length * 22) / rowsOf.reduce((x, y) => x + y, 0);
+    let gyAt = panel.y + 6;
+    groups.forEach((g, gi) => {
+      const ms = methods.filter((m) => groupOf(m) === g);
+      const gh = 22 + rowsOf[gi] * unit, gy = gyAt;
+      gyAt += gh;
+      k.text(panel.x + 10, gy + 13, g, { cls: 'sw-group' });
+      const per = perOf(ms.length), rows = rowsOf[gi];
+      if (!s) {
+        // tall: two columns of jacks, each named on its right
+        const cw2 = (panel.w - 20) / 2, rh2 = Math.min(20, (gh - 22) / Math.ceil(ms.length / 2));
+        ms.forEach((m, i) => {
+          const x = panel.x + 10 + (i % 2) * cw2, cy = gy + 24 + Math.floor(i / 2) * rh2 + rh2 / 2, on = live.has(m);
+          k.circle(x + 4, cy, 2.2, on ? 'sw-lampon' : 'sw-lamp');
+          k.circle(x + 16, cy, 5.5, on ? 'sw-jackon' : 'sw-jack');
+          k.circle(x + 16, cy, 2.2, 'sw-panel');
+          k.text(x + 27, cy + 3.5, m.replace(/^textDocument\//, '').replace(/^workspace\//, 'ws/'), { cls: 'sw-label', max: cw2 - 30 });
+          jackAt.set(m, [x + 16, cy]);
+        });
+        return;
+      }
+      const cw = (panel.w - 20) / Math.min(per, Math.max(1, ms.length)), rh = (gh - 22) / Math.max(1, rows);
+      ms.forEach((m, i) => {
+        const cx = panel.x + 10 + (i % per) * cw + cw / 2, cy = gy + 22 + Math.floor(i / per) * rh + rh * 0.55;
+        const on = live.has(m);
+        const jr = Math.min(8, rh * 0.17, cw * 0.18);
+        k.circle(cx, cy - jr - 4, Math.max(2, jr * 0.4), on ? 'sw-lampon' : 'sw-lamp');
+        k.circle(cx, cy + 2, jr, on ? 'sw-jackon' : 'sw-jack');
+        k.circle(cx, cy + 2, jr * 0.4, 'sw-panel');
+        k.text(cx, cy + jr + 13, m.replace(/^textDocument\//, '').replace(/^workspace\//, 'ws/'), { cls: 'sw-label', anchor: 'middle', max: cw - 4 });
+        jackAt.set(m, [cx, cy + 2]);
+      });
+    });
+    k.hit(panel, { at: l('言語サーバ'), title: '言語サーバ（Python）', sub: `${methods.length} 種類の要求を受ける`, key: 'board', rx: 4 });
+    // the shelf with the plugs, and the cords that are in
+    const shelf = { x: Bd.x + 12, y: panel.y + panel.h + 10, w: Bd.w - 24, h: Bd.y + Bd.h - panel.y - panel.h - 22 };
+    k.rect(shelf, 'sw-shelf', 4);
+    for (let i = 0; i < 9; i++) { const px = shelf.x + 20 + i * ((shelf.w - 40) / 8); k.rect({ x: px - 4, y: shelf.y + 8, w: 8, h: 14 }, 'sw-plug', 2); }
+    k.text(shelf.x + 10, shelf.y + shelf.h - 8, s ? 'つながっている線：文字が変わった・保存した・色を塗る' : '', { cls: 'sw-group', max: shelf.w - 20 });
+    // where the cords go out of the board
+    const outs = [L.check, L.mlc, L.card];
+    [...live.entries()].forEach(([m, ci]) => {
+      const j = jackAt.get(m);
+      if (!j) return;
+      const plugX = j[0], plugY = shelf.y + 8;
+      k.path(`M${j[0]},${j[1]} C${j[0] - 18},${(j[1] + plugY) / 2 + 30} ${plugX + 18},${plugY - 30} ${plugX},${plugY}`, `sw-cord c${ci}`);
+      // the cable leaves by an outlet in the cabinet's side to what it reaches
+      const to = outs[ci];
+      const exit = s ? (ci === 2 ? [Bd.x, shelf.y + shelf.h * 0.5] : [Bd.x + Bd.w, shelf.y + shelf.h * (ci === 0 ? 0.3 : 0.7)]) : (ci === 2 ? [Bd.x + Bd.w * 0.8, Bd.y] : [Bd.x + Bd.w * (ci === 0 ? 0.25 : 0.55), Bd.y + Bd.h]);
+      const tgt = s ? (ci === 2 ? [to.x + to.w, to.y + to.h * 0.5] : [to.x, to.y + to.h * 0.5]) : (ci === 2 ? [Math.min(to.x + to.w - 10, exit[0]), to.y + to.h] : [Math.max(to.x + 10, Math.min(to.x + to.w - 10, exit[0])), to.y]);
+      if (!s && ci === 1) {
+        // tall: the save line goes round the right margin into mlc --check's side
+        const ex = [Bd.x + Bd.w, shelf.y + shelf.h * 0.5], ty = to.y + to.h * 0.5, mx = W - 5;
+        k.circle(ex[0], ex[1], 5, 'sw-outlet');
+        k.path(`M${ex[0]},${ex[1]} H${mx - 6} Q${mx},${ex[1]} ${mx},${ex[1] + 6} V${ty - 6} Q${mx},${ty} ${mx - 6},${ty} H${to.x + to.w}`, `sw-cord c${ci}`);
+        return;
+      }
+      k.circle(exit[0], exit[1], 5, 'sw-outlet');
+      k.path(`M${exit[0]},${exit[1]} C${s ? (exit[0] + tgt[0]) / 2 : exit[0]},${s ? exit[1] : (exit[1] + tgt[1]) / 2} ${s ? (exit[0] + tgt[0]) / 2 : tgt[0]},${s ? tgt[1] : (exit[1] + tgt[1]) / 2} ${tgt[0]},${tgt[1]}`, `sw-cord c${ci}`);
+    });
+    k.path(`M${Cd.x + Cd.w},${Cd.y + Cd.h * 0.5} C${Bd.x - 10},${Cd.y + Cd.h * 0.5} ${Bd.x - 20},${panel.y + 30} ${Bd.x},${panel.y + 30}`, 'sw-trunk');
+    if (s) k.text(Cd.x + Cd.w + 4, Cd.y + Cd.h * 0.5 - 8, 'LSP', { cls: 'sw-note' });
+
+    // --- the colour card: the token types (the theme decides the colours)
+    const Cc = L.card, names = F('lsp.token_names') || [];
+    k.rect(Cc, 'sw-box', 6);
+    k.text(Cc.x + 10, Cc.y + 18, `色見本 ${names.length} 種類`, { cls: 'sw-title', max: Cc.w - 14 });
+    const ccols = s ? 1 : 3, crows = Math.ceil(names.length / ccols), ca = { x: Cc.x + 10, y: Cc.y + 26, w: Cc.w - 20, h: Cc.h - 46 }, crh = Math.min(19, ca.h / crows);
+    names.forEach((nm, i) => {
+      const x = ca.x + Math.floor(i / crows) * (ca.w / ccols), y = ca.y + (i % crows) * crh;
+      k.rect({ x, y: y + 3, w: 11, h: crh - 6 }, 'sw-swatch', 2);
+      k.text(x + 16, y + crh - 6, nm, { cls: 'sw-mono', max: ca.w / ccols - 18 });
+    });
+    if (s) k.text(Cc.x + 10, Cc.y + Cc.h - 8, '色そのものはエディタのテーマが決める', { cls: 'sw-note', max: Cc.w - 16 });
+    k.hit(Cc, { at: l('言語サーバ'), title: '意味の色', sub: `${nf(F('lsp.token_types'))} 種類のトークン`, key: 'colors', rx: 6 });
+
+    // --- the C checker, the syntax engine, mlc --check
+    const box = (r, title, sub, at, key) => {
+      k.rect(r, 'sw-box', 6);
+      k.text(r.x + 10, r.y + 18, title, { cls: 'sw-title', max: r.w - 14 });
+      if (r.h > 40) k.lines(r.x + 10, r.y + 34, sub, r.w - 18, { cls: 'sw-note', n: 2, lh: 13 });
+      k.hit(r, { at, title, sub, key, rx: 6 });
+    };
+    box(L.check, '検査道具（C）', 'コンパイラの字句で読み、文法の表で確かめ、JSON 1 行で返す', idOf(P('mlc'), 'tools'), 'check');
+    box(L.engine, 'MySyntaxEngine', '文法から LR(1) の表を作って読む', l('MySyntaxEngine'), 'engine');
+    const Eg = L.engine;
+    if (Eg.h > 90) {
+      const g = { x: Eg.x + 10, y: Eg.y + 60, w: Eg.w - 20, h: Eg.h - 70 }, cols2 = 6, rows2 = 4;
+      for (let i = 0; i <= cols2; i++) k.line(g.x + (i * g.w) / cols2, g.y, g.x + (i * g.w) / cols2, g.y + g.h, 'sw-grid');
+      for (let j = 0; j <= rows2; j++) k.line(g.x, g.y + (j * g.h) / rows2, g.x + g.w, g.y + (j * g.h) / rows2, 'sw-grid');
+      k.text(g.x + 4, g.y + g.h / rows2 - 4, '状態 × 記号', { cls: 'sw-cell' });
+    }
+    if (s) k.path(`M${L.check.x + L.check.w * 0.5},${L.check.y + L.check.h} V${Eg.y}`, 'sw-trunk');
+    box(L.mlc, 'mlc --check', '保存したとき、本物のコンパイラの誤りを聞く', idOf(P('mlc'), 'driver'), 'mlc');
   },
 });
 

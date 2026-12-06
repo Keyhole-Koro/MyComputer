@@ -22,6 +22,12 @@
   --l-app: #eb6834; --l-lib: #1baf7a; --l-os: #eda100; --l-kernel: #e87ba4; --l-emu: #008300; --l-other: #8b8a85;
   --g-make: #8d826f; --g-see: #6f8196;
   --ctx: 0.32;
+  /* materials the pictures are drawn in: each place has its own (a circuit board, an instrument panel, a map…) */
+  --pcb: #2e6a46; --pcb-2: #3b7c55; --copper: #d2ab55; --silk: #f4f0e3; --chip: #1f2124; --chip-ink: #dcdad2; --pin: #c3c7cc;
+  --panel: #262a30; --panel-2: #323740; --panel-ink: #ebe8e0; --panel-dim: #8b9099; --lamp: #ffb42e; --lamp-off: #4b5058; --led: #5fd58f;
+  --sea: #e3ecf1; --sea-line: #bccfda; --border-line: #6b6a66;
+  --paper-warm: #fbf8f0; --receipt: #fdfcf8; --kraft: #dcc7a1; --kraft-2: #c9b085; --term: #1f2023; --term-ink: #d9d7cf; --term-hi: #8fdc9c;
+  --rail: #5f5e5a; --sleeper: #c7b79a; --glow: #fff6d6; --wood: #9a7650; --wood-2: #7f6040;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -33,6 +39,11 @@
     --l-app: #d95926; --l-lib: #199e70; --l-os: #c98500; --l-kernel: #d55181; --l-emu: #2f9a2f; --l-other: #75746f;
     --g-make: #8a7f6b; --g-see: #6c7e94;
     --ctx: 0.4;
+    --pcb: #1d4a31; --pcb-2: #285e3f; --copper: #b8923f; --silk: #e6e1d2; --chip: #0f1012; --chip-ink: #cfccc3; --pin: #9aa0a6;
+    --panel: #0f1114; --panel-2: #1b1f24; --panel-ink: #e2dfd6; --panel-dim: #7a8089; --lamp: #f2a51f; --lamp-off: #30353c; --led: #47bd75;
+    --sea: #17232b; --sea-line: #2c3f4b; --border-line: #a9a8a2;
+    --paper-warm: #22211d; --receipt: #262521; --kraft: #6e5c40; --kraft-2: #5a4a33; --term: #0d0e10; --term-ink: #d2d0c7; --term-hi: #79c98a;
+    --rail: #a9a8a2; --sleeper: #5b5040; --glow: #3a3422; --wood: #6b5136; --wood-2: #554029;
   }
 }
 @media (max-width: 640px) { :root { --text-xl: 1.375rem; --text-2xl: 1.625rem; } }
@@ -159,6 +170,29 @@ footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--tex
 .mini text { display: none; }
 .mini .card, .mini .chip > rect, .mini .paper, .mini .scene-bg { stroke-width: 3; }
 .ctx { opacity: var(--ctx); cursor: zoom-out; }
+/* a button inside a picture */
+.control { cursor: pointer; outline: none; }
+.control > rect { fill: var(--surface); stroke: var(--border-strong); }
+.control:hover > rect, .control:focus-visible > rect { stroke: var(--accent); }
+.control.on > rect { fill: var(--accent); stroke: var(--accent); }
+.control .ctl { font: 600 12px var(--font-sans); fill: var(--text); pointer-events: none; }
+.control.on .ctl { fill: var(--accent-text); }
+.glyph rect { fill: var(--text); }
+.press { cursor: pointer; outline: none; }
+.press > rect { fill: transparent; stroke: transparent; stroke-width: 1.5; }
+.press:hover > rect, .press:focus-visible > rect { stroke: var(--accent); }
+.press.on > rect { stroke: var(--accent); }
+.seg-on { fill: var(--lamp); } .seg-off { fill: var(--lamp-off); opacity: 0.5; }
+.hit-mini .mini-bg { stroke-width: 4; }
+/* movement in pictures: only when the reader has not asked for less */
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes march { to { stroke-dashoffset: -24; } }
+@keyframes pulse { 50% { opacity: 0.35; } }
+.spin { transform-box: fill-box; transform-origin: center; animation: spin 8s linear infinite; }
+.march { stroke-dasharray: 6 6; animation: march 1.2s linear infinite; }
+.pulse { animation: pulse 2.4s ease-in-out infinite; }
+.mini .spin, .mini .march, .mini .pulse, .ctx .spin, .ctx .march, .ctx .pulse { animation: none; }
+@media (prefers-reduced-motion: reduce) { .spin, .march, .pulse { animation: none !important; } }
 
 .tip { position: fixed; z-index: 7; pointer-events: none; background: var(--text); color: var(--bg); font-size: var(--text-xs); line-height: 1.6; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); max-width: 360px; }
 .tip b { font-family: var(--font-mono); overflow-wrap: anywhere; }
