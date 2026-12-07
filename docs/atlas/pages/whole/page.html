@@ -51,6 +51,20 @@
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 400 var(--text-md)/1.8 var(--font-sans); }
 main { max-width: 1480px; margin: 0 auto; padding: var(--space-6) var(--space-4) var(--space-8); }
+main.app { max-width: none; padding: 0; }
+.top { position: sticky; top: 0; z-index: 8; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); min-height: 48px; padding: 4px var(--space-3); background: var(--surface); border-bottom: 1px solid var(--border); }
+.top .ttl { font-size: var(--text-md); margin: 0; white-space: nowrap; }
+.top .back { font-size: var(--text-sm); white-space: nowrap; }
+.top .info { flex: none; }
+.top .info[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.below { max-width: 1100px; margin: 0 auto; padding: var(--space-5) var(--space-4) var(--space-8); }
+/* on a phone the bar keeps what says where you are and the search; the stage gets the rest */
+@media (max-width: 640px) {
+  .top { gap: var(--space-1) var(--space-2); padding: 4px var(--space-2); }
+  .top .ttl, .top .where, .top .measures { display: none; }
+  .top .crumbs { flex: 1 1 100%; order: -1; }
+  .top .find { flex: 1 1 120px; min-width: 0; }
+}
 h1 { font-size: var(--text-2xl); line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 var(--space-3); }
 h2 { font-size: var(--text-lg); line-height: 1.45; font-weight: 650; margin: var(--space-7) 0 var(--space-3); }
 p { margin: 0 0 1em; max-width: 42em; }
@@ -67,6 +81,67 @@ summary { cursor: pointer; font-weight: 600; }
 details ul { padding-left: 1.2em; } details li { margin: var(--space-2) 0; max-width: 52em; font-size: var(--text-sm); }
 footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--text-2); }
 .warn { border-left: 3px solid var(--l-os); background: var(--surface); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); color: var(--text-2); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; max-width: 52em; }
+
+/* ---- films: a place's mechanism, played over the whole stage. The player is the same for every film (the rail and
+   buttons stand at the right, as in the journey page); what plays is drawn for each place ---- */
+.play-film { position: absolute; left: var(--space-3); bottom: var(--space-3); z-index: 4; padding: var(--space-2) var(--space-4); font-size: var(--text-md); background: var(--accent); border-color: var(--accent); color: var(--accent-text); box-shadow: 0 6px 20px rgb(0 0 0 / 0.2); }
+.play-film[hidden] { display: none; }
+.films { position: absolute; inset: 0; z-index: 7; pointer-events: none; }
+.film { position: absolute; inset: 0; display: grid; grid-template-columns: clamp(260px, 25vw, 360px) minmax(0, 1fr) 96px; grid-template-rows: minmax(0, 1fr); background: var(--bg); pointer-events: auto; }
+.film[hidden] { display: none; }
+.film .cap { grid-column: 1; grid-row: 1; overflow: auto; padding: var(--space-4) var(--space-4) var(--space-6); background: var(--surface); border-right: 1px solid var(--border); }
+.film .cap .step { font-size: var(--text-xs); font-weight: 600; color: var(--text-3); letter-spacing: 0.02em; }
+.film .cap h2 { margin: var(--space-1) 0 var(--space-3); font-size: var(--text-xl); line-height: 1.35; }
+.film .cap p { font-size: var(--text-md); line-height: 1.75; margin: 0 0 0.8em; }
+.film .cap .vals { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px var(--space-3); margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); background: var(--surface-2); border-radius: var(--radius-sm); font-size: var(--text-sm); }
+.film .cap .vals dt { color: var(--text-2); }
+.film .cap .vals dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.film .cap .tour-code { display: flex; flex-wrap: wrap; gap: 2px var(--space-3); font-size: var(--text-sm); margin-top: var(--space-3); }
+.film .cap .tour-code .lab { flex: 1 1 100%; color: var(--text-3); font-size: var(--text-xs); }
+.film svg.view { grid-column: 2; grid-row: 1; width: 100%; height: 100%; display: block; min-width: 0; }
+.film .fbar { grid-column: 3; grid-row: 1; display: flex; flex-direction: column; align-items: stretch; gap: var(--space-1); min-height: 0; padding: var(--space-2); background: var(--surface); border-left: 1px solid var(--border); }
+.film .fbar button, .film .fbar select { width: 100%; padding: var(--space-1) var(--space-2); }
+.film .fbar select { font: inherit; font-size: var(--text-sm); border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); }
+.film .fbar .primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.film .fbar .close-film { margin-bottom: var(--space-2); }
+.film .scrub { position: relative; flex: 1 1 auto; min-height: 120px; margin: var(--space-2) 0; }
+.film .rail { position: absolute; inset: 0; pointer-events: none; }
+.film .rail-track { position: absolute; top: var(--space-2); bottom: var(--space-2); left: calc(50% - 12px); width: 24px; }
+.film .rail-track::before { content: ""; position: absolute; left: 11px; top: 0; bottom: 0; width: 2px; background: var(--border-strong); border-radius: 1px; }
+.film .rail-fill { position: absolute; left: 11px; top: 0; width: 2px; background: var(--accent); border-radius: 1px; }
+.film .rail-tick { position: absolute; left: 5px; width: 14px; height: 2px; margin-top: -1px; background: var(--text-3); border-radius: 1px; }
+.film .rail-dot { position: absolute; left: 6px; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--surface); }
+.film .rail-now, .film .rail-tip { display: none; }
+.film .slider { position: absolute; top: var(--space-2); bottom: var(--space-2); left: 0; width: 100%; height: calc(100% - 2 * var(--space-2)); margin: 0; writing-mode: vertical-lr; direction: ltr; -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; }
+.film .slider::-webkit-slider-runnable-track { background: transparent; }
+.film .slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; border-radius: 50%; background: transparent; }
+.film .slider::-moz-range-track { background: transparent; }
+.film .slider::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: transparent; }
+.film .count { font-size: var(--text-xs); line-height: 1.4; text-align: center; color: var(--text-2); overflow-wrap: anywhere; }
+.film .count b { display: block; font-size: var(--text-sm); color: var(--accent); }
+.film .cap .more { display: none; }
+@media (max-width: 760px) {
+  /* a phone: the picture keeps a height it can be read at, the words follow under it, the bar stays at the foot */
+  .film { display: block; overflow-y: auto; overscroll-behavior: contain; }
+  .film svg.view { height: max(64svh, 560px); }
+  .film .cap { max-height: none; border-right: 0; border-top: 1px solid var(--border); padding: var(--space-3) var(--space-4); }
+  .film .cap h2 { font-size: var(--text-lg); }
+  .film .cap p { font-size: var(--text-sm); }
+  .film .fbar { position: sticky; bottom: 0; z-index: 2; flex-direction: row; flex-wrap: wrap; align-items: center; border-left: 0; border-top: 1px solid var(--border); }
+  .film .fbar button { width: auto; flex: 1 1 auto; }
+  .film .fbar select { width: auto; flex: 0 1 6.5em; }
+  .film .fbar .close-film { margin: 0; }
+  .film .scrub { order: 9; flex: 1 1 60%; min-height: 0; height: 28px; margin: 0; }
+  .film .rail { display: none; }
+  .film .slider { writing-mode: horizontal-tb; top: 0; height: 100%; }
+  .film .slider::-webkit-slider-runnable-track { height: 2px; background: var(--border-strong); }
+  .film .slider::-webkit-slider-thumb { background: var(--accent); margin-top: -8px; }
+  .film .slider::-moz-range-track { height: 2px; background: var(--border-strong); }
+  .film .slider::-moz-range-thumb { background: var(--accent); }
+  .film .count { order: 10; flex: 0 1 auto; text-align: left; }
+  .film .count b { display: inline; margin-right: var(--space-1); }
+}
+}
 
 /* ---- the bar above the map ---- */
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-2); }
@@ -85,10 +160,8 @@ footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--tex
 .found small { display: block; color: var(--text-3); overflow-wrap: anywhere; }
 
 /* ---- the map and the panel beside it ---- */
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-4); align-items: start; }
-@media (max-width: 960px) { .layout { grid-template-columns: minmax(0, 1fr); } }
-.stage { position: relative; height: min(74vh, 760px); min-height: 420px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; touch-action: manipulation; }
-@media (max-width: 640px) { .stage { height: 82vh; min-height: 460px; } }
+.layout { position: relative; }
+.stage { position: relative; height: calc(100svh - var(--top-h, 49px)); min-height: 420px; background: var(--surface-2); overflow: hidden; touch-action: manipulation; }
 #map { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-select: none; }
 .hint { position: absolute; left: var(--space-3); bottom: var(--space-2); margin: 0; font-size: var(--text-xs); color: var(--text-3); pointer-events: none; }
 .up { position: absolute; right: var(--space-3); top: var(--space-3); }
@@ -98,6 +171,10 @@ footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--tex
 
 
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); min-width: 0; font-size: var(--text-sm); line-height: 1.6; }
+/* the panel is a drawer over the stage: closed until something is pressed or 説明 is asked for */
+.layout > .panel { position: absolute; z-index: 6; top: var(--space-2); right: var(--space-2); bottom: var(--space-2); width: min(360px, calc(100vw - 2 * var(--space-2))); overflow: auto; box-shadow: 0 10px 34px rgb(0 0 0 / 0.18); }
+.layout > .panel[hidden] { display: none; }
+.panel .close { float: right; margin: -2px -6px 0 var(--space-2); }
 .panel h2 { font-size: var(--text-lg); margin: 0; overflow-wrap: anywhere; }
 .panel .kind { font-size: var(--text-xs); color: var(--text-2); display: flex; align-items: center; gap: 6px; }
 .panel .kind i { width: 10px; height: 10px; border-radius: 2px; background: var(--k, var(--l-other)); }
@@ -119,25 +196,15 @@ footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--tex
 .panel .go { margin: var(--space-1) 0 var(--space-2); }
 .chips a, .chips span { font-size: var(--text-xs); border: 1px solid var(--border-strong); border-radius: 999px; padding: 0 var(--space-2); text-decoration: none; white-space: nowrap; }
 /* the event, step by step, and a part's explanation */
-.tour, .part { margin: var(--space-3) 0; padding: var(--space-3); border-radius: var(--radius-sm); background: var(--surface-2); }
+.part { margin: var(--space-3) 0; padding: var(--space-3); border-radius: var(--radius-sm); background: var(--surface-2); }
 .part { border-left: 3px solid var(--accent); }
-.tour-head { font-size: var(--text-sm); color: var(--text-2); margin-bottom: var(--space-2); }
-.tour-head b { color: var(--text); }
-.tour-nav { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: var(--space-2); }
-.tour-nav button { padding: 0 var(--space-2); min-width: 2em; font-size: var(--text-xs); line-height: 1.9; }
-.tour-pn { margin-left: auto; display: inline-flex; gap: 4px; }
-.tour-pn button { min-width: 2.4em; font-size: var(--text-sm); }
-.tour-pn button:disabled { opacity: 0.4; cursor: default; }
-.tour-title { font-size: var(--text-md) !important; color: var(--text) !important; margin: var(--space-2) 0 var(--space-1) !important; letter-spacing: 0 !important; }
-.tour p, .part p { margin: var(--space-1) 0 var(--space-2); font-size: var(--text-sm); }
-.tour-values, .part-dl { display: grid; grid-template-columns: minmax(4em, max-content) minmax(0, 1fr); gap: 4px var(--space-3); margin: var(--space-2) 0; font-size: var(--text-sm); line-height: 1.5; }
-.tour-values dt, .part-dl dt { color: var(--text-2); max-width: 8.5em; }
-.tour-values dd, .part-dl dd { margin: 0; min-width: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.tour-values dt { font-family: var(--font-mono); font-size: var(--text-xs); padding-top: 1px; }
+.part p { margin: var(--space-1) 0 var(--space-2); font-size: var(--text-sm); }
+.part-dl { display: grid; grid-template-columns: minmax(4em, max-content) minmax(0, 1fr); gap: 4px var(--space-3); margin: var(--space-2) 0; font-size: var(--text-sm); line-height: 1.5; }
+.part-dl dt { color: var(--text-2); max-width: 8.5em; }
+.part-dl dd { margin: 0; min-width: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .part-dl dt { font-weight: 600; }
-.tour-code, .part-steps { display: flex; flex-wrap: wrap; gap: 2px var(--space-2); font-size: var(--text-xs); align-items: baseline; }
-.tour-code .lab, .part-steps .lab { color: var(--text-2); width: 100%; }
-.part-steps .link { font-size: var(--text-xs); }
+.tour-code { display: flex; flex-wrap: wrap; gap: 2px var(--space-2); font-size: var(--text-xs); align-items: baseline; }
+.tour-code .lab { color: var(--text-2); width: 100%; }
 
 /* ---- what the pictures are drawn with ---- */
 .scene-bg { fill: var(--surface-2); stroke: var(--border-strong); }
@@ -199,16 +266,6 @@ footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--tex
 .control.on .ctl { fill: var(--accent-text); }
 .glyph rect { fill: var(--text); }
 /* a step of an event: everything dimmed but what the step is about */
-.spot-dim { fill: var(--bg); opacity: 0.7; }
-.spot-ring { fill: none; stroke: var(--accent); stroke-width: 2.5; }
-.spot-badge { fill: var(--accent); }
-.spot-num { font: 700 13px var(--font-sans); fill: var(--accent-text); }
-.spot-card { fill: var(--surface); stroke: var(--accent); stroke-width: 1.5; }
-.spot-t { font: 650 12px var(--font-sans); fill: var(--text); }
-.spot-s { font: 400 10.5px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
-.spot-m { font: 600 10.5px var(--font-mono); fill: var(--text); }
-.spot-cell { fill: var(--surface-2); stroke: var(--border-strong); }
-.spot-cell.on { fill: color-mix(in srgb, var(--accent) 30%, var(--surface)); stroke: var(--accent); }
 .press { cursor: pointer; outline: none; }
 .press > rect { fill: transparent; stroke: transparent; stroke-width: 1.5; }
 .press:hover > rect, .press:focus-visible > rect { stroke: var(--accent); }
@@ -242,11 +299,10 @@ footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--tex
 </style>
 </head>
 <body>
-<main>
-<p class="back" id="back" hidden><a id="map-link" href="#">文書マップに戻る</a></p>
-<h1>MyComputer の全体地図</h1>
-<p class="lead" id="lead">場所ごとに、その中身に合う絵で描いた MyComputer。部屋を押すと中の絵へ入り、絵の無い所は横にファイルと関数が並ぶ。</p>
-<div class="bar">
+<main class="app">
+<div class="top" id="top">
+  <a class="back" id="back" hidden href="#"><span id="map-link-text">文書マップ</span></a>
+  <h1 class="ttl">全体の地図</h1>
   <svg class="where" id="where" hidden role="button" tabindex="0" aria-label="今いる場所を上の絵の中で見る。押すと 1 段戻る"></svg>
   <nav class="crumbs" id="crumbs" aria-label="今いる所"></nav>
   <div class="measures" id="measures" role="radiogroup" aria-label="大きさに使う数"></div>
@@ -254,18 +310,21 @@ footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--tex
     <input type="search" id="q" placeholder="名前で探す（例：draw_glyph）" aria-label="名前で探す" autocomplete="off" aria-controls="found">
     <ol class="found" id="found" role="listbox" hidden></ol>
   </div>
+  <button type="button" class="info" id="info" aria-expanded="false" aria-controls="side">説明</button>
 </div>
-<section class="layout">
-  <div>
-    <div class="stage" id="stage">
-      <svg id="map" role="group" aria-roledescription="地図"></svg>
-      <button class="up" id="up" hidden aria-label="1 段戻る">↑ 戻る</button>
-      <p class="hint" id="hint">部屋を押すと中へ。Esc か外側を押すと 1 段戻る</p>
-    </div>
-    <div class="legend" id="legend"></div>
+<section class="layout" id="layout">
+  <div class="stage" id="stage">
+    <svg id="map" role="group" aria-roledescription="地図"></svg>
+    <button class="up" id="up" hidden aria-label="1 段戻る">↑ 戻る</button>
+    <p class="hint" id="hint">部屋を押すと中へ。Esc か外側を押すと 1 段戻る</p>
+    <button type="button" class="play-film" id="play-film" hidden></button>
+    <div class="films" id="films"></div>
   </div>
-  <aside class="panel" id="side" aria-live="polite"></aside>
+  <aside class="panel" id="side" aria-live="polite" hidden></aside>
 </section>
+<div class="below">
+<p class="lead" id="lead">場所ごとに、その中身に合う絵で描いた MyComputer。部屋を押すと中の絵へ入り、仕組みのある場所では、その仕組みを再生できる。</p>
+<div class="legend" id="legend"></div>
 <div id="stale"></div>
 <h2>気づくこと</h2>
 <div class="points" id="points"></div>
@@ -274,6 +333,7 @@ footer { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--tex
 <ul id="sources"></ul>
 </details>
 <footer id="footer"></footer>
+</div>
 </main>
 <div class="tip" id="tip" hidden></div>
 <script type="application/json" id="page-data">__PAGE_DATA__</script>

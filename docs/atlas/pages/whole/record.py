@@ -197,6 +197,10 @@ FACTS = {
     'sdk.example': ('system/MyOS', 'src/apps/editor.dom.mln', markup),
     'test.example': ('toolchain/MyStdLib', 'tests/annotations_in_image.unsafe.test.mln', first_test),
     'os.services': ('', 'contracts/myos/services.contract.mln', mln_enum('OsService')),
+    'sdk.domains': ('', 'contracts/myapp/message.contract.mln', mln_enum('RequestDomain')),
+    'sdk.uiops': ('', 'contracts/myapp/ui.contract.mln', mln_enum('UiOp')),
+    # what Editor's retitle appends, in order: the title an edit gives an unsaved file
+    'editor.retitle': ('system/MyOS', 'src/apps/editor.dom.mln', lambda text: (lambda m: re.findall(r'e\.title\.append\("([^"]*)"\)', m.group(1)) if m else None)(re.search(r'retitle\(\)\s*\{(.*?)\n\}', text, re.S))),
     # what the kernel's interrupt path uses: the frame's words, the device addresses, the timer's period
     'kernel.frame': ('system/MyKernel', 'src/arch/irq_frame.unsafe.mln', lambda text: [[int(o), n, d.strip()] for o, n, d in re.findall(r'^//\s+\+(\d+)\s+(\S+)[ \t]*(.*)$', text, re.M)] or None),
     'kernel.irq_vector': ('system/MyKernel', 'src/arch/irq.unsafe.mln', value(r'IRQ_VECTOR_ADDR\s*=\s*(0x[0-9A-Fa-f]+)')),
@@ -212,6 +216,8 @@ FACTS = {
     'fw.prints': ('system/MyFirmware', 'src/fw/main.unsafe.mln', lambda text: [x.replace('\\n', '') for x in re.findall(r'print_str\("([^"]*)"\)', text)] or None),
     'fw.start': ('system/MyFirmware', 'src/boot/stub.masm', lambda text: [l.rstrip() for l in text.split('\n') if l.strip() and not l.startswith('import')][:4] or None),
     'os.s0_cap': ('system/MyOS', 'src/ipc/gateway.unsafe.mln', value(r'S0_CAP\s*=\s*(\d+)')),
+    'ipc.msg_words': ('system/MyKernel', 'src/kernel/ipc.unsafe.mln', value(r'MSG_WORDS\s*=\s*(\d+)')),
+    'ipc.slots': ('system/MyKernel', 'src/kernel/ipc.unsafe.mln', value(r'\bSLOTS\s*=\s*(\d+)')),
     'os.s1_cap': ('system/MyOS', 'src/ipc/gateway.unsafe.mln', value(r'S1_CAP\s*=\s*(\d+)')),
     'os.out_cap': ('system/MyOS', 'src/ipc/gateway.unsafe.mln', value(r'OUT_CAP\s*=\s*(\d+)')),
     'os.result_cap': ('system/MyOS', 'src/ipc/gateway.unsafe.mln', value(r'RESULT_CAP\s*=\s*(\d+)')),
@@ -917,6 +923,7 @@ def main():
         'facts': facts(repos),
         'desktop': desktop(),
         'extras': extras(),
+        'kernel_symbols': kernel_symbols(),
         'tree': export(root),
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
@@ -999,6 +1006,24 @@ def extras():
             'requests': [place(j) for j, _what in marks['requests']], 'summary': cpu['shown'].get('summary'),
             'tasks': [{x: row.get(x) for x in ('name', 'pid', 'threads', 'memory', 'state')} for row in cpu['shown'].get('list') or []],
         })
+    if cpu:
+        # one real timer interrupt that switched threads: the running thread before the tick, the one after the
+        # handler, the handler's instructions and clock units, and how long the first had run since its last switch
+        seg, marks = cpu['seg'], cpu['marks']
+        acc, kind, units, ins = seg['a'], seg['k'], seg['c'], seg['i']
+        for j in marks['ticks']:
+            x = j
+            while x < len(acc) and kind[x] == 1:
+                x += 1
+            if 0 < j and x < len(acc) and acc[j - 1] not in (0, acc[x]) and acc[x] != 0:
+                r = j - 1
+                while r > 0 and acc[r - 1] == acc[j - 1] and (r - 1) not in marks['switches']:
+                    r -= 1
+                out['cpu']['tick_example'] = {
+                    'tick': marks['ticks'].index(j) + 1, 'at': sum(ins[:j]), 'from': cpu['lanes'][acc[j - 1]]['key'], 'to': cpu['lanes'][acc[x]]['key'],
+                    'handler_instr': sum(ins[j:x]), 'handler_units': sum(units[j:x]), 'ran_instr': sum(ins[r:j]), 'ran_units': sum(units[r:j]),
+                }
+                break
     font = load('glyphs/data/font.json')
     if font:
         cov = base64.b64decode(font['coverage'])
@@ -1041,6 +1066,22 @@ def extras():
                                          for w in comp['words'] if [f['k'] for f in w['fields']] == shape), None)
                                     for shape in (['op', 'ra', 'rb', 'pad'], ['op', 'ra', 'imm'], ['op', 'off'])]}
     return out
+
+
+def kernel_symbols():
+    """Where the interrupt path's functions are in the kernel image this checkout last built (build/
+    kernel_linked.mbin.map), or nothing when there is no build."""
+    f = ROOT / 'build' / 'kernel_linked.mbin.map'
+    if not f.is_file():
+        return None
+    want = {'irq_dispatch_entry', 'irq_dispatch_dispatch', 'irq_trampoline', 'irq_resume', 'scheduler_tick', 'scheduler_reschedule', 'scheduler_find_next_runnable',
+            'syscall_dispatch', 'os_call_router_handle', 'request_gateway_request', 'request_gateway_reply', 'request_channel_submit', 'request_channel_serve'}
+    out = {}
+    for line in f.read_text(encoding='utf-8', errors='replace').splitlines():
+        m = re.match(r'(0x[0-9A-Fa-f]+)\s+(\S+)$', line.strip())
+        if m and m.group(2) in want:
+            out[m.group(2)] = int(m.group(1), 16)
+    return out or None
 
 
 def part_at(root, path):
