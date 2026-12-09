@@ -259,6 +259,8 @@ def facts(repos):
 
 # The hand-drawn pages, and where in the map each explains something.
 PAGES = [
+    ('page/learn-interrupts', 'learn-interrupts.html', ['system/MyKernel/src/kernel/scheduler.unsafe.mln', 'system/MyKernel/src/kernel/irq_dispatch.unsafe.mln',
+                                                       'system/MyKernel/src/kernel/thread.unsafe.mln', 'system/MyKernel/src/arch']),
     ('page/compiler', 'compiler.html', ['toolchain/MyLangCompiler', 'toolchain/MyAssembler']),
     ('page/boot', 'boot.html', ['system/MyFirmware', 'system/MyOS/src/boot']),
     ('page/kernel', 'kernel.html', ['system/MyKernel', 'system/MyOS']),

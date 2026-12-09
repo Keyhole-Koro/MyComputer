@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>割り込みとスレッド</title>
+<meta name="description" content="MyComputer で学ぶ 第 4・5 章：1 つの CPU で何本ものスレッドが動くしくみを、x を打った 1 回のタイマー割り込みについて、エミュレータとカーネルの本物のコードで読む。">
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f8f8f7; --surface: #ffffff; --surface-2: #f1f1ef;
+  --text: #1a1a19; --text-2: #5f5e5a; --text-3: #8b8a85;
+  --border: #e4e3df; --border-strong: #cfcdc7;
+  --accent: #2f5bd3; --accent-text: #ffffff; --accent-soft: #e8eefc;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono", monospace;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5rem; --text-2xl: 2rem;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px; --space-8: 64px;
+  --radius: 10px; --radius-sm: 6px;
+  --l-app: #eb6834; --l-os: #eda100; --l-kernel: #e87ba4; --l-emu: #008300;
+  --panel: #262a30; --panel-2: #323740; --panel-ink: #ebe8e0; --panel-dim: #8b9099; --lamp: #ffb42e; --lamp-off: #4b5058; --led: #5fd58f;
+  --hl: #fff3c4; --hl-edge: #e0a800;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #141413; --surface: #1c1c1b; --surface-2: #262624;
+    --text: #ecebe8; --text-2: #a9a8a2; --text-3: #75746f;
+    --border: #2f2f2c; --border-strong: #42413d;
+    --accent: #7c9dff; --accent-text: #0e1220; --accent-soft: #1d2540;
+    --l-app: #d95926; --l-os: #c98500; --l-kernel: #d55181; --l-emu: #2f9a2f;
+    --panel: #0f1114; --panel-2: #1b1f24; --panel-ink: #e2dfd6; --panel-dim: #7a8089; --lamp: #f2a51f; --lamp-off: #30353c; --led: #47bd75;
+    --hl: #3a3214; --hl-edge: #c99a12;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 64px; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 var(--text-md)/1.85 var(--font-sans); }
+a { color: var(--accent); }
+code, .mono { font-family: var(--font-mono); }
+p code, li code, td code, dd code { font-size: 0.88em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+h1 { font-size: var(--text-2xl); line-height: 1.3; margin: 0 0 var(--space-3); letter-spacing: -0.01em; }
+h2 { font-size: var(--text-xl); line-height: 1.4; margin: 0 0 var(--space-3); }
+h3 { font-size: var(--text-lg); line-height: 1.45; margin: var(--space-5) 0 var(--space-2); }
+p { margin: 0 0 1em; }
+button { font: inherit; font-size: var(--text-sm); font-weight: 600; padding: var(--space-1) var(--space-3); border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; }
+button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- the course's bar: where this chapter is among the others ---- */
+.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: var(--space-3); min-height: 48px; padding: 4px var(--space-4); background: var(--surface); border-bottom: 1px solid var(--border); }
+.top .course { font-weight: 700; font-size: var(--text-sm); white-space: nowrap; }
+.top ol { display: flex; gap: 2px; list-style: none; margin: 0; padding: 0; overflow-x: auto; scrollbar-width: none; flex: 1 1 auto; min-width: 0; }
+.top li { flex: none; font-size: var(--text-xs); padding: 2px var(--space-2); border-radius: 999px; color: var(--text-3); white-space: nowrap; }
+.top li.here { background: var(--accent); color: var(--accent-text); font-weight: 700; }
+.top li b { font-weight: 700; margin-right: 2px; }
+.top .map { font-size: var(--text-sm); white-space: nowrap; }
+
+/* ---- the chapter: text on the left, the figure staying on the right ---- */
+.chapter { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: var(--space-6); max-width: 1500px; margin: 0 auto; padding: var(--space-6) var(--space-5) var(--space-8); }
+.text { min-width: 0; max-width: 46em; justify-self: end; width: 100%; }
+.fig { position: sticky; top: 60px; height: calc(100svh - 72px); display: flex; flex-direction: column; background: var(--panel); border-radius: var(--radius); overflow: hidden; color: var(--panel-ink); }
+.fig-head { display: flex; align-items: baseline; gap: var(--space-3); padding: var(--space-3) var(--space-4) 0; }
+.fig-title { font-weight: 700; font-size: var(--text-sm); }
+.fig-step { font-size: var(--text-xs); color: var(--panel-dim); margin-left: auto; font-variant-numeric: tabular-nums; }
+.fig svg { flex: 1 1 auto; width: 100%; min-height: 0; display: block; }
+.fig-bar { display: flex; gap: var(--space-2); padding: var(--space-2) var(--space-4) var(--space-3); align-items: center; }
+.fig-bar button { background: var(--panel-2); color: var(--panel-ink); border-color: color-mix(in srgb, var(--panel-ink) 20%, transparent); }
+.fig-bar button.primary { background: var(--lamp); color: #15181c; border-color: var(--lamp); }
+.fig-bar .say { font-size: var(--text-xs); color: var(--panel-dim); margin-left: auto; }
+
+.kicker { font-size: var(--text-sm); color: var(--text-2); margin-bottom: var(--space-1); }
+.lead { font-size: var(--text-lg); line-height: 1.7; color: var(--text-2); }
+.points { display: grid; gap: var(--space-2); margin: var(--space-5) 0; padding: 0; list-style: none; counter-reset: pt; }
+.points li { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4) var(--space-3) 3em; position: relative; line-height: 1.7; }
+.points li::before { counter-increment: pt; content: counter(pt); position: absolute; left: var(--space-4); top: var(--space-3); width: 1.5em; height: 1.5em; border-radius: 50%; background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: var(--text-sm); display: grid; place-items: center; }
+.prereq { font-size: var(--text-sm); color: var(--text-2); border-left: 3px solid var(--border-strong); padding-left: var(--space-3); }
+
+.sec { margin-top: var(--space-8); }
+.sec > h2 .no { color: var(--accent); margin-right: var(--space-2); }
+.step { padding: var(--space-3) var(--space-4); margin: 0 calc(-1 * var(--space-4)) var(--space-3); border-radius: var(--radius-sm); border-left: 3px solid transparent; transition: background 0.25s, border-color 0.25s; }
+.step.on { background: var(--surface); border-left-color: var(--lamp); }
+.step > p:last-child { margin-bottom: 0; }
+
+/* ---- code, as it is at the pinned commit ---- */
+.code { margin: var(--space-3) 0 var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; }
+.code-head { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); align-items: baseline; padding: 6px var(--space-3); border-bottom: 1px solid var(--border); font-size: var(--text-xs); color: var(--text-2); background: var(--surface-2); }
+.code-head .path { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.code-head a { margin-left: auto; white-space: nowrap; }
+.code pre { margin: 0; padding: var(--space-2) 0; overflow-x: auto; font: 500 12.5px/1.6 var(--font-mono); }
+.code .ln { display: block; padding: 0 var(--space-3) 0 0; white-space: pre; border-left: 3px solid transparent; }
+.code .ln .no { display: inline-block; width: 3.6em; padding-right: 1em; text-align: right; color: var(--text-3); user-select: none; }
+.code .ln.hl { background: var(--hl); border-left-color: var(--hl-edge); }
+.code .gap { display: block; color: var(--text-3); padding-left: 3.9em; }
+.code figcaption { font-size: var(--text-xs); color: var(--text-2); padding: 4px var(--space-3) 6px; border-top: 1px solid var(--border); }
+
+table.cmp { width: 100%; border-collapse: collapse; font-size: var(--text-sm); margin: var(--space-3) 0; }
+table.cmp th, table.cmp td { text-align: left; vertical-align: top; padding: var(--space-2); border-bottom: 1px solid var(--border); line-height: 1.6; }
+table.cmp th { color: var(--text-2); font-weight: 600; }
+table.cmp td:first-child { color: var(--text-2); white-space: nowrap; }
+.cmp-wrap { overflow-x: auto; }
+pre.sh { background: var(--surface-2); border-radius: var(--radius-sm); padding: var(--space-3); overflow-x: auto; font: 500 13px/1.6 var(--font-mono); }
+pre.out { background: var(--panel); color: var(--panel-ink); border-radius: var(--radius-sm); padding: var(--space-3); overflow-x: auto; font: 500 12.5px/1.55 var(--font-mono); }
+.task { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-4); margin: var(--space-4) 0; }
+.task h3 { margin-top: 0; }
+details { border-top: 1px solid var(--border); padding: var(--space-3) 0; }
+details summary { cursor: pointer; font-weight: 600; }
+details .ans { margin-top: var(--space-2); color: var(--text-2); }
+.next { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-6); }
+.next a { display: block; flex: 1 1 220px; padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); text-decoration: none; }
+.next a span { display: block; font-size: var(--text-xs); color: var(--text-2); }
+footer { max-width: 1500px; margin: 0 auto; padding: 0 var(--space-5) var(--space-8); font-size: var(--text-sm); color: var(--text-2); }
+footer ul { padding-left: 1.2em; }
+
+/* ---- the figure: the kernel's instrument bench, as on the map's MyKernel ---- */
+#fig-view text { font-family: var(--font-sans); fill: var(--panel-ink); }
+#fig-view .h { font-weight: 650; }
+#fig-view .strip-bg { fill: var(--panel-2); }
+#fig-view .th-os { fill: var(--l-os); } #fig-view .th-app { fill: var(--l-app); } #fig-view .th-idle { fill: var(--lamp-off); } #fig-view .th-other { fill: #8b8a85; }
+#fig-view .band { font-weight: 650; fill: #15181c; }
+#fig-view .irq-t { stroke: var(--lamp); stroke-width: 2.5; } #fig-view .irq-k { stroke: var(--panel-ink); stroke-width: 2.5; } #fig-view .irq-s { stroke: var(--panel-dim); stroke-width: 1.2; }
+#fig-view .leg, #fig-view .small, #fig-view .dev-n, #fig-view .wnote, #fig-view .reg-l, #fig-view .seat-n, #fig-view .off, #fig-view .axis-t, #fig-view .phase, #fig-view .bit-l { fill: var(--panel-dim); }
+#fig-view .ring { fill: none; stroke: var(--lamp); stroke-width: 3; }
+#fig-view .callout { font-weight: 700; fill: var(--lamp); }
+#fig-view .open { fill: color-mix(in srgb, var(--lamp) 12%, transparent); stroke: color-mix(in srgb, var(--lamp) 40%, transparent); }
+#fig-view .handler { fill: none; stroke: var(--lamp); stroke-width: 2; }
+#fig-view .dev, #fig-view .cpu, #fig-view .vec { fill: var(--panel-2); stroke: color-mix(in srgb, var(--panel-ink) 16%, transparent); }
+#fig-view .dev.ringing { stroke: var(--lamp); stroke-width: 3; } #fig-view .vec.hot { stroke: var(--lamp); stroke-width: 2; }
+#fig-view .dev-t, #fig-view .seat-name, #fig-view .big, #fig-view .bar-t, #fig-view .sp-t { font-weight: 700; }
+#fig-view .dev-v { font-weight: 600; fill: var(--lamp); }
+#fig-view .int { stroke: var(--lamp-off); stroke-width: 3; } #fig-view .int.head { fill: var(--lamp-off); stroke: none; }
+#fig-view .int.on { stroke: var(--lamp); } #fig-view .int.on.head { fill: var(--lamp); stroke: none; }
+#fig-view .reg { fill: color-mix(in srgb, var(--panel) 60%, var(--panel-2)); stroke: color-mix(in srgb, var(--panel-ink) 12%, transparent); } #fig-view .reg.hot { stroke: var(--lamp); stroke-width: 2; }
+#fig-view .reg-v, #fig-view .off, #fig-view .wname, #fig-view .chain, #fig-view .ifc, #fig-view .bit-v, #fig-view .cname { font-family: var(--font-mono); }
+#fig-view .reg-v { font-weight: 650; } #fig-view .wname, #fig-view .bit-v { font-weight: 700; }
+#fig-view .word { fill: color-mix(in srgb, var(--panel-2) 50%, transparent); stroke: color-mix(in srgb, var(--panel-ink) 10%, transparent); }
+#fig-view .word.on { fill: color-mix(in srgb, #6f9fe8 40%, var(--panel-2)); } #fig-view .word.on.cpu { fill: color-mix(in srgb, var(--lamp) 34%, var(--panel-2)); }
+#fig-view .word.on.tail { fill: color-mix(in srgb, #a98bf0 36%, var(--panel-2)); } #fig-view .word.gone { fill: none; stroke-dasharray: 3 3; }
+#fig-view .reserved { fill: none; stroke: color-mix(in srgb, #a98bf0 70%, transparent); stroke-dasharray: 4 3; }
+#fig-view .copy { fill: none; stroke: #a98bf0; stroke-width: 2; } #fig-view .copy.on { stroke: var(--lamp); stroke-width: 3; }
+#fig-view .sp-arrow { stroke: var(--led); stroke-width: 2.5; } #fig-view .sp-arrow.head { fill: var(--led); stroke: none; } #fig-view .sp-t { fill: var(--led); }
+#fig-view .bit { fill: var(--panel-2); stroke: color-mix(in srgb, var(--panel-ink) 12%, transparent); } #fig-view .bit.on { fill: var(--lamp); } #fig-view .bit.on + .bit-v { fill: #15181c; }
+#fig-view .big.on { fill: var(--lamp); }
+#fig-view .ifc { fill: var(--panel-dim); } #fig-view .ifc.hit { fill: var(--lamp); font-weight: 700; }
+#fig-view .seat { fill: var(--panel-2); stroke: color-mix(in srgb, var(--panel-ink) 14%, transparent); }
+#fig-view .seat.cpu { stroke: var(--lamp); stroke-width: 2; } #fig-view .seat.lit { stroke: var(--led); stroke-width: 2.5; } #fig-view .seat.scan { stroke: #45c4b8; stroke-width: 3; }
+#fig-view .seat-wait { opacity: 0.88; }
+#fig-view .state { fill: var(--lamp-off); } #fig-view .state.cpu { fill: var(--lamp); } #fig-view .state.ok { fill: var(--led); }
+#fig-view .state-t { font-weight: 650; } #fig-view .state.cpu + .state-t, #fig-view .state.ok + .state-t { fill: #15181c; }
+#fig-view .mark { font-weight: 800; } #fig-view .mark.ok { fill: var(--led); } #fig-view .mark.no { fill: #ef8a62; }
+#fig-view .notify { stroke: var(--led); stroke-width: 2.5; } #fig-view .notify.head { fill: var(--led); stroke: none; }
+#fig-view .pt { fill: var(--panel-2); stroke: color-mix(in srgb, var(--panel-ink) 12%, transparent); } #fig-view .pt.on { stroke: var(--lamp); stroke-width: 2.5; }
+#fig-view .pt-row { fill: color-mix(in srgb, var(--panel-ink) 10%, transparent); }
+#fig-view .chain.on { fill: var(--lamp); }
+#fig-view .flame-bg { fill: color-mix(in srgb, var(--panel-2) 70%, var(--panel)); }
+#fig-view .c { stroke: var(--panel); stroke-width: 1; } #fig-view .c.fut { opacity: 0.18; }
+#fig-view .ph-box { fill: #59606b; } #fig-view .ph-frame { fill: #6f9fe8; } #fig-view .ph-cause { fill: var(--lamp); } #fig-view .ph-time { fill: #a98bf0; }
+#fig-view .ph-seat { fill: var(--led); } #fig-view .ph-find { fill: #45c4b8; } #fig-view .ph-sw { fill: #ef8a62; } #fig-view .ph-out { fill: var(--panel-ink); }
+#fig-view .cname { font-weight: 600; fill: #15181c; } #fig-view .cname.fut { fill: var(--panel-dim); opacity: 0.5; }
+#fig-view .axis { stroke: var(--panel-dim); }
+#fig-view .bar.th-os { fill: var(--l-os); } #fig-view .bar.lamp { fill: var(--lamp); } #fig-view .bar.kern { fill: var(--l-kernel); }
+
+@media (max-width: 980px) {
+  .chapter { grid-template-columns: minmax(0, 1fr); padding: 0 var(--space-4) var(--space-8); gap: 0; }
+  .fig { grid-row: 1; top: 48px; height: 46svh; margin: 0 calc(-1 * var(--space-4)); border-radius: 0; z-index: 3; }
+  .text { justify-self: stretch; padding-top: var(--space-5); }
+  .top .course { display: none; }
+  html { scroll-padding-top: calc(48px + 46svh); }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="course">MyComputer で学ぶ コンピュータのしくみ</span>
+  <ol aria-label="章">
+    <li><b>1</b>全体像</li><li><b>2</b>CPU</li><li><b>3</b>起動</li><li class="here" aria-current="page"><b>4・5</b>割り込みとスレッド</li><li><b>6</b>メモリ</li>
+    <li><b>7</b>システムコール</li><li><b>8</b>要求と返事</li><li><b>9</b>画面</li><li><b>10</b>ファイル</li><li><b>11</b>コンパイラ</li><li><b>12</b>組み立てと読み込み</li>
+  </ol>
+  <a class="map" href="whole.html#at=MyKernel">全体の地図</a>
+</header>
+
+<main class="chapter">
+<article class="text" id="text">
+  <p class="kicker">MyComputer で学ぶ コンピュータのしくみ　第 4・5 章</p>
+  <h1>割り込みとスレッド</h1>
+  <p class="lead">CPU は 1 つしかない。それでも Editor もコンポジタも同時に動いて見えるのは、タイマーが CPU の流れを定期的に止め、カーネルがそのたびに次のスレッドを選ぶから。x を 1 回打つあいだに本当に起きた 1 回を、CPU の側からカーネルの側まで、本物のコードで読む。</p>
+  <ol class="points" aria-label="この章でわかること">
+    <li><b>割り込み</b>：CPU は命令の合間に割り込みを確かめ、来ていれば PC と SR をスタックに積んで、決められた番地へ飛ぶ。戻るのは iret。</li>
+    <li><b>スケジューラ</b>：スレッドはカーネルの表の 1 行（TCB）。タイマーのたびに、今の行を閉じ、次に動ける行を順に探す。</li>
+    <li><b>切り替え</b>：スレッドを替えるとは、どの枠から戻るか（SP）と、ページ表を替えること。レジスタは枠の中にある。</li>
+  </ol>
+  <p class="prereq">前提：関数を呼ぶと、戻り先と局所変数がスタックに積まれることがわかっていれば読める。右の図は、いま読んでいる段落に合わせて動く。図の下の ▶ で次の段落へ進める。</p>
+
+  <section class="sec" data-fig="strip" data-title="CPU を持っていたのは誰か" id="s1">
+    <h2><span class="no">1</span>CPU を持っていたのは誰か</h2>
+    <div class="step">
+      <p>Editor に x を 1 回打ってから画面に出るまでに、CPU は <b data-n="end"></b> 命令を実行した。図の帯は、そのあいだ CPU を持っていたスレッドを色で示す。コンポジタ（画面を描く OS のスレッド）と Editor が交互に持ち、最後は誰も走っていない（idle）。</p>
+    </div>
+    <div class="step">
+      <p>帯の上の線は、割り込みの入口を通った <b data-n="irqs"></b> 回。キーが <span data-n="keys"></span> 回、タイマーが <span data-n="timers"></span> 回、残りの <span data-n="syscalls"></span> 回は Editor が OS を呼んだ SYSCALL。持ち主が替わるのは、どれもこの入口を通った処理の中。プログラムが自分で CPU を渡すのではなく、カーネルが渡す。</p>
+    </div>
+    <div class="step">
+      <p><b data-n="tickAt"></b> 命令目のタイマーを開く。コンポジタから Editor へ CPU が渡った 1 回で、iret まで <b data-n="len"></b> 命令かかった。この章はずっと、この 1 回を追う。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="cpu" data-title="割り込みは CPU がする" id="s2">
+    <h2><span class="no">2</span>割り込みは CPU がする</h2>
+    <div class="step" data-hl="emu.timer::instrs_retired.saturating_sub(self.instrs_at_last_fire) < MIN_INSTRS_PER_TICK||self.last_fire += period">
+      <p>MyComputer の CPU はエミュレータ（Rust）で、ハードウェアのすることもコードで読める。タイマーは <span data-n="period"></span> µs ごとに鳴る。ただし命令を実行しているあいだは、前に鳴ってから <span data-n="floor"></span> 命令たつまで鳴らない。重い割り込みのせいで、ほかの仕事が止まらないようにするため。</p>
+      <figure class="code" data-code="emu.timer"></figure>
+    </div>
+    <div class="step" data-hl="emu.irq::if trap.is_none() && !(self.cpu.interrupt_enable||let vector = self.bus_read_physical(IRQ_VECTOR_ADDR)">
+      <p>CPU は命令を 1 つ実行する前に、毎回 <code>try_dispatch_irq</code> を呼ぶ。割り込みが来ていて、SR の IE（割り込み許可）が 1 なら入る。飛び先は <span class="mono" data-x="vectorAddr"></span> の語に書いてある番地。カーネルは起動の時に、そこへ <code>irq_dispatch.entry</code>（<span class="mono" data-x="entry"></span>）を書いておく。</p>
+      <figure class="code" data-code="emu.irq"></figure>
+      <figure class="code" data-code="k.set_handler"></figure>
+    </div>
+    <div class="step" data-hl="emu.irq::let was_user = self.is_user_mode()||self.memory.mmu.kernel_sp||self.write_prepared_word(pc_addr||self.write_prepared_word(sr_addr||self.cpu.stack_pointer = frame_sp">
+      <p>ユーザーのスレッドを止めたときは、カーネル用のスタック（KERNEL_SP）に乗り換えてから積む。今回止めたコンポジタはカーネルのスレッドなので、今のスタックのまま。そこに PC、続けて SR を積む。</p>
+    </div>
+    <div class="step" data-hl="emu.irq::self.restore_status_register(sr & !crate::constants::SR_USER & !SR_IE)||self.cpu.program_counter = vector">
+      <p>SR からユーザーの印と IE を消して（カーネルモードで、割り込みを止めて）、PC に飛び先を入れる。CPU の仕事はここまで。次の命令からはカーネルのコードになる。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="frame" data-title="カーネルは 16 語の枠を作る" id="s3">
+    <h2><span class="no">3</span>カーネルは 16 語の枠を作る</h2>
+    <div class="step" data-hl="k.entry::dispatch(irq_frame.complete(irq_trampoline()))">
+      <p>入口の <code>irq_dispatch.entry</code> は MyLang の関数なので、ふつうの関数と同じく最初に lr と bp を積む（枠の +52 と +48）。そして <code>irq_trampoline</code> を呼ぶ。</p>
+      <figure class="code" data-code="k.entry"></figure>
+    </div>
+    <div class="step" data-hl="k.trampoline::addis sp, -16||push r0||push r7||mov r1, sp">
+      <p><code>irq_trampoline</code> はアセンブリ。sp を 16 バイト下げて 4 語をあけ、r0 から r7 を積む。そして今の sp を r1 で返す。</p>
+      <figure class="code" data-code="k.trampoline"></figure>
+    </div>
+    <div class="step" data-hl="k.complete::mem.write_word(sp + SAVED_BP||mem.write_word(sp + SAVED_LR||mem.write_word(sp + SR_COPY||mem.write_word(sp + PC_COPY">
+      <p><code>irq_frame.complete</code> が、あけた 4 語に bp・lr と、CPU が積んだ SR・PC の写しを入れる。読み書き 4 組、命令 <span data-n="frameA"></span>〜<span data-n="frameB"></span> で 16 語の枠ができた。</p>
+      <figure class="code" data-code="k.complete"></figure>
+    </div>
+    <div class="step">
+      <p>この枠の先頭の番地（sp）が、止められたスレッドのすべて。r0〜r7、bp、lr、SR、PC がここにある。どのスレッドの枠も同じ形なので、あとでどの枠からでも同じやり方で戻れる。これが次の節からの鍵になる。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="cause" data-title="理由を読み、受け取ったと返す" id="s4">
+    <h2><span class="no">4</span>理由を読み、受け取ったと返す</h2>
+    <div class="step" data-hl="k.dispatch::i32 cause = mem.read_word(IRQ_CAUSE_ADDR)">
+      <p><code>dispatch</code> は <span class="mono" data-x="causeAddr"></span> から理由の語を読む。1 ビットに 1 つの理由があり、今回は 1（タイマー）だけが立っていた。</p>
+      <figure class="code" data-code="k.dispatch"></figure>
+    </div>
+    <div class="step" data-hl="k.dispatch::mem.write_word(IRQ_CAUSE_ADDR, cause)">
+      <p>読んだ値をそのまま書き戻すと、その印が消える。これが「受け取った」という合図になる。消さなければ、戻ったとたんにまた同じ割り込みが入る。</p>
+    </div>
+    <div class="step" data-hl="k.dispatch::if (cause & IRQ_CAUSE_SYSCALL)||if (cause & IRQ_CAUSE_TIMER)||sp = scheduler.tick(sp)||sp = scheduler.resume_after_interrupt(sp)||irq_resume(sp)">
+      <p>このあと、シリアル・マウス・キー…と順に印を見て、それぞれの仕事をする。SYSCALL の印なら <code>syscall.dispatch</code>。最後に、タイマーの印があれば <code>scheduler.tick</code>、なければ <code>resume_after_interrupt</code>。どちらも「戻る枠の sp」を返し、<code>irq_resume</code> がその枠から戻る。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="seats" data-title="スレッドは表の 1 行" id="s5">
+    <h2><span class="no">5</span>スレッドは表の 1 行</h2>
+    <div class="step" data-hl="k.state::Runnable||Running||Blocked(WaitReason)">
+      <p>スレッドは、カーネルの表 <code>g_threads</code> の 1 行（TCB）で、状態を持つ。Runnable（動ける）、Running（走っている）、Blocked（何かを待つ）などがある。鳴る直前、席は 6 つあった。</p>
+      <figure class="code" data-code="k.state"></figure>
+    </div>
+    <div class="step" data-hl="k.notify::t.state = ThreadState::Runnable||irq_frame.set_syscall_return(t.saved_kernel_sp">
+      <p>席 3 の Editor は、題を書き換える要求の返事を待って Blocked だった。<span data-n="runnableAt"></span> 命令目からの <code>notify</code> で、返事を送ったコンポジタが Editor を Runnable に戻した。待っていたのが syscall なので、Editor の枠の r1・r2 に答えも書いておく。Editor は戻ったとき、syscall が終わった形で続きを走る。</p>
+      <figure class="code" data-code="k.notify"></figure>
+    </div>
+    <div class="step" data-hl="k.wait_in_wfi::while (thread.blocked(slot)) { wfi_cpu(); }">
+      <p>席 0 のコンポジタは仕事を終え、<span data-n="wfiAt"></span> 命令目から <code>wait_in_wfi</code> で眠っていた。状態は Blocked だが、CPU はコンポジタのスタックの上で WFI（割り込みが来るまで止まる命令）を繰り返している。<code>notify</code> は状態を変えるだけで、CPU を渡さない。だから Editor が動けるようになっても、次の割り込みまで誰も切り替えない。</p>
+      <figure class="code" data-code="k.wait_in_wfi"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="scan" data-title="次を選ぶ" id="s6">
+    <h2><span class="no">6</span>次を選ぶ</h2>
+    <div class="step" data-hl="k.resched_head::release_hold();||charge_elapsed();||thread.switch_out(current, sp, mem.read_word(KERNEL_SP_ADDR))">
+      <p><code>tick</code> は鳴った回数を数え直して <code>reschedule</code> を呼ぶ。<code>reschedule</code> はまず記帳（前の記帳からの時間を、そのあいだ CPU を使っていたものにつける）をして、<code>switch_out</code> でコンポジタの枠の番地を席 0 に書き留める。枠はコンポジタのスタックに残り、次にコンポジタへ戻るときはそこから戻る。</p>
+      <figure class="code" data-code="k.resched_head"></figure>
+    </div>
+    <div class="step" data-hl="k.resched_head::start = (current + 1) % count||Option&lt;i32&gt; next = find_next_runnable(start, count)">
+      <p>探し始めるのは今の席の次（(0 + 1) % 席の数 = 1）。<code>find_next_runnable</code> が、席 1、2、3 と順に <code>thread.runnable</code> で状態を見る。1 席見るのに <span data-n="check"></span> 命令。</p>
+      <figure class="code" data-code="k.find"></figure>
+    </div>
+    <div class="step" data-hl="k.find::if (thread.runnable(slot)) { return Some(slot); }||slot = (slot + 1) % count">
+      <p>席 1（カーネルの shell）と席 2（自動操作の受け口）は Blocked なので飛ばし、Runnable の席 3（Editor）で止まる。次の席から順に回すので、動ける席にはいつか必ず番が来る。これがラウンドロビン。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="switch" data-title="替えるとは、SP とページ表を替えること" id="s7">
+    <h2><span class="no">7</span>替えるとは、SP とページ表を替えること</h2>
+    <div class="step" data-hl="k.switch_in::thread.set_current_slot(slot)||mem.write_word(MMU_PDBR_ADDR, value)">
+      <p><code>set_current_slot(3)</code> で今の席を 3 にし、Editor のプロセスのページ表の場所を PDBR（<span class="mono" data-x="pdbrAddr"></span>）に書く。ここから先、Editor の番地は Editor の表で引かれる。</p>
+      <figure class="code" data-code="k.switch_in"></figure>
+    </div>
+    <div class="step" data-hl="k.switch_in::mem.write_word(KERNEL_SP_ADDR, thread.saved_user_sp(slot))||thread.make_running(slot)||charge_to(Some(slot))||thread.saved_kernel_sp(slot)">
+      <p>KERNEL_SP（<span class="mono" data-x="kspAddr"></span>）には Editor のユーザースタックの場所を置き、状態を Running に、記帳先を席 3 にする。そして Editor の枠の番地を返す。Editor が眠ったときに、Editor のカーネルスタックに積んだ枠だ。</p>
+    </div>
+    <div class="step" data-hl="k.resume::mov sp, r5||pop r7||pop bp||pop lr||addis sp, 16||  iret">
+      <p><code>dispatch</code> はその番地で <code>irq_resume</code> を呼ぶ。sp を Editor の枠に移し、r7〜r0、bp、lr を戻し、写しの 4 語を飛ばして iret。どの枠でも同じ 13 命令。</p>
+      <figure class="code" data-code="k.resume"></figure>
+    </div>
+    <div class="step" data-hl="emu.iret::let (sr, pc) = self.pop_interrupt_frame()?||std::mem::swap(&mut self.cpu.stack_pointer, &mut self.memory.mmu.kernel_sp)||self.restore_status_register(sr)">
+      <p>iret は枠から SR と PC を戻す。SR にユーザーの印があるので、SP と KERNEL_SP を入れ替えて、Editor のユーザースタックに戻る。Editor は眠ったときの続き（<code>sys_wait_notification</code>）から動き出す。CPU を受け取ったのは <span data-n="switchAt"></span> 命令目。</p>
+      <figure class="code" data-code="emu.iret"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="flame" data-title="1 回の割り込みの中身" id="s8">
+    <h2><span class="no">8</span>1 回の割り込みの中身</h2>
+    <div class="step">
+      <p>記録した <span data-n="len"></span> 命令を、呼んだ関数ごとに時間の順に並べた。下へ行くほど深い呼び出し。いちばん長いのは眠りの期限を確かめる <code>wake_due</code>（<span data-n="wake"></span> 命令）、次が席探しの <code>find_next_runnable</code>（<span data-n="find"></span> 命令）。</p>
+    </div>
+    <div class="step">
+      <p>コンポジタはこの前に <span data-n="ran"></span> 命令 CPU を持っていた。割り込み 1 回の <span data-n="len"></span> 命令は、その <span data-n="sharePct"></span>。x の 1 回で入口を通った <span data-n="irqs"></span> 回の処理（iret まで）を足すと <span data-n="handlers"></span> 命令で、全体の <span data-n="handlersPct"></span>。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="flame" data-title="なぜこう作ったか" id="s9">
+    <h2><span class="no">9</span>なぜこう作ったか</h2>
+    <div class="step">
+      <p><b>どの枠も同じ形にする。</b>枠の形がそろっているので、スレッドの切り替えは「別の枠から戻る」だけで済む。<code>reschedule</code> は止めた枠の sp を受け取り、戻る枠の sp を返すだけで、レジスタには触らない。</p>
+      <p><b>切り替えは割り込みの中でだけ起きる。</b>タイマーと、待つ syscall（WAIT_NOTIFICATION など）の中で <code>reschedule</code> が走る。だから止まっているスレッドは、いつも枠の形で残っている。</p>
+      <p><b>弱いところ。</b>知らせを受けて動けるようになっても、今のスレッドが自分から待つか、次のタイマーが鳴るまで替わらない。今回の Editor は <span data-n="runnableAt"></span> 命令目に Runnable になり、CPU を受け取ったのは <span data-n="switchAt"></span> 命令目（<span data-n="waitGap"></span> 命令あと）だった。</p>
+      <h3>ほかの OS と比べると</h3>
+      <div class="cmp-wrap"><table class="cmp">
+        <thead><tr><th></th><th>MyComputer</th><th>xv6（RISC-V）</th><th>Linux</th></tr></thead>
+        <tbody>
+          <tr><td>次を選ぶ場所</td><td>割り込みの中の <code>reschedule</code></td><td>CPU ごとの <code>scheduler()</code> のループ（専用のコンテキスト）</td><td><code>schedule()</code>（CPU ごとの run queue）</td></tr>
+          <tr><td>選び方</td><td>次の席から順に（ラウンドロビン）</td><td>proc 表を順に（ラウンドロビン）</td><td>使った時間の少ないものから（CFS、6.6 から EEVDF）</td></tr>
+          <tr><td>レジスタのしまい場所</td><td>割り込みの枠（16 語）</td><td>trapframe と、<code>swtch()</code> が保存する callee-saved（struct context）</td><td>割り込みで pt_regs、切り替えで <code>__switch_to</code></td></tr>
+          <tr><td>ページ表の切り替え</td><td>PDBR に書く</td><td>satp に書く（ユーザーへ戻る時）</td><td>CR3 などに書く（<code>switch_mm</code>）</td></tr>
+        </tbody>
+      </table></div>
+      <p>xv6 は切り替えのたびに専用の scheduler のコンテキストを経由する。MyComputer には scheduler のスレッドが無く、割り込みの中で選んで、そのまま別の枠から戻る。</p>
+    </div>
+  </section>
+
+  <section class="sec" id="s10">
+    <h2><span class="no">10</span>やってみる</h2>
+    <div class="task">
+      <h3>1. 自分で記録を取って、切り替わる所を見つける</h3>
+      <p>この章の数字は、エミュレータが呼び出しを 1 つずつ書き出した記録から取った。同じ記録を自分で取れる（<code>make build</code> のあとで、15 秒ほど）。</p>
+      <pre class="sh">python3 tools/MyProfiler/myprofiler.py trace --out /tmp/trace.json</pre>
+      <p>出力は、呼ばれた関数の列。行頭の <code>t0</code>・<code>t3</code> は、そのとき動いていたスレッドの席。<code>IRQ timer</code> の行を探し、すぐ後で <code>t0</code> から <code>t3</code> に替わる所を見つけよう。手元で取った例：</p>
+      <pre class="out">  t0   irq      IRQ timer
+  t0   kernel   irq_dispatch.dispatch
+  t0   kernel   scheduler.tick
+  t0   kernel   scheduler.reschedule
+  t0   kernel   scheduler.charge_elapsed
+  t0   kernel   scheduler.charge
+  t3   editor   runtime.next
+  t3   editor   app_transport.poll</pre>
+      <p>なぜ <code>reschedule</code> の中で行頭が替わるのか、6・7 節と照らし合わせよう。</p>
+    </div>
+    <div class="task">
+      <h3>2. スケジューラを壊して、テストに捕まえさせる</h3>
+      <p><code>system/MyKernel/src/kernel/scheduler.unsafe.mln</code> の <code>reschedule</code> にある次の行を書き換える。</p>
+      <pre class="sh">if (count &gt; 0) { start = (current + 1) % count; }   // もとの行
+if (count &gt; 0) { start = current; }                 // 書き換えた行</pre>
+      <p>そしてスケジューラのテストを走らせる。</p>
+      <pre class="sh">make qa-scheduler ARGS=--verbose</pre>
+      <p>手元で試すと、2 つのテストが答えを出せないまま止まった。</p>
+      <pre class="out">[FAIL] mock contexts survive scheduler switching: no test verdict
+[STEP] paused after 10000000 instruction(s)
+[FAIL] scheduler context switches: no test verdict
+[STEP] paused after 5000000 instruction(s)</pre>
+      <details><summary>なぜ落ちるのか</summary>
+        <div class="ans"><code>switch_out</code> は走っていたスレッドを Running から Runnable に戻す。探し始めを今の席にすると、<code>find_next_runnable</code> は毎回その席で止まり、ほかのスレッドに番が来ない。テストの 2 つのスレッドは両方が 1000 回数えたら合格を出すので、片方が走らないまま上限の命令数で止まる。試したら、行をもとに戻すのを忘れずに。</div>
+      </details>
+    </div>
+  </section>
+
+  <section class="sec" id="s11">
+    <h2><span class="no">11</span>確かめる</h2>
+    <details><summary>1. タイマー割り込みで、CPU（エミュレータ）が自分でスタックに積むのは何か。どのスタックに積むか。</summary>
+      <div class="ans">PC と SR の 2 語。止めたのがユーザーのスレッドなら KERNEL_SP のスタックに、カーネルのスレッドなら今のスタックに積む（2 節）。</div></details>
+    <details><summary>2. irq_resume は 16 語の枠のうち何語を pop せずに飛ばすか。なぜか。</summary>
+      <div class="ans">4 語（+40〜+52）。complete が置いた SR・PC の写しと、entry の入口が積んだ bp・lr。iret が CPU の積んだ SR・PC（+56・+60）を戻すので、sp をそこに合わせる（3・7 節）。</div></details>
+    <details><summary>3. この 1 回で find_next_runnable が席 3 で止まったのはなぜか。席 4 と 5 は見たか。</summary>
+      <div class="ans">席 1 から順に見て、1・2 は Blocked、3 の Editor は Runnable だったから。4・5 は見ていない（6 節）。</div></details>
+    <details><summary>4. Editor は Runnable になってから CPU を受け取るまで、1 万命令あまり待った。なぜすぐ替わらないのか。</summary>
+      <div class="ans">notify は状態を変えるだけで、CPU を渡さない。コンポジタが仕事を終えて WFI で眠り、次のタイマーで reschedule が走るまで、誰も切り替えないから（5・9 節）。</div></details>
+    <details><summary>5. Editor に替えるとき、PDBR を書き換えるのはなぜか。</summary>
+      <div class="ans">Editor のコードやデータの番地は、Editor のページ表で引く。ユーザーのスレッドへ戻る前に、そのプロセスの表にしておかないと、同じ番地が別のものを指してしまう（7 節、くわしくは 6 章）。</div></details>
+    <div class="next">
+      <a href="whole.html#at=MyKernel&amp;film=0"><span>映画で見る</span>全体の地図の「タイマー割り込み 1 回」</a>
+      <a href="whole.html#at=MyKernel"><span>地図で見る</span>MyKernel の計器盤</a>
+      <a aria-disabled="true" style="pointer-events:none;opacity:0.55"><span>次の章（準備中）</span>6　メモリ：番地は誰のものか</a>
+    </div>
+  </section>
+</article>
+
+<aside class="fig" id="fig" aria-label="図">
+  <div class="fig-head"><span class="fig-title" id="fig-title"></span><span class="fig-step" id="fig-step"></span></div>
+  <svg id="fig-view" role="img" aria-label=""></svg>
+  <div class="fig-bar">
+    <button type="button" id="fig-prev" aria-label="前の段落へ">◀</button>
+    <button type="button" class="primary" id="fig-play">▶ 再生</button>
+    <button type="button" id="fig-next" aria-label="次の段落へ">▶</button>
+    <span class="say" id="fig-say"></span>
+  </div>
+</aside>
+</main>
+
+<footer>
+  <h2>記録と、このページの作り方</h2>
+  <ul id="sources"></ul>
+</footer>
+
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>

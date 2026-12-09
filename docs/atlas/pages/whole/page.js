@@ -4816,6 +4816,7 @@ const nfI = (x) => fmt.format(Math.round(x));
         `${sn(to)}は、眠っていた sys_wait_notification の続きから動き出し、返事を取りに行く${reply ? `（${nfI(reply.at)} 命令目の OS_CALL REPLY）` : ''}。`],
       fns: () => ids('resume') },
     { title: `1 回 ${nfI(LEN)} 命令`, short: 'まとめ', dur: 12, span: [0, LEN],
+      link: { href: 'learn-interrupts.html', label: 'コードを読みながら学ぶ：第 4・5 章「割り込みとスレッド」' },
       text: () => [`この割り込みは iret まで ${nfI(LEN)} 命令。${sn(from)}が CPU を持っていた ${nfI(T.ran)} 命令にくらべれば小さい。`,
         `x の 1 回の間にタイマーは ${ticksAll} 回鳴り、CPU の持ち主を替えたのは ${switched} 回。入口を通った ${FR.irqs.length} 回の処理（iret まで）を足すと ${nfI(handlersSum)} 命令、全体の ${pct(handlersSum, FR.end)}。`] },
   ];
