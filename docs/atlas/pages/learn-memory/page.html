@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 6 章 メモリ</title>
+<meta name="description" content="MyComputer で学ぶ 第 6 章：番地は誰のものか。CPU を受け取った Editor が最初の 1 命令を読むとき、MMU がページ表を 2 段たどる 1 回を、走っている機械から読んだ本物の表と、エミュレータとカーネルのコードで追う。">
+<style>
+/* include: _course/course.css */
+
+/* ---- this chapter's figures: the three parts of an address, and what a page holds ---- */
+:root { --mm-dir: #7b83eb; --mm-tab: #14a89a; --mm-off: #7cc6f4; --mm-code: #4aa8ea; --mm-data: #2fbfa9; --mm-stack: #22b8d6; --mm-heap: #8fdccf;
+  --mm-kern: #9ea4f0; --mm-pool: #c9ccf8; --mm-io: #b4a9ee; --mm-vram: #9fd4ec; --mm-ink: #0e2a3f; --mm-empty: #e6eef6; --mm-onink: #0e2a3f; }
+@media (prefers-color-scheme: dark) { :root { --mm-dir: #9aa1f5; --mm-tab: #2fc6b4; --mm-off: #3d8fc4; --mm-code: #3d9be0; --mm-data: #25a593; --mm-stack: #1f9fbd;
+  --mm-heap: #2e7f74; --mm-kern: #5960b8; --mm-pool: #3a4185; --mm-io: #6a5fb8; --mm-vram: #2f6f8f; --mm-ink: #eaf4fc; --mm-empty: #16283d; --mm-onink: #06121f; } }
+#fig-view .small, #fig-view .lbl, #fig-view .addr, #fig-view .axis-t, #fig-view .note { fill: var(--fig-dim); }
+#fig-view .addr, #fig-view .hexv, #fig-view .bitd, #fig-view .mn, #fig-view .fld { font-family: var(--font-mono); }
+#fig-view .hexv { font-weight: 650; } #fig-view .hexv.on { fill: var(--c-blue); }
+#fig-view .mn { font-weight: 600; }
+#fig-view .reg { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .reg.hot { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .sheet { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .cell { fill: var(--mm-empty); }
+#fig-view .k-kern { fill: var(--mm-kern); } #fig-view .k-pool { fill: var(--mm-pool); }
+#fig-view .k-code { fill: var(--mm-code); } #fig-view .k-data { fill: var(--mm-data); } #fig-view .k-stack { fill: var(--mm-stack); } #fig-view .k-heap { fill: var(--mm-heap); }
+#fig-view .k-dir { fill: var(--mm-dir); } #fig-view .k-tab { fill: var(--mm-tab); } #fig-view .k-ktab { fill: var(--mm-pool); }
+#fig-view .pg { fill: color-mix(in srgb, var(--mm-code) 20%, var(--fig-card)); } #fig-view .pg.st { fill: color-mix(in srgb, var(--mm-stack) 20%, var(--fig-card)); } #fig-view .k-other { fill: var(--fig-line); }
+#fig-view .k-mmio { fill: var(--mm-io); } #fig-view .k-vram { fill: var(--mm-vram); }
+#fig-view .cold { fill: var(--fig-card); stroke: var(--mm-code); stroke-width: 1.3; } #fig-view .hole { fill: none; stroke: var(--fig-line); stroke-dasharray: 3 2; }
+#fig-view .lit { fill: none; stroke: var(--c-blue); stroke-width: 2.5; }
+#fig-view .lit.thin { stroke-width: 1.6; } #fig-view .lit.s-coral { stroke: var(--c-coral); }
+#fig-view .f-dir { fill: var(--mm-dir); } #fig-view .f-tab { fill: var(--mm-tab); } #fig-view .f-off { fill: var(--mm-off); }
+#fig-view .s-dir { stroke: var(--mm-dir); } #fig-view .s-tab { stroke: var(--mm-tab); } #fig-view .s-off { stroke: var(--mm-off); }
+#fig-view .bit { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .bit.one { stroke-width: 1.6; }
+#fig-view .bit.d { stroke: var(--mm-dir); } #fig-view .bit.t { stroke: var(--mm-tab); } #fig-view .bit.o { stroke: var(--mm-off); }
+#fig-view .bit.one.d { fill: var(--mm-dir); } #fig-view .bit.one.t { fill: var(--mm-tab); } #fig-view .bit.one.o { fill: var(--mm-off); }
+#fig-view .bitd { font-weight: 650; } #fig-view .bitd.one { fill: var(--mm-onink); }
+#fig-view .fld { font-weight: 700; }
+#fig-view .flag { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .flag.one { fill: color-mix(in srgb, var(--c-blue) 16%, var(--fig-card)); stroke: var(--c-blue); }
+#fig-view .flag.need { stroke: var(--c-teal); stroke-width: 2.2; } #fig-view .flag.bad { stroke: var(--c-coral); stroke-width: 2.2; }
+#fig-view .flagt { font-weight: 700; font-family: var(--font-mono); } #fig-view .flagt.off { fill: var(--fig-dim); }
+#fig-view .ok { fill: var(--c-teal); font-weight: 800; } #fig-view .no { fill: var(--c-coral); font-weight: 800; }
+#fig-view .path { fill: none; stroke: var(--c-blue); stroke-width: 2.2; } #fig-view .path.dim { stroke: var(--fig-dim); stroke-dasharray: 4 3; stroke-width: 1.5; }
+#fig-view .path.dir { stroke: var(--mm-dir); } #fig-view .path.tab { stroke: var(--mm-tab); } #fig-view .path.bad { stroke: var(--c-coral); }
+#fig-view .dot { fill: var(--c-blue); } #fig-view .dot.bad { fill: var(--c-coral); }
+#fig-view .slot { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .slot.used { fill: var(--mm-pool); stroke: var(--mm-kern); } #fig-view .slot.gone { fill: none; stroke: var(--fig-dim); stroke-dasharray: 2 2; opacity: 0.6; }
+#fig-view .slot.hit { fill: var(--c-blue); stroke: var(--c-blue); }
+#fig-view .wipe { fill: none; stroke: var(--c-cyan); stroke-width: 6; stroke-linecap: round; opacity: 0.55; }
+#fig-view .word { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .word.on { stroke: var(--c-blue); stroke-width: 2; fill: color-mix(in srgb, var(--c-sky) 25%, var(--fig-card)); }
+#fig-view .band { fill: var(--mm-empty); } #fig-view .probe { stroke: var(--c-blue); stroke-width: 1.6; stroke-dasharray: 5 3; }
+#fig-view .tick { stroke: var(--fig-dim); stroke-width: 1.2; } #fig-view .tl { stroke: var(--fig-line); stroke-width: 3; stroke-linecap: round; }
+#fig-view .zoom { fill: color-mix(in srgb, var(--c-blue) 7%, transparent); stroke: color-mix(in srgb, var(--c-blue) 35%, transparent); }
+#fig-view .col { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .col.on { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .bad-t { fill: var(--c-coral); font-weight: 700; }
+#fig-view .gate { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .gate.pass { stroke: var(--c-teal); stroke-width: 2; } #fig-view .gate.stop { stroke: var(--c-coral); stroke-width: 2.2; }
+#fig-view .tok { stroke: var(--fig-card); stroke-width: 2; }
+#fig-view .lvl { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .onink { fill: var(--mm-onink); font-weight: 700; }
+</style>
+</head>
+<body data-ch="6">
+<!-- include: _course/bar.html -->
+
+<main class="chapter">
+<article class="text" id="text">
+  <p class="kicker">MyComputer で学ぶ コンピュータのしくみ　第 6 章</p>
+  <h1>メモリ：番地は誰のものか</h1>
+  <p class="lead">Editor も Terminal も、自分のコードを同じ <span class="mono" data-x="base"></span> 番地から読む。それでも中身が混ざらないのは、命令が番地を使うたびに、MMU（番地を直す装置）がそのプロセスのページ表で番地を直すから。4・5 章で CPU を受け取った Editor が、最初の 1 命令を読む 1 回を、走っている機械から読んだ本物の表と、本物のコードで追う。</p>
+  <ol class="points" aria-label="この章でわかること">
+    <li><b>仮想番地と物理番地</b>：プログラムが使う番地（仮想）を、MMU がページ表で RAM の番地（物理）に直す。4 KiB のページごとに、表を 2 段引く。</li>
+    <li><b>プロセスごとの表</b>：どの表を引くかは PDBR というレジスタが決める。同じ仮想番地でも、表が違えば別のページに着く。カーネルの分だけは、どの表にも同じ形で入っている。</li>
+    <li><b>印と違反</b>：表の 1 行には V・W・X・U などの印がある。印に合わない使い方をすると MMU はその命令を止め、カーネルはそのプロセスを終わらせる。</li>
+  </ol>
+  <p class="prereq">前提：4・5 章（割り込みと、スレッドを替えるときに PDBR を書くこと）。16 進数と 2 進数が読めること。右の図は、いま読んでいる段落に合わせて動く。図の下の ▶ で次の段落へ進める。</p>
+
+  <section class="sec" data-fig="mmu" data-title="ページ表を替える" id="s1">
+    <h2><span class="no">1</span>ページ表を替える</h2>
+    <div class="step" data-hl="k.switch_pdbr::Option&lt;i32&gt; pdbr = process.get_pdbr(pid)||mem.write_word(MMU_PDBR_ADDR, value)">
+      <p>4・5 章のタイマー割り込み（<b data-n="tickAt"></b> 命令目）で、<code>reschedule</code> は席 <span data-n="toSeat"></span> の Editor を選んだ。Editor のプロセスの表の場所 <span class="mono" data-x="edPd"></span> を <code>get_pdbr</code> で取り、PDBR（<span class="mono" data-x="pdbrReg"></span>）に書く。割り込みの <span data-n="writeA"></span>〜<span data-n="writeB"></span> 命令目の <code>mem.write_word</code> がそれだ。</p>
+      <p>それまでの PDBR は <span class="mono" data-x="kPd"></span>。コンポジタはカーネルのスレッドなので、カーネルの表で走っていた。</p>
+      <figure class="code" data-code="k.switch_pdbr"></figure>
+    </div>
+    <div class="step" data-hl="emu.mmio_pdbr::self.memory.mmu.set_pdbr(value)||MMU_PDBR_ADDR => {;;emu.set_pdbr::self.pdbr = val||self.flush_tlb()||entry.valid = false||const TLB_SIZE">
+      <p>PDBR は RAM の語ではなく、エミュレータの MMU のレジスタだ。書き込みは <code>set_pdbr</code> に届き、値をしまってから TLB を空にする。TLB は、最近引いた変換の控え（<b data-n="tlb"></b> 枠）。前のスレッドの控えが残っていると、同じ番地が前の表のページに着いてしまう。</p>
+      <figure class="code" data-code="emu.mmio_pdbr"></figure>
+      <figure class="code" data-code="emu.set_pdbr"></figure>
+    </div>
+    <div class="step" data-hl="emu.tlb_entry::vpn: u32||pfn: u32||flags: u32||valid: bool">
+      <p>控えの 1 枠は「仮想ページの番号 → 物理ページの番号と、表の印」。消える前の中身は記録に残らないが、この書き込みのあとに引く番地は、どれも表からたどり直しになる。</p>
+      <p>カーネルは PDBR を書いたあとも、iret まで <b data-n="afterWrite"></b> 命令を走らせる。表が Editor のものに替わっても止まらないのは、カーネルの番地がどの表にも同じ形で入っているからだ（7 節）。</p>
+      <figure class="code" data-code="emu.tlb_entry"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="bits" data-title="番地を 3 つに切る" id="s2">
+    <h2><span class="no">2</span>番地を 3 つに切る</h2>
+    <div class="step" data-hl="std.wait::store r6, r2">
+      <p>iret で Editor に戻ると、PC は <span class="mono" data-x="va"></span> になる。Editor が眠った syscall の次の命令、<code>sys_wait_notification</code>（<span class="mono" data-x="waitAt"></span>）の 3 つ目の <code>store r6, r2</code> だ。SR の U（ユーザーの印）は 1 に戻っている。</p>
+      <p>記録でも、Editor が次にしたのは <code>sys_wait_notification</code> から出ること（<span data-n="leaveAt"></span> 命令目）だった。</p>
+      <figure class="code" data-code="std.wait"></figure>
+    </div>
+    <div class="step" data-hl="emu.fetch::let is_user = self.is_user_mode()||.translate(self.memory.ram.as_mut_slice(), vaddr, access, is_user)||let addresses = self.prepare_word(pc, AccessType::Execute)?">
+      <p>CPU は命令を読む前に、PC の番地を <code>translate_addr</code> で直す。使い方は「実行」、モードはユーザー。TLB にこのページの控えは無い。PDBR を書いたときに全部消え、そのあとカーネルが引いたのは自分のページだけだからだ。だから MMU は表をたどる。</p>
+      <figure class="code" data-code="emu.fetch"></figure>
+    </div>
+    <div class="step" data-hl="emu.split::let pdi = ((vaddr >> 22) & 0x3FF) as usize||let pti = ((vaddr >> 12) & 0x3FF) as usize||let offset = vaddr & (PAGE_SIZE - 1);;k.layout::[31:22]||[21:12]||[11: 0]">
+      <p>32 ビットの番地を 3 つに切る。上の 10 ビットがディレクトリ（1 段目の表）の番号 <b data-n="pdi"></b>、次の 10 ビットが 2 段目の表の番号 <b data-n="pti"></b>、下の 12 ビットがページの中の位置 <span class="mono" data-x="off"></span>。</p>
+      <p>10 ビットなので、どちらの表も 1024 項目。1 項目は 4 バイトなので、表 1 つがちょうど 4 KiB、1 ページに収まる。</p>
+      <figure class="code" data-code="emu.split"></figure>
+      <figure class="code" data-code="k.layout"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="dir" data-title="1 段目：ページディレクトリ" id="s3">
+    <h2><span class="no">3</span>1 段目：ページディレクトリ</h2>
+    <div class="step" data-hl="emu.pde::let pde_addr = (self.pdbr as usize) + pdi * 4||let pde = u32::from_be_bytes([">
+      <p>MMU は PDBR に <span data-n="pdi"></span> × 4 を足した <span class="mono" data-x="pdeAddr"></span> の語を、RAM から読む。表は物理番地のまま読む。表を引くのに、また表を引くことはない。読んだ語は <span class="mono" data-x="pde"></span>。</p>
+      <figure class="code" data-code="emu.pde"></figure>
+    </div>
+    <div class="step" data-hl="emu.pde::if (pde &amp; PTE_VALID) == 0 {||if is_user &amp;&amp; (pde &amp; PTE_USER == 0) {;;emu.bits::PTE_VALID||PTE_USER">
+      <p>下の 12 ビットは印で、V（有効）が 1、U（アプリから使える）が 1。この段で MMU が見るのは V と U だけで、W（書ける）と X（実行できる）は 2 段目の表で決まる。上の 20 ビットの <span class="mono" data-x="table"></span> が、2 段目の表の場所だ。</p>
+      <figure class="code" data-code="emu.bits"></figure>
+    </div>
+    <div class="step">
+      <p>Editor のディレクトリ 1024 項目のうち、有効なのは <b data-n="dirValid"></b>。そのうち <b data-n="kEntries"></b> はカーネルの分で、どのプロセスのディレクトリにも同じ値が入っている。残る <span data-n="ownCount"></span> つが Editor 自身の分：<span data-x="ownList"></span>。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="table" data-title="2 段目：ページ表" id="s4">
+    <h2><span class="no">4</span>2 段目：ページ表</h2>
+    <div class="step" data-hl="emu.pte::let pt_base = (pde &amp; 0xFFFF_F000) as usize||let pte_addr = pt_base + pti * 4||if (pte &amp; PTE_VALID) == 0 {">
+      <p>2 段目の表の <span data-n="pti"></span> 番は <span class="mono" data-x="pteAddr"></span>。読んだ語は <span class="mono" data-x="pte"></span>。V が 1 なので、ページはある。上の 20 ビットの <span class="mono" data-x="frame"></span> が、物理ページの場所だ。</p>
+      <figure class="code" data-code="emu.pte"></figure>
+    </div>
+    <div class="step" data-hl="emu.perm::if is_user &amp;&amp; (pte &amp; PTE_USER == 0) {||if access == AccessType::Execute &amp;&amp; (pte &amp; PTE_EXEC == 0) {;;k.loader_flags::PTE_USER_RX">
+      <p>使い方と印を比べる。ユーザーモードなので U が要り、1。実行なので X が要り、1。W は 0 なので、このページには書けない。ローダがコードのページを <code>PTE_USER_RX</code>（V・X・U）で置いたからで、Editor は自分のコードを書き換えられない。</p>
+      <figure class="code" data-code="emu.perm"></figure>
+      <figure class="code" data-code="k.loader_flags"></figure>
+    </div>
+    <div class="step" data-hl="emu.ad::pte |= PTE_ACCESSED||ram[pte_addr..pte_addr + 4].copy_from_slice(&amp;pte_bytes)||self.tlb_insert(vpn, pfn, pte, pte_addr, (pde &amp; pte &amp; PTE_USER) != 0)">
+      <p>通ったので、MMU は A（使われた）を立てて表に書き戻し、変換を TLB に控える。この表の A を見ると、Editor のコード <b data-n="textPages"></b> ページのうち <b data-n="untouched"></b> ページは 0 のまま。記録の終わりまで、Editor は一度も使っていない。</p>
+      <p>A と D（書かれた）は MMU が立てるだけで、カーネルはどこでも読まない。ページを追い出す仕組みが無いので、使い道が無い（10 節）。</p>
+      <figure class="code" data-code="emu.ad"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="ram" data-title="物理ページに着く" id="s5">
+    <h2><span class="no">5</span>物理ページに着く</h2>
+    <div class="step">
+      <p>物理番地は、ページの場所とページの中の位置を合わせた <span class="mono" data-x="pa"></span>。そこにある語は <span class="mono" data-x="word"></span>。上の 6 ビットが ST（記憶）、続く 5 ビットずつが r6 と r2 の、<code>store r6, r2</code> だ。editor.mbin の同じ位置の語と同じで、仮想番地 <span class="mono" data-x="va"></span> は確かにこの命令に着いた。</p>
+    </div>
+    <div class="step" data-hl="std.wait::store r6, r2;;emu.perm::if access == AccessType::Write &amp;&amp; (pte &amp; PTE_WRITABLE == 0) {">
+      <p>この命令は、r2（届いた知らせの印）を r6 の番地に書く。r6 は <code>wait_for</code> の局所変数 <code>notification</code> の番地で、Editor のスタックにある。だから同じ命令で、もう 1 回たどる：<span data-n="stPdi"></span> 番の <span class="mono" data-x="stPde"></span> から表の <span data-n="stPti"></span> 番の <span class="mono" data-x="stPte"></span> へ、物理ページ <span class="mono" data-x="stFrame"></span> へ。書き込みなので W が要り、D が立つ。</p>
+      <p>そのときの r6 は記録に残らない。ただ、スタックの <b data-n="stackPages"></b> ページのうち A が立っているのは <span data-n="stPti"></span> 番だけなので、書いた先はこのページだ。記録の終わりに同じ所で眠っていた Editor の枠では、r6 は <span class="mono" data-x="endR6"></span> だった。</p>
+    </div>
+    <div class="step" data-hl="emu.tlb_hit::let idx = (vpn as usize) % TLB_SIZE||if entry.valid &amp;&amp; entry.vpn == vpn {||return Ok(entry.pfn | offset)">
+      <p>次の命令 <code>mov pc, lr</code>（<span class="mono" data-x="vaNext"></span>）は同じページにある。MMU は仮想ページの番号 <span class="mono" data-x="vpn"></span> を <span data-n="tlb"></span> で割った余り、<b data-n="tlbSlot"></b> 番の枠で控えを見つけ、表を読まずに物理番地を出す。表をたどるのは、TLB に控えが無いときだけだ。PDBR を書けば全部消え、番号を <span data-n="tlb"></span> で割った余りが同じ別のページを使えば、その枠は上書きされる。TLB に当たった回数は数えていない（エミュレータに数える所が無い）。</p>
+      <figure class="code" data-code="emu.tlb_hit"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="three" data-title="同じ番地、別のページ" id="s6">
+    <h2><span class="no">6</span>同じ番地、別のページ</h2>
+    <div class="step">
+      <p>Terminal にも <span class="mono" data-x="va"></span> 番地はある。Terminal の表（PDBR <span class="mono" data-x="tPd"></span>）を同じように引くと、<span data-n="pdi"></span> 番は <span class="mono" data-x="tPde"></span>、<span data-n="pti"></span> 番は <span class="mono" data-x="tPte"></span> で、物理番地 <span class="mono" data-x="tPa"></span> に着く。Editor とは別のページで、印は V・W・U・A・D。書けるが実行できない、Terminal のデータのページだ。データは <span class="mono" data-x="tDataEnd"></span> までなので、この位置の語は使われていない 0 だった。</p>
+    </div>
+    <div class="step">
+      <p>Terminal が始めた sh（PDBR <span class="mono" data-x="sPd"></span>）では、<span data-n="pdi"></span> 番の <span class="mono" data-x="sPde"></span> はあるが、表の <span data-n="pti"></span> 番は 0。V が 0 なので、sh がこの番地を使えばページ違反になる（9 節）。sh のコードとデータは <b data-n="shPages"></b> ページしかない。</p>
+    </div>
+    <div class="step" data-hl="k.map_page::if ((flags &amp; PTE_USER) &amp;&amp; !(pde &amp; PTE_USER)) {||return Err(MmuError::KernelRange(pdi &lt;&lt; 22))">
+      <p>番地そのものに持ち主はいない。持ち主を決めるのは、そのとき PDBR が指す表だ。スケジューラはスレッドを替えるたびに PDBR を書くので（1 節）、Editor が走るあいだは Editor の表、sh が走るあいだは sh の表が引かれる。</p>
+      <p>表のページそのものは、U が 0 のカーネルの番地にしか写っていない。だからプロセスは自分の表を書き換えられず、ほかのプロセスのページへ届く道を作れない。<code>map_page</code> も、アプリのページをカーネルの表に置くことを断る。</p>
+      <figure class="code" data-code="k.map_page"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="kmap" data-title="カーネルの番地" id="s7">
+    <h2><span class="no">7</span>カーネルの番地</h2>
+    <div class="step" data-hl="k.identity::map_identity_tables(pd_addr, KERNEL_RAM_BASE||map_identity_tables(pd_addr, KERNEL_RAM_SIZE||map_identity_tables(pd_addr, KERNEL_STACK_BASE||map_range(pd_addr, MMIO_BASE||map_identity_tables(pd_addr, VRAM_BASE;;k.share::if (pde &amp; PTE_VALID) { mem.write_word(pd_addr + pdi * 4, pde); }">
+      <p>ディレクトリの <span data-n="kFirst"></span>〜<span data-n="kLast"></span> 番にある <b data-n="kEntries"></b> 項目は、カーネルの表を指す。起動のときに <code>build_identity_tables</code> が一度だけ作り、プロセスを作るたびに <code>setup_identity_kernel_mapping</code> がディレクトリの項目だけを写す。どれも仮想番地 = 物理番地（恒等写像）で、RAM <span data-n="ramMiB"></span> MiB 全体と、MMIO（装置のレジスタ）と、VRAM（画面）を写す。</p>
+      <figure class="code" data-code="k.identity"></figure>
+      <figure class="code" data-code="k.share"></figure>
+    </div>
+    <div class="step">
+      <p>カーネルの表の項目は、どれも U が 0。アプリがそこに触れれば特権違反になる（9 節）。一方カーネルは、どのプロセスの表の上でも、自分のコードとデータを同じ番地で使える。1 節で PDBR を替えたあとも割り込みの続きが走れたのは、このためだ。</p>
+    </div>
+    <div class="step" data-hl="k.user_mapping::i32 pde = mem.read_word(pd_addr + pdi * 4)||i32 pte = mem.read_word((pde &amp; FRAME_MASK) + pti * 4);;k.user_access::copied through the frames they map it to">
+      <p>物理ページにはもう 1 つの名前がある。Editor のコードのページ <span class="mono" data-x="frame"></span> は、カーネルの表では <span class="mono" data-x="frame"></span> 番地そのもので、項目は <span class="mono" data-x="aliasPte"></span>（V・W・X・A・D）。ローダはこの名前でコードを書き込んだので、D が立っている。</p>
+      <p>syscall でアプリの番地を読み書きするときも、カーネルはそのプロセスの表を自分でたどり（<code>user_mapping</code>）、この名前で読み書きする。</p>
+      <figure class="code" data-code="k.user_mapping"></figure>
+      <figure class="code" data-code="k.user_access"></figure>
+    </div>
+    <div class="step" data-hl="k.identity::map_identity_tables(pd_addr, KERNEL_RAM_BASE, KERNEL_RAM_SIZE, PTE_VALID | PTE_WRITABLE | PTE_EXEC)">
+      <p>弱いところ。最初の <span data-n="rwxMiB"></span> MiB は V・W・X で写されている。カーネルのコードは書き換えられ、ヒープは実行できる。フレームの置き場はヒープのすぐ後ろの <span class="mono" data-x="poolFirst"></span> から始まるので、<span data-n="rwxMiB"></span> MiB までの <b data-n="rwxFrames"></b> 個のフレームも V・W・X だ。この記録で配った <b data-n="frames"></b> 個は、すべてこの範囲にあった。0 番地のページも有効なので、カーネルが 0 番地を読んでも違反にならない。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="pool" data-title="プロセスの表ができるまで" id="s8">
+    <h2><span class="no">8</span>プロセスの表ができるまで</h2>
+    <div class="step" data-hl="k.pool::g_first = (heap.end() + FRAME_BYTES - 1) &amp; ~(FRAME_BYTES - 1)||i32 frame = g_free||i32 frame = g_next||g_next = g_next + FRAME_BYTES;;os.boot_paging::mmu.create_page_directory()||mmu.enable_paging(kpd)">
+      <p>表もページも、物理ページ（フレーム）の置き場から取る。置き場はカーネルのヒープの後ろ <span class="mono" data-x="poolFirst"></span> から <span class="mono" data-x="poolEnd"></span> まで。<code>alloc</code> は返されたフレームがあればそれを、なければ <code>g_next</code> から順に配る。</p>
+      <p>起動で最初に配ったのは、起動用のディレクトリ（<span class="mono" data-x="bootPd"></span>）と、共有のディレクトリ（<span class="mono" data-x="kPd"></span>）と、カーネルの表 <b data-n="kEntries"></b> 個。</p>
+      <figure class="code" data-code="k.pool"></figure>
+      <figure class="code" data-code="os.boot_paging"></figure>
+    </div>
+    <div class="step" data-hl="k.spawn::i32 pd = case mmu.create_page_directory() of {||mmu.setup_identity_kernel_mapping(pd)?">
+      <p>Editor を読み込むとき、<code>spawn_from_buffer</code> はまずディレクトリを 1 つ取り（<span class="mono" data-x="edPd"></span>）、カーネルの <b data-n="kEntries"></b> 項目を写す。</p>
+      <figure class="code" data-code="k.spawn"></figure>
+    </div>
+    <div class="step" data-hl="k.spawn::map_segment(pd, code_base, code_ptr + text_offset, text_size, PTE_USER_RX)?||map_segment(pd, data_vaddr, code_ptr + data_offset, data_size, PTE_USER_RW)?||map_segment(pd, USER_STACK_BASE, 0, USER_STACK_PAGES * 4096, PTE_USER_RW)?;;k.map_segment::got = mmu.alloc_page_uninitialized()||mem.copy_words(frame, src_ptr + offset, chunk / 4)||mmu.map_page(pd, vaddr_base + offset, frame, pte_flags)">
+      <p>次に <code>map_segment</code> が 1 ページずつ、フレームを取って中身を写し、<code>map_page</code> で表に書く。2 段目の表は、その範囲に最初のページを置くときに作る。コード <b data-n="textPages"></b> ページは V・X・U、データ <b data-n="dataPages"></b> ページとスタック <b data-n="stackPages"></b> ページは V・W・U。</p>
+      <p>ローダが置くページは、ここで全部そろう。触れたときにページを足す仕組み（デマンドページング）は無い。</p>
+      <figure class="code" data-code="k.map_segment"></figure>
+    </div>
+    <div class="step" data-hl="k.sbrk::i32 frame = case mmu.alloc_page() of {||Result&lt;_, MmuError&gt; map_res = mmu.map_page(pd, cur_page, frame, PTE_USER_RW)">
+      <p>あとから増えるのは、<code>sbrk</code> で頼むヒープと、スレッドを足したときのスタックだけ。どちらもカーネルがその場でフレームを取って写す。Editor のヒープの 1 ページと <span data-n="heapPdi"></span> 番の表は、Terminal と sh を読み込んだ後に配られた。Editor の持ち物は全部で <b data-n="edFrames"></b> フレーム（ディレクトリ 1、表 3、ページ <span data-n="edPages"></span>）になった。</p>
+      <figure class="code" data-code="k.sbrk"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="fault" data-title="ページ違反" id="s9">
+    <h2><span class="no">9</span>ページ違反</h2>
+    <div class="step" data-hl="emu.pde::if (pde &amp; PTE_VALID) == 0 {||if is_user &amp;&amp; (pde &amp; PTE_USER == 0) {;;emu.record_fault::self.fault_addr = vaddr||self.fault_status = status||self.fault_status = 3">
+      <p>表をたどって V が 0 の項目に当たるか、印が使い方に合わないと、MMU は変換をやめて違反を返す。V・W・X が足りなければページ違反、U が足りなければ特権違反。どちらも FAULT_ADDR（<span class="mono" data-x="faultAddrReg"></span>）に番地を、FAULT_STATUS に理由（読み <span data-n="aRead"></span>、書き <span data-n="aWrite"></span>、実行 <span data-n="aExec"></span>、特権 <span data-n="aPriv"></span>）を残す。</p>
+      <figure class="code" data-code="emu.record_fault"></figure>
+    </div>
+    <div class="step" data-hl="emu.fault::self.cpu.program_counter = pc||self.raise_mmu_fault(fault);;emu.raise::self.interrupts.raise_trap(match fault {;;emu.trap::if trap.is_none() &amp;&amp; !(self.cpu.interrupt_enable">
+      <p>CPU はその命令を終わらせない。PC を命令の番地に戻し、トラップ（命令が起こす割り込み）を立てる。トラップは IE が 0 でも入る。理由の語には、ページ違反（<span data-n="pfBit"></span>）か特権違反（<span data-n="pvBit"></span>）の印が立つ。</p>
+      <figure class="code" data-code="emu.fault"></figure>
+      <figure class="code" data-code="emu.raise"></figure>
+      <figure class="code" data-code="emu.trap"></figure>
+    </div>
+    <div class="step" data-hl="k.fault::debug.println(&quot;irq: unhandled page fault in user process&quot;)||ProcessExitStatus status = ProcessExitStatus::PageFault||syscall.sys_exit_status(status)||sp = scheduler.reschedule(sp)">
+      <p>カーネルの <code>dispatch</code> は、その印を見てプロセスを終わらせ、ほかのスレッドへ移る。ページを用意してやり直す道は無い。右の図は、やってみる 2 の peek（1 語を読むだけのプログラム）で本当に試した 3 回。<span class="mono" data-x="p1"></span> を読むと「<span data-x="p1t"></span>」、<span class="mono" data-x="p2"></span> では「<span data-x="p2t"></span>」で終わった。</p>
+      <p>ページ違反のときカーネルは番地を書き出さない。特権違反のときだけ「<span data-x="p2k"></span>」と出す。カーネル自身のスレッドが違反したときは終わらせる相手がいないので、<code>dispatch</code> はそのまま同じ命令へ戻る（コードから読んだ。試していない）。</p>
+      <figure class="code" data-code="k.fault"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="why" data-title="なぜこう作ったか" id="s10">
+    <h2><span class="no">10</span>なぜこう作ったか</h2>
+    <div class="step">
+      <p><b>2 段の表と 4 KiB のページ。</b>番地が 32 ビットなら、10・10・12 ビットに切ると表 1 つがちょうど 1 ページになり、表もページと同じ置き場から取れる。ハードウェアの仕事は、表を 2 回読んで印を比べ、A と D を書き戻すだけだ。</p>
+      <p><b>カーネルをどの表にも入れる。</b>表を替えてもカーネルのコードはそのまま走れるので、割り込みの入口で表を替えずに済む。かわりに起動で <b data-n="kEntries"></b> 個（<span data-n="kTableKiB"></span> KiB）の表を作り、どのプロセスにもその項目を写す。</p>
+      <p><b>弱いところ。</b>TLB の控えにはプロセスの印が無いので、スケジューラが PDBR を書くたびに（同じプロセスへ戻るときも）全部消える。ページは読み込むときにすべて置くので、Editor のコード <span data-n="textPages"></span> ページのうち、記録の終わりまで一度も使われなかった <span data-n="untouched"></span> ページにもフレームを使う。最初の <span data-n="rwxMiB"></span> MiB は V・W・X で（7 節）、A と D は誰も読まない。</p>
+      <h3>ほかの OS と比べると</h3>
+      <div class="cmp-wrap"><table class="cmp">
+        <thead><tr><th></th><th>MyComputer</th><th>xv6（RISC-V）</th><th>Linux（x86-64）</th></tr></thead>
+        <tbody>
+          <tr><td>表の形</td><td>2 段（10・10・12 ビット）、4 KiB</td><td>Sv39：3 段（9・9・9・12 ビット）、4 KiB</td><td>4 段（9 ビットずつ・12 ビット）、5 段もある。2 MiB・1 GiB のページも</td></tr>
+          <tr><td>表を替える</td><td>PDBR に書く（TLB は全部消える）</td><td>satp に書き、sfence.vma で TLB を消す</td><td>CR3 に書く。PCID で TLB を残せる</td></tr>
+          <tr><td>カーネルの番地</td><td>どの表にも同じ項目（恒等写像）</td><td>カーネル用の表が別にある。プロセスの表にはトランポリンなどだけ</td><td>どの表にも上半分。KPTI ではユーザー用の表に最小限だけ</td></tr>
+          <tr><td>表をたどるもの</td><td>エミュレータの <code>translate</code>。カーネルは <code>user_mapping</code> で自分でもたどる</td><td>ハードウェア。カーネルは <code>walk()</code> で自分でもたどる（copyin などが使う）</td><td>ハードウェア。カーネルは <code>pgd_offset</code> などでたどる</td></tr>
+          <tr><td>プロセスを作る</td><td>SPAWN：ファイルから読み込み、表を一から作る。fork は無い</td><td>fork：親のページを全部写す（<code>uvmcopy</code>）</td><td>fork：ページは写さずに分け合い、書いたときに写す（コピーオンライト）</td></tr>
+          <tr><td>ページが無いとき</td><td>プロセスを終わらせる</td><td>知らないトラップなら <code>usertrap</code> がプロセスを終わらせる</td><td>デマンドページング、コピーオンライトの fork、スワップで用意してやり直す</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <section class="sec" id="s11">
+    <h2><span class="no">11</span>やってみる</h2>
+    <div class="task">
+      <h3>1. 番地を手で切って、走っている機械で引く</h3>
+      <p>まず番地を手で 3 つに切る。</p>
+      <pre class="sh">python3 -c "va = 0x4001EB54; print(va &gt;&gt; 22, (va &gt;&gt; 12) &amp; 0x3FF, hex(va &amp; 0xFFF))"</pre>
+      <pre class="out" id="out-split"></pre>
+      <p>次に、この章の記録係で機械を起動し、デスクトップが出たところで、同じ番地をプロセスごとに引く（<code>make build</code> のあとで、10 秒ほど）。memory.read は機械を止めたまま物理メモリを読むので、表は何も変わらない。</p>
+      <pre class="sh">python3 docs/atlas/pages/learn-memory/record.py --walk 0x4001EB54</pre>
+      <pre class="out" id="out-walk"></pre>
+      <p>行ごとに、プロセス、PDBR、ディレクトリの項目、表の項目、物理番地と印、そこにある語。3 行目は表の項目が 0 で、ページが無い。ほかの番地でも試そう。<code>0x41000000</code>（ヒープ）は Editor にしか無い。</p>
+      <pre class="sh">python3 docs/atlas/pages/learn-memory/record.py --walk 0x41000000</pre>
+      <pre class="out" id="out-heap"></pre>
+    </div>
+    <div class="task">
+      <h3>2. 読む番地を 1 つ変えて、違反を起こす</h3>
+      <p><code>peek.py</code> は、1 語を読んでそれを終了コードにするだけのプログラム（下）を作り、ディスクの写しの /bin に入れて起動し、Terminal で <code>peek</code> と打つ。共有のビルドやディスクは書き換えない。</p>
+      <pre class="sh" id="peek-src"></pre>
+      <p>読む番地だけを変えて 3 回走らせる。</p>
+      <pre class="sh">python3 docs/atlas/pages/learn-memory/peek.py 0x40000000</pre>
+      <pre class="out" id="out-p0"></pre>
+      <pre class="sh">python3 docs/atlas/pages/learn-memory/peek.py 0x50000000</pre>
+      <pre class="out" id="out-p1"></pre>
+      <pre class="sh">python3 docs/atlas/pages/learn-memory/peek.py 0x00100000</pre>
+      <pre class="out" id="out-p2"></pre>
+      <p>1 回目の <span data-x="p0code"></span> は <span class="mono" data-x="p0hex"></span>、peek の 0x40000000 番地にある最初の命令（<code>call app_main</code>）そのものだ。2 回目は <span data-n="p1pdi"></span> 番のディレクトリ項目が無く、3 回目はカーネルの表（U が 0）に当たった。9 節の図と照らし合わせよう。</p>
+      <details><summary><span class="mono" data-x="p3"></span> ならどうなるか</summary>
+        <div class="ans">peek のデータは <span class="mono" data-x="p3"></span> からの 1 ページ（V・W・U）にあるので、読める。試すと「<span data-x="p3t"></span>」だった。<span data-x="p3code"></span> は <span class="mono" data-x="p3hex"></span>、つまりこの番地そのもの。peek が番地として使う大きな数を、コンパイラはデータの最初の語に置き、<code>movi r1, k_0</code> と <code>load r1, r1</code> で読んでいた（<code>build/course-sandbox/learn-memory/peek/obj</code> の peek.unsafe.masm）。読んだのは、その数自身だった。</div>
+      </details>
+    </div>
+  </section>
+
+  <section class="sec" id="s12">
+    <h2><span class="no">12</span>確かめる</h2>
+    <details><summary>1. PDBR を書いたとき、エミュレータの MMU は何をするか。なぜそれが要るのか。</summary>
+      <div class="ans">値をしまい、TLB の <span data-n="tlb"></span> 枠を全部消す（set_pdbr → flush_tlb）。控えにはどの表から引いたかの印が無いので、残すと前のプロセスのページに着いてしまう（1 節）。</div></details>
+    <details><summary>2. <span data-x="va"></span> を 3 つに切ると、それぞれいくつか。どの表で使うか。</summary>
+      <div class="ans">上の 10 ビットが <span data-n="pdi"></span>（ディレクトリの番号）、次の 10 ビットが <span data-n="pti"></span>（2 段目の表の番号）、下の 12 ビットが <span class="mono" data-x="off"></span>（ページの中の位置）（2 節）。</div></details>
+    <details><summary>3. ディレクトリの項目で MMU が確かめる印と、ページ表の項目で確かめる印は何か。</summary>
+      <div class="ans">ディレクトリでは V と U。ページ表では V と U に加えて、書くなら W、実行するなら X。通れば A を、書いたなら D も立てる（3・4 節）。</div></details>
+    <details><summary>4. Editor と Terminal が同じ番地を使っても、互いのページに届かないのはなぜか。</summary>
+      <div class="ans">番地は、そのとき PDBR が指すプロセス自身の表で引かれる。表のページはカーネルの番地（U が 0）にしか写っていないので、プロセスは表を書き換えられない（6 節）。</div></details>
+    <details><summary>5. カーネルが PDBR を Editor の表に替えたあとも、自分のコードを走らせ続けられるのはなぜか。</summary>
+      <div class="ans"><span data-n="kFirst"></span>〜<span data-n="kLast"></span> 番の <span data-n="kEntries"></span> 項目に、どのプロセスのディレクトリにもカーネルの表が同じ値で入っているから。カーネルの番地は仮想 = 物理で、U が 0（7 節）。</div></details>
+    <details><summary>6. アプリが表に無い番地を読むと、何が起きるか。そのあとページは用意されるか。</summary>
+      <div class="ans">MMU がページ違反を返し、FAULT_ADDR と FAULT_STATUS を残してトラップを立てる。カーネルはそのプロセスを終わらせる。ページを用意してやり直す仕組みは無い（9 節）。</div></details>
+    <div class="next">
+      <a href="whole.html#at=MyKernel"><span>地図で見る</span>全体の地図の MyKernel</a>
+      <a href="memory.html"><span>手で引く</span>アドレスの変換（全プロセスの表を、ビットを押しながらたどる）</a>
+      <a href="learn-interrupts.html"><span>前の章</span>4・5　割り込みとスレッド</a>
+      <a href="learn-syscalls.html"><span>次の章</span>7　アプリはどう OS に頼むか</a>
+    </div>
+  </section>
+</article>
+
+<!-- include: _course/fig.html -->
+</main>
+
+<footer>
+  <h2>記録と、このページの作り方</h2>
+  <ul id="sources"></ul>
+</footer>
+
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>
