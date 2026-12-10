@@ -173,6 +173,7 @@ function course(opts) {
     figTitle.textContent = `${st.no}　${st.title}`;
     figStep.textContent = `${st.k + 1} / ${st.n}`;
     view.setAttribute('aria-label', `${st.title}、${st.k + 1} / ${st.n}`);
+    view.dataset.dur = durOf(st);   // how long this step's motion takes (shot.js waits for it)
     t0 = performance.now();
     if (!raf) raf = requestAnimationFrame(draw);
   }

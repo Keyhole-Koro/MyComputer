@@ -62,7 +62,7 @@ body[data-ch] .top li[data-ch] > a[aria-current] { color: var(--accent); }
 
 /* ---- the chapter: text on the left, the figure staying on the right ---- */
 .chapter { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: var(--space-6); max-width: 1500px; margin: 0 auto; padding: var(--space-6) var(--space-5) var(--space-8); }
-.text { min-width: 0; max-width: 46em; justify-self: end; width: 100%; }
+article.text { min-width: 0; max-width: 46em; justify-self: end; width: 100%; }
 .fig { position: sticky; top: 64px; height: calc(100svh - 80px); display: flex; flex-direction: column; background: var(--fig-bg); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; color: var(--fig-ink); }
 .fig-head { display: flex; align-items: baseline; gap: var(--space-3); padding: var(--space-3) var(--space-4) 0; }
 .fig-title { font-weight: 700; font-size: var(--text-sm); }
@@ -86,17 +86,17 @@ body[data-ch] .top li[data-ch] > a[aria-current] { color: var(--accent); }
 .step.on { background: var(--step); border-left-color: var(--accent); }
 .step > p:last-child { margin-bottom: 0; }
 
-/* ---- code, as it is at the pinned commit ---- */
-.code { margin: var(--space-3) 0 var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; }
+/* ---- code, as it is at the pinned commit (page classes name their element, so SVG parts of the same name are left alone) ---- */
+figure.code { margin: var(--space-3) 0 var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; }
 .code-head { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); align-items: baseline; padding: 6px var(--space-3); border-bottom: 1px solid var(--border); font-size: var(--text-xs); color: var(--text-2); background: var(--surface-2); }
 .code-head .path { font-family: var(--font-mono); overflow-wrap: anywhere; }
 .code-head a { margin-left: auto; white-space: nowrap; }
-.code pre { margin: 0; padding: var(--space-2) 0; overflow-x: auto; font: 500 12.5px/1.6 var(--font-mono); }
-.code .ln { display: block; padding: 0 var(--space-3) 0 0; white-space: pre; border-left: 3px solid transparent; }
-.code .ln .no { display: inline-block; width: 3.6em; padding-right: 1em; text-align: right; color: var(--text-3); user-select: none; }
-.code .ln.hl { background: var(--hl); border-left-color: var(--hl-edge); }
-.code .gap { display: block; color: var(--text-3); padding-left: 3.9em; }
-.code figcaption { font-size: var(--text-xs); color: var(--text-2); padding: 4px var(--space-3) 6px; border-top: 1px solid var(--border); }
+figure.code pre { margin: 0; padding: var(--space-2) 0; overflow-x: auto; font: 500 12.5px/1.6 var(--font-mono); }
+figure.code .ln { display: block; padding: 0 var(--space-3) 0 0; white-space: pre; border-left: 3px solid transparent; }
+figure.code .ln .no { display: inline-block; width: 3.6em; padding-right: 1em; text-align: right; color: var(--text-3); user-select: none; }
+figure.code .ln.hl { background: var(--hl); border-left-color: var(--hl-edge); }
+figure.code .gap { display: block; color: var(--text-3); padding-left: 3.9em; }
+figure.code figcaption { font-size: var(--text-xs); color: var(--text-2); padding: 4px var(--space-3) 6px; border-top: 1px solid var(--border); }
 
 table.cmp { width: 100%; border-collapse: collapse; font-size: var(--text-sm); margin: var(--space-3) 0; }
 table.cmp th, table.cmp td { text-align: left; vertical-align: top; padding: var(--space-2); border-bottom: 1px solid var(--border); line-height: 1.6; }
@@ -139,7 +139,7 @@ footer ul { padding-left: 1.2em; }
 @media (max-width: 980px) {
   .chapter { grid-template-columns: minmax(0, 1fr); padding: 0 var(--space-4) var(--space-8); gap: 0; }
   .fig { grid-row: 1; top: 48px; height: 46svh; margin: 0 calc(-1 * var(--space-4)); border-radius: 0; border-width: 0 0 1px; z-index: 3; }
-  .text { justify-self: stretch; padding-top: var(--space-5); }
+  article.text { justify-self: stretch; padding-top: var(--space-5); }
   .top .course { display: none; }
   html { scroll-padding-top: calc(48px + 46svh); }
 }

@@ -64,7 +64,9 @@ function browserPath() {
         scrollTo({ top: scrollY + e.getBoundingClientRect().top - line + 8, behavior: 'instant' });
         return +(e.dataset.dur || 1100);
       }, i);
-      await page.waitForTimeout(Math.max(1500, dur + 400));
+      await page.waitForTimeout(300);
+      const motion = await page.evaluate(() => +(document.getElementById('fig-view').dataset.dur || 1100));
+      await page.waitForTimeout(Math.max(1200, Math.max(dur, motion) + 400));
       const info = await page.evaluate(() => [document.getElementById('fig-title').textContent, document.getElementById('fig-step').textContent, document.querySelectorAll('.code .ln.hl').length]);
       await page.screenshot({ path: `${prefix}-${String(i).padStart(2, '0')}.png` });
       console.log(i, info.join(' | '));
