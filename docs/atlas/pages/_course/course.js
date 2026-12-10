@@ -108,7 +108,7 @@ function kit(w, h) {
 }
 
 // ---- the chapters published so far: a link to any other learn-*.html stays text until that chapter is out ----
-const READY = new Set(['learn-overview', 'learn-cpu', 'learn-boot', 'learn-interrupts', 'learn-memory']);
+const READY = new Set(['learn-overview', 'learn-cpu', 'learn-boot', 'learn-interrupts', 'learn-memory', 'learn-screen']);
 function holdUnready() {
   for (const a of document.querySelectorAll('a[href^="learn-"]')) {
     const name = a.getAttribute('href').replace(/[.]html.*$/, '');

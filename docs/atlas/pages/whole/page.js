@@ -1212,7 +1212,7 @@ function points() {
   add(`いちばん大きいのは ${biggest[0].name}`, `${man(biggest[0].v[0], '行')}で、全体（${man(ROOT.v[0], '行')}）の ${pct(biggest[0].v[0], ROOT.v[0])}。機械の中で動くものは全部で ${man(runLines, '行')}（${pct(runLines, ROOT.v[0])}）。`, biggest[0]);
   const os = byId.get(PART.os);
   const ui = os && [...os.c].sort((a, b) => b.v[0] - a.v[0])[0];
-  if (ui) add(`MyOS の ${pct(ui.v[0], os.v[0])} は ${ui.name}`, `${ui.name} は ${man(ui.v[0], '行')}。画面、DOM、合成、フォントがここにある。`, ui);
+  if (ui) add(`MyOS の ${pct(ui.v[0], os.v[0])} は ${ui.name}`, `${ui.name} は ${man(ui.v[0], '行')}。画面、DOM、描画、フォントがここにある。`, ui);
   const apps = byId.get(PART.apps);
   if (apps && os) {
     const uses = new Map();
@@ -1623,7 +1623,7 @@ SCENE(P('os'), {
     };
     // the screen desk's hall holds its own picture, small, like a model on a table
     const hallMini = { x: hall.x + hall.w * (s ? 0.3 : 0.08), y: hall.y + (s ? 24 : 52), w: hall.w * (s ? 0.52 : 0.84), h: hall.h - (s ? 48 : 120) };
-    const hallReg = k.hit(hall, { at: R.ui, title: '画面係', sub: 'DOM を書き換え、描いて、画面に合成する', mini: hallMini, rx: 0 });
+    const hallReg = k.hit(hall, { at: R.ui, title: '画面係', sub: 'DOM を書き換え、奥から 1 枚に描いて、画面に出す', mini: hallMini, rx: 0 });
     label(hall, '画面係の広間', 'ui/', R.ui, { top: true, left: true });
     const dr0 = rooms.desk;
     k.hit(dr0, { at: R.desk, title: '受付', sub: 'OS_CALL を受け、要求を列に並べて係を起こす', scene: 'MyOS/受付', mini: { x: dr0.x + 8, y: dr0.y + 58, w: dr0.w - 16, h: dr0.h - 64 }, rx: 0 });
@@ -1926,7 +1926,7 @@ SCENE('MyOS/受付', {
 // reads. The requests and the keys come in at the top of the tree.
 SCENE(P('os', 'ui'), {
   name: '画面係',
-  lead: 'アプリの要求とキーが DOM の木を変え、描画が木を層に描き、合成が層を重ねて 1 枚の画面にする。木と層の位置と大きさは記録した本物（Task Manager を開き、Editor に x を打ったあと）。',
+  lead: 'アプリの要求とキーが DOM の木を変え、コンポジタが木を奥から順にたどって 1 枚の画面に塗り重ねる（層は持たない）。木と窓の位置と大きさは記録した本物（Task Manager を開き、Editor に x を打ったあと）。',
   draw(k) {
     const u = (x) => P('os', `ui/${x}`), d = (x) => P('os', `ui/dom/${x}`);
     k.css('ui', `
@@ -1952,7 +1952,7 @@ SCENE(P('os', 'ui'), {
       .ui-inhead { fill: var(--l-app); }
     `);
     Object.assign(FONTS, { 'ui-role': `500 10px ${FONT_MONO}`, 'ui-nname': `600 11px ${FONT_SANS}`, 'ui-tagname': `650 12px ${FONT_SANS}`, 'ui-tagsub': `400 10px ${FONT_SANS}` });
-    k.caption('分解図：DOM の木 → 描いた層 → 重ねた画面（位置と大きさは記録した本物）');
+    k.caption('分解図：DOM の木 → 窓を離した絵 → 1 枚の画面（位置と大きさは記録した本物）');
     const s = k.wide;
     const dom = (k.extras.dom && k.extras.dom.nodes) || [];
     const byNode = new Map(dom.map((n) => [n[0], n]));
@@ -2051,9 +2051,9 @@ SCENE(P('os', 'ui'), {
     };
     if (s) {
       const [rx, ry] = at(top - 1, 1024, 0);
-      lab(Math.min(rx + 10, A.x + A.w - 150), ry - 10, '描く', 'DOM を層に（dom_render）', d('dom_render.mln'));
+      lab(Math.min(rx + 10, A.x + A.w - 150), ry - 10, '描く', '木を奥から（dom_render）', d('dom_render.mln'));
       const [qx, qy] = at(0, 1024, 0);
-      lab(Math.min(qx + 10, A.x + A.w - 150), qy - 6, '合成', '層を重ねて 1 枚に', u('compositor.unsafe.mln'));
+      lab(Math.min(qx + 10, A.x + A.w - 150), qy - 6, 'コンポジタ', '1 枚に塗り重ねて出す', u('compositor.unsafe.mln'));
       const [bx, by] = at(0, 0, 768);
       lab(bx - 12, by - 40, '画素', 'DMA2D で塗る', u('graphics.unsafe.mln'), 'end');
     }
@@ -2087,7 +2087,7 @@ SCENE(P('os', 'ui'), {
     k.text(rr.x, rr.y - 6, '決まりごと（どこも読む）', { cls: 'ui-tagsub' });
     const rh = rr.h / rules.length;
     rules.forEach(([file, name], i) => tag({ x: rr.x, y: rr.y + i * rh + 2, w: rr.w, h: rh - 4 }, name, file, u(file)));
-    if (!s) tag({ x: Sd.x + Sd.w * 0.52, y: Sd.y, w: Sd.w * 0.48, h: 28 }, '合成', '', u('compositor.unsafe.mln'));
+    if (!s) tag({ x: Sd.x + Sd.w * 0.52, y: Sd.y, w: Sd.w * 0.48, h: 28 }, 'コンポジタ', '', u('compositor.unsafe.mln'));
     void plate;
   },
 });

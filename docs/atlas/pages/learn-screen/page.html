@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 9 章 画面</title>
+<meta name="description" content="MyComputer で学ぶ 第 9 章：画面。Editor に打った x が、OS の DOM の 1 行から、傷の四角、木のたどり方、2D の装置への頼み、裏と表の画面を通って画素になるまでを、本物のコードと記録した数で追う。">
+<style>
+/* include: _course/course.css */
+
+/* ---- this chapter's figures. Whose paint it is, in cool colours: one token each, light and dark ---- */
+:root {
+  --ls-term: #c9cdeb; --ls-ed: #93cbf2; --ls-area: #5fd6c4; --ls-bar: #aeb5f4; --ls-bg: #dfe7f0; --ls-walk: #e7edf4;
+  --ls-ink: #0e2a3f; --ls-paper: #ffffff; --ls-shade: rgba(14, 42, 63, 0.55);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ls-term: #454a7e; --ls-ed: #2c6a9b; --ls-area: #23927f; --ls-bar: #4f56a8; --ls-bg: #22344a; --ls-walk: #1a2b40;
+    --ls-ink: #eaf4fc; --ls-paper: #0f1d30; --ls-shade: rgba(0, 0, 0, 0.6);
+  }
+}
+#fig-view .small, #fig-view .ls-k, #fig-view .ls-axis-t, #fig-view .ls-note { fill: var(--fig-dim); }
+#fig-view .mono, #fig-view .ls-v, #fig-view .ls-id, #fig-view .ls-addr, #fig-view .ls-num { font-family: var(--font-mono); }
+#fig-view .ls-v { font-weight: 650; } #fig-view .ls-v.on { fill: var(--c-blue); }
+#fig-view .ls-id { fill: var(--fig-dim); }
+#fig-view .ls-t { font-weight: 650; fill: var(--ls-ink); }
+#fig-view .ls-strong { font-weight: 700; }
+/* owners of the paint */
+#fig-view .o-term { fill: var(--ls-term); } #fig-view .o-ed { fill: var(--ls-ed); } #fig-view .o-area { fill: var(--ls-area); }
+#fig-view .o-bar { fill: var(--ls-bar); } #fig-view .o-bg { fill: var(--ls-bg); } #fig-view .o-walk { fill: var(--ls-walk); }
+#fig-view .o-vis { fill: var(--c-blue); }
+/* the screen and what is drawn over it */
+#fig-view .ls-frame { fill: var(--ls-paper); stroke: var(--fig-line); }
+#fig-view .ls-box { fill: none; stroke: var(--fig-dim); stroke-width: 1.2; }
+#fig-view .ls-box.on { stroke: var(--c-blue); stroke-width: 2.4; fill: color-mix(in srgb, var(--c-sky) 18%, transparent); }
+#fig-view .ls-box.hit { stroke: var(--c-teal); stroke-width: 2.4; }
+#fig-view .ls-box.miss { stroke: var(--fig-dim); stroke-width: 1.4; stroke-dasharray: 4 3; }
+#fig-view .ls-dmg { fill: color-mix(in srgb, var(--c-sky) 26%, transparent); stroke: var(--c-blue); stroke-width: 2; stroke-dasharray: 6 3; }
+#fig-view .ls-clip { fill: none; stroke: var(--c-blue); stroke-width: 2.4; }
+#fig-view .ls-hatch { fill: url(#ls-hatch); }
+#fig-view .ls-hatch-line { stroke: var(--c-indigo); stroke-width: 1.6; opacity: 0.7; }
+#fig-view .ls-veil { fill: var(--fig-bg); opacity: 0.55; }
+#fig-view .ls-badge { fill: var(--c-blue); } #fig-view .ls-badge-t { fill: var(--on-fill); font-weight: 750; }
+/* rows and registers */
+#fig-view .ls-node { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .ls-node.on { stroke: var(--c-blue); stroke-width: 2.2; fill: color-mix(in srgb, var(--c-sky) 16%, var(--fig-card)); }
+#fig-view .ls-node.drew { stroke: var(--c-teal); stroke-width: 2; }
+#fig-view .ls-node.skip { opacity: 0.55; }
+#fig-view .ls-edge { stroke: var(--fig-line); stroke-width: 1.5; fill: none; }
+#fig-view .ls-reg { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .ls-reg.hot { stroke: var(--c-blue); stroke-width: 2; fill: color-mix(in srgb, var(--c-sky) 16%, var(--fig-card)); }
+#fig-view .ls-slot { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .ls-slot.full { fill: color-mix(in srgb, var(--c-sky) 30%, var(--fig-card)); stroke: color-mix(in srgb, var(--c-blue) 55%, var(--fig-line)); }
+#fig-view .ls-slot.new { stroke: var(--c-blue); stroke-width: 2.4; }
+#fig-view .ls-fly { fill: none; stroke: var(--c-blue); stroke-width: 2; stroke-dasharray: 5 3; }
+#fig-view .ls-flow { fill: none; stroke: var(--c-blue); stroke-width: 2.2; } #fig-view .ls-flow.head { fill: var(--c-blue); stroke: none; }
+#fig-view .ls-flow.dim { stroke: var(--fig-dim); } #fig-view .ls-flow.dim.head { fill: var(--fig-dim); stroke: none; }
+/* pixels */
+#fig-view .ls-px { fill: var(--fig-card); stroke: var(--fig-line); stroke-width: 0.6; }
+#fig-view .ls-px.ink { fill: var(--c-blue); stroke: none; }
+#fig-view .ls-cov { stroke: var(--fig-line); stroke-width: 0.5; }
+#fig-view .ls-cov-t { font-family: var(--font-mono); fill: var(--fig-ink); }
+#fig-view .ls-cov-t.dark { fill: var(--fig-card); }
+#fig-view .ls-grid { fill: none; stroke: color-mix(in srgb, var(--fig-dim) 45%, transparent); stroke-width: 0.6; }
+#fig-view .ls-ring { fill: none; stroke: var(--c-blue); stroke-width: 2.6; }
+#fig-view .ls-bit { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .ls-bit.one { fill: var(--c-blue); stroke: var(--c-blue); }
+#fig-view .ls-bit.now { stroke: var(--c-teal); stroke-width: 2.4; }
+#fig-view .ls-bit-t { font-family: var(--font-mono); font-weight: 700; fill: var(--fig-dim); } #fig-view .ls-bit-t.one { fill: var(--on-fill); }
+/* time */
+#fig-view .ls-lane { fill: var(--fig-soft); }
+#fig-view .ls-run { fill: var(--ls-ed); } #fig-view .ls-run.app { fill: var(--ls-area); } #fig-view .ls-run.idle { fill: var(--ls-bg); }
+#fig-view .ls-head { stroke: var(--c-blue); stroke-width: 2.4; }
+#fig-view .ls-tick { stroke: var(--fig-dim); stroke-width: 1.2; }
+#fig-view .ls-mark { fill: var(--c-blue); } #fig-view .ls-mark.teal { fill: var(--c-teal); }
+/* bars and maps */
+#fig-view .ls-tile { stroke: var(--fig-bg); stroke-width: 2; }
+#fig-view .ls-tile.dim { opacity: 0.85; }
+#fig-view .ls-barbg { fill: var(--fig-soft); }
+#fig-view .ls-bar { fill: var(--c-blue); } #fig-view .ls-bar.soft { fill: var(--c-sky); } #fig-view .ls-bar.teal { fill: var(--c-teal); } #fig-view .ls-bar.lilac { fill: var(--c-lilac); }
+#fig-view .ls-strip { stroke: var(--fig-bg); stroke-width: 1; }
+#fig-view .ls-strip.vis { stroke: var(--c-blue); stroke-width: 2; }
+
+/* the shadow exercise: the pixels that changed, over the screen as it was */
+.ls-shadow { display: block; width: 100%; height: auto; margin: var(--space-3) 0 var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--fig-bg); }
+.ls-shadow .ls-mask-fill { fill: var(--c-blue); }
+.ls-shadow .ls-under { opacity: 0.45; }
+.ls-cap { font-size: var(--text-xs); color: var(--text-2); margin-top: 0; }
+</style>
+</head>
+<body data-ch="9">
+<!-- include: _course/bar.html -->
+
+<main class="chapter">
+<article class="text" id="text">
+  <p class="kicker">MyComputer で学ぶ コンピュータのしくみ　第 9 章</p>
+  <h1>画面：DOM から画素まで</h1>
+  <p class="lead">Editor に x を打つと、<b data-n="swap0"></b> 命令目に画面へ x が出る。そのあいだに OS は、変わった所に「描き直す」印を付け、デスクトップの部品の木を奥から順にたどり、2D の装置に「どこへ・何色で」を頼み、描き終えた裏の画面を表へ写した。x の 1 文字とカーソルの縦棒 1 本を、DOM の 1 行から画素まで、本物のコードと記録した数で追う。</p>
+  <ol class="points" aria-label="この章でわかること">
+    <li><b>傷（damage）</b>：DOM を変える関数は、変わったノードの四角を「描き直す所」の表（<span data-n="damageMax"></span> 枠）に入れる。描くのは、その四角の中だけ。</li>
+    <li><b>奥から全部描く</b>：コンポジタは四角ごとにデスクトップの木を奥から手前へたどり、四角にかかるノードをすべて描く。手前の窓に隠れる所も描く。</li>
+    <li><b>2D の装置と 2 枚の画面</b>：CPU はレジスタに「どこへ・何色で」を書くだけで、画素は 2D の装置（DMA2D）が塗る。描き終えた裏の画面を、1 回の書き込みで表へ写す。</li>
+  </ol>
+  <p class="prereq">前提：1 章（とくに 4 節と 8 節）を読んでいること。コンポジタ（画面と入力を受け持つ OS のスレッド）と割り込みの話は 4・5 章、番地は 6 章。色を 0xRRGGBB の数で書くことを知っていれば読める。右の図は、いま読んでいる段落に合わせて動く。図の下の ▶ で次の段落へ進める。</p>
+
+  <section class="sec" data-fig="tree" data-title="画面は OS の木から描く" id="s1">
+    <h2><span class="no">1</span>画面は OS の木から描く</h2>
+    <div class="step" data-hl="os.tree::Sibling order is paint order and||z-order (later on top)">
+      <p>画面は <span data-n="dispW" data-raw></span>×<span data-n="dispH" data-raw></span> 画素。そこに何を描くかは、OS がカーネルの中に持つ DOM（画面の部品の木）が決める。Editor も Terminal も自分の画面を持たない。部品の木は OS の 1 本だけ。</p>
+      <p>デスクトップ（ノード <span data-n="deskId"></span>）の子は 3 つ：タスクバー <span data-n="barId"></span>、Terminal の窓 <span data-n="termId"></span>、Editor の窓 <span data-n="edId"></span>。子の順番が描く順番で、後の子ほど手前になる。Editor は前に出した窓なので最後の子。タスクバーだけは別に扱い、窓をすべて描いてから描く。</p>
+      <figure class="code" data-code="os.tree"></figure>
+    </div>
+    <div class="step" data-hl="os.scale::BASE_DISPLAY_WIDTH = 1024||return ui_metrics.scale_for(BASE_DISPLAY_WIDTH, BASE_DISPLAY_HEIGHT);;os.scale_for::i32 sx = display_width() / base_width;||if (sy &lt; scale) { scale = sy; }">
+      <p>部品の位置は、アプリが論理 <span data-n="baseW" data-raw></span>×<span data-n="baseH" data-raw></span> の座標で書き、OS が整数倍して画面の画素にする。倍率は <span data-n="dispW" data-raw></span> ÷ <span data-n="baseW" data-raw></span> と <span data-n="dispH" data-raw></span> ÷ <span data-n="baseH" data-raw></span> の小さい方で <b data-n="scale"></b>。</p>
+      <p>ノードが持つ四角は、もう画面の画素。本文のノード <span data-n="textId"></span>（TextArea：複数行の入力欄）は <span data-x="textBox"></span>。文字も <span data-n="scale"></span> 倍の大きさの字体で描く。</p>
+      <figure class="code" data-code="os.scale"></figure>
+      <figure class="code" data-code="os.scale_for"></figure>
+    </div>
+    <div class="step" data-hl="os.node::u16 kind;||u16 x;||u16 state;||u16 len;||u16 cursor;||Blob text;">
+      <p>ノードは、最大 <span data-n="nodeMax"></span> 行の表の 1 行。種類（kind）、四角（x, y, w, h）、状態のビット（state）、文字の列（text）などを持つ。x を打つと、コンポジタがノード <span data-n="textId"></span> の text に x を入れ、len と cursor を 0 から 1 にする（1 章 4 節）。</p>
+      <p>変わったのは、この表の 1 行の値だけ。画面の画素は、まだ 1 つも変わっていない。</p>
+      <figure class="code" data-code="os.node"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="damage" data-title="変わった所に「傷」を付ける" id="s2">
+    <h2><span class="no">2</span>変わった所に「傷」を付ける</h2>
+    <div class="step" data-hl="os.edited::dom.damage_row(&amp;n);;os.damage_row::if (n.kind == NodeKind::WINDOW) {||return DamageRect { x0: x, y0: y, x1: x + w, y1: y + h };||damage_rect(node_extent(&amp;n));">
+      <p>本文が変わると、<code>dom_widgets.edited</code> が <code>damage_row</code> を呼ぶ（<span data-n="dmgEdited"></span> 命令目）。傷（damage）は「描き直す所」の四角で、ノードの描く範囲（extent）をそのまま傷にする。</p>
+      <p>本文は窓ではないので、範囲はノードの四角そのもの。<span data-x="rect0"></span>。</p>
+      <figure class="code" data-code="os.edited"></figure>
+      <figure class="code" data-code="os.damage_row"></figure>
+    </div>
+    <div class="step" data-hl="os.damage_rect::if (rect.x1 &gt; display_width) { rect.x1 = display_width; }||if (rects_touch(rect, g_damage[i])) {||damage_union_into(&amp;g_damage[i], rect);||g_damage[g_damage_count] = rect;||damage_union_into(&amp;g_damage[0], rect);">
+      <p><code>damage_rect</code> は四角を画面の中に切り詰めてから、傷の表 <code>g_damage</code>（<span data-n="damageMax"></span> 枠）に入れる。すでにある傷と重なるか接していれば、その枠を両方を含む四角に広げる。どれとも離れていれば、空いた枠に入れる。表がいっぱいなら 1 つ目に足す。</p>
+      <p>今は表が空なので、枠 0 に入った。</p>
+      <figure class="code" data-code="os.damage_rect"></figure>
+    </div>
+    <div class="step" data-hl="os.take_damage::g_frame[i] = g_damage[i];||g_damage_count = 0;">
+      <p><span data-n="pf0At"></span> 命令目、コンポジタが描き始める。<code>render_scene</code> はまず <code>take_damage</code> で表を <code>g_frame</code> に写し、表を空にする。描いているあいだに付いた傷は、次の 1 枚に回る。</p>
+      <p>1 枚目が画面に出たあと、記録の中で機械の RAM から <code>g_frame</code> を読むと、<span data-x="ram0"></span> が入っていた。</p>
+      <figure class="code" data-code="os.take_damage"></figure>
+    </div>
+    <div class="step" data-dur="2600" data-hl="os.set_text::damage_row(&amp;n);   // old string's extent||if (n.kind == NodeKind::WINDOW) { damage_taskbar(); }||damage_row(&amp;n);   // new string may be longer;;os.shadow::SHADOW_SIZE = 12||SHADOW_OFFSET = 5">
+      <p>2 枚目の傷は、Editor が題を「*Untitled - Editor」に変える要求から来る（8 章）。<span data-n="dmgTitle"></span> 命令目、<code>dom.set_text</code> が窓 <span data-n="edId"></span> の範囲を傷にする。窓の範囲は影を含むので、四角より左右と上に <span data-n="shadowPx"></span>、下に <span data-n="shadowBelow"></span> 画素広い（SHADOW_SIZE <span data-n="shadowSize"></span> と SHADOW_OFFSET <span data-n="shadowOff"></span> の <span data-n="scale"></span> 倍）。<span data-x="rect1a"></span>。</p>
+      <p>窓の題はタスクバーのボタンにも出るので、<span data-n="dmgBar"></span> 命令目にタスクバー <span data-x="rect1b"></span> も傷になる。窓の傷とは離れているので、別の枠に入る。下の行「Ln 1, Col 2」の傷（<span data-n="dmgLabel"></span> 命令目から）は窓の傷の中なので、枠 0 にまとまる。2 枚目の傷は 2 つ。</p>
+      <figure class="code" data-code="os.set_text"></figure>
+      <figure class="code" data-code="os.shadow"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="walk" data-title="傷ごとに、木を奥からたどる" id="s3">
+    <h2><span class="no">3</span>傷ごとに、木を奥からたどる</h2>
+    <div class="step" data-hl="os.render_scene::i32 count = dom.take_damage();||dom.select_damage(i);||graphics.set_clip(dom.paint_x(), dom.paint_y(), dom.paint_width(), dom.paint_height());||paint_desktop();;os.set_clip::*x0 = g_clip.x0;||sync_scissor();">
+      <p><code>render_scene</code> は傷の四角を 1 つずつ選び、それを切り抜き（clip：これより外には描かない四角）にする。<code>set_clip</code> は同じ四角を、2D の装置の 4 つのはさみ（scissor）レジスタにも書く。CPU の描く関数も、装置も、この四角の外には描かない。</p>
+      <p>そして、その四角のために <code>paint_desktop</code> でデスクトップ全体をたどり直す。傷が 2 つなら 2 回たどる。</p>
+      <figure class="code" data-code="os.render_scene"></figure>
+      <figure class="code" data-code="os.set_clip"></figure>
+    </div>
+    <div class="step" data-hl="os.paint_desktop::graphics.fill_gradient_v(0, 0, dw, dh, top, bottom);||render(&amp;dom.row_of(child_id));||case dom.row_in(taskbar) of">
+      <p><code>paint_desktop</code> はまず、背景のグラデーションを画面全体の大きさ（<span data-n="dispW" data-raw></span>×<span data-n="dispH" data-raw></span>）のまま装置に頼む。はさみがあるので、塗られるのは傷の四角の中だけ（<span data-n="bgIns"></span> 命令）。</p>
+      <p>次にデスクトップの子を前から順に <code>render</code> に渡し、最後にタスクバーを渡す。</p>
+      <figure class="code" data-code="os.paint_desktop"></figure>
+    </div>
+    <div class="step" data-dur="3600" data-hl="os.render::if (!(n.state &amp; NodeState::VISIBLE)) { return; }||bool in_damage = node_in_damage(&amp;n);||draw_node(&amp;n);||if (!in_damage) { return; }||render(&amp;dom.row_of(child_id));;os.in_paint::DamageRect extent = node_extent(&amp;node);">
+      <p><code>render</code> は、ノードの描く範囲が傷の四角にかかるかを確かめ、かかれば描く（<code>draw_node</code>）。子は、親がかからなくても全部たどる。ただし窓とパネルは子を自分の四角で切り抜くので、窓がかからなければ、その子は見ない。</p>
+      <p>1 枚目では <code>render</code> が <b data-n="renders0"></b> 回呼ばれ、描いたのは <b data-n="drawn0"></b> つ：Terminal の窓、その端末、Editor の窓、本文。メニューの帯や下の行は範囲が四角にかからないので飛ばした（1 つ <span data-n="skipMin"></span>〜<span data-n="skipMax"></span> 命令）。</p>
+      <figure class="code" data-code="os.render"></figure>
+      <figure class="code" data-code="os.in_paint"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="hidden" data-title="後ろの Terminal も描く" id="s4">
+    <h2><span class="no">4</span>後ろの Terminal も描く</h2>
+    <div class="step" data-dur="3000" data-hl="os.draw_window::graphics.draw_shadow(x, y, w, h, r, shadow, shadow_off, shadow_a);||graphics.fill_round_rect(x, y, w, h, r, bg);;os.draw_terminal::graphics.fill_rect(n.x, n.y, n.w, n.h, theme.TERMINAL_BG);||graphics.draw_mono(left, top + at * lh, piece, theme.TERMINAL_TEXT, s);">
+      <p>Terminal の窓は Editor の後ろにある。それでも Terminal の範囲 <span data-x="termExt"></span> は傷の四角にかかるので、<code>render</code> は Terminal を描く。影、地、題の帯と 3 つのボタン、題の字「Terminal」、端末の暗い地とその文字。2D の命令 <span data-n="termCmds0"></span> 個、字 <span data-n="termGlyphs0"></span> 個、<b data-n="term0"></b> 命令。</p>
+      <p>そのあとで Editor の窓の地が、同じ所を上から塗りつぶす。MyComputer の描き方は、奥から手前へ順に重ねて塗るだけ（画家のアルゴリズム）。手前に何があるかは見ない。</p>
+      <figure class="code" data-code="os.draw_window"></figure>
+      <figure class="code" data-code="os.draw_terminal"></figure>
+    </div>
+    <div class="step" data-dur="1600">
+      <p>1 枚目で 2D の装置に頼んだ命令は <span data-n="cmds0"></span> 個。背景 1、Terminal <span data-n="termCmds0"></span>、Editor <span data-n="edCmds0"></span>（そのうち本文 <span data-n="areaCmds"></span>）。</p>
+      <p>画面で色が変わったのは <b data-n="px0"></b> 画素だけで、全部が本文の左上 <span data-n="pxBoxW"></span>×<span data-n="pxBoxH"></span> の中（x と、カーソルの元の位置と新しい位置）。Terminal に使った <span data-n="term0"></span> 命令は、1 枚目の <span data-n="paint0"></span> 命令の <span data-n="term0Pct"></span>。それで描いた画素はすべて Editor の窓に塗りつぶされ、画面には 1 つも残らなかった。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="dma" data-title="2D の装置に頼む：カーソル 1 本" id="s5">
+    <h2><span class="no">5</span>2D の装置に頼む：カーソル 1 本</h2>
+    <div class="step" data-hl="os.caret::caret_x = x + pad + graphics.text_width_n(label_4, cur - start, 0, s);||graphics.fill_rect(caret_x, caret_y + s, s, lh - 2 * s, caret);;os.fill_rect::if (!clip_rect(x, y, w, h)) { return; }||if (x0 &lt; g_clip.x0) { x0 = g_clip.x0; }">
+      <p>本文の最後に、縦棒のカーソルを描く。横の位置は、行の頭から cursor（1）文字分の幅、つまり x の送り幅 <span data-n="glyphAdv"></span> だけ右。<span data-x="caretAt"></span> から幅 <span data-n="caretW"></span>、高さ <span data-n="caretH"></span> の四角を、色 ACCENT（<span class="mono" data-x="caretColour"></span>）で塗る。</p>
+      <p><code>fill_rect</code> はまず <code>clip_rect</code> で、四角を今の切り抜き <span data-x="areaClip"></span> の中に縮める。今回は全部が中にあるので、そのまま。</p>
+      <figure class="code" data-code="os.caret"></figure>
+      <figure class="code" data-code="os.fill_rect"></figure>
+    </div>
+    <div class="step" data-dur="3200" data-hl="os.dma::*dest = VRAM_BASE + (y * width + x) * 4;;;mlc.mul::// The target has no multiply instruction.||add r4, r2||shl r2||shr r5">
+      <p><code>dma_dest</code> は、四角の左上の画素の番地を DEST に書く。VRAM（画面の画素を置くメモリ）は <span class="mono" data-x="vramBase"></span> から、1 画素 4 バイト、1 行 <span data-n="dispW" data-raw></span> 画素。<span data-x="caretAt"></span> は <span class="mono" data-x="vramBase"></span> + (<span data-n="caretY" data-raw></span> × <span data-n="dispW" data-raw></span> + <span data-n="caretX" data-raw></span>) × 4 = <span class="mono" data-x="caretDest"></span>。</p>
+      <p>この CPU には掛け算の命令がない。コンパイラは y × <span data-n="dispW" data-raw></span> を、<span data-n="dispW" data-raw></span> のビットを下から 1 つずつ見て、1 なら足し、足す数を 2 倍にずらすくり返しにする。<span data-n="dispW" data-raw></span> は <span data-n="mulBits"></span> ビットなので <span data-n="mulBits"></span> 周、<b data-n="mulPer"></b> 命令。<code>dma_dest</code> 1 回の <span data-n="destIns"></span> 命令のうちの半分近くになる。</p>
+      <figure class="code" data-code="os.dma"></figure>
+      <figure class="code" data-code="mlc.mul"></figure>
+    </div>
+    <div class="step" data-dur="2600" data-hl="os.dma::*dw = w;||*dh = h;||*ds = width;||*c = color;||*c = cmd;;emu.cmd::DMA2D_CMD_ADDR =&gt; self.service_dma2d(value),;;emu.fill::x0 = (cx0 - dx).clamp(0, w as i64) as usize;||DMA2D_CMD_FILL =&gt; {||.fill(c);">
+      <p>続けて WIDTH に <span data-n="caretW"></span>、HEIGHT に <span data-n="caretH"></span>、STRIDE に <span data-n="dispW" data-raw></span>、COLOR に色を書き、最後に CMD に <span data-n="cmdFill"></span>（FILL）を書く。エミュレータは CMD への書き込みを受けたその場で <code>service_dma2d</code> を呼び、はさみで四角を切ってから、<span data-n="caretH"></span> 行それぞれの <span data-n="caretW"></span> 画素を VRAM に塗る。</p>
+      <p>塗る仕事は装置の中なので、CPU の命令には数えられない。カーソル 1 本に CPU が使ったのは <code>fill_rect</code> の <b data-n="caretIns"></b> 命令で、そのうち <span data-n="destIns"></span> が <code>dma_dest</code>。</p>
+      <figure class="code" data-code="emu.cmd"></figure>
+      <figure class="code" data-code="emu.fill"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="glyph" data-title="1 文字：x の濃さを混ぜる" id="s6">
+    <h2><span class="no">6</span>1 文字：x の濃さを混ぜる</h2>
+    <div class="step" data-hl="os.draw_label::// Skip glyphs entirely outside the clip without touching DMA2D.||draw_glyph(cx, cy, c, color, bold, scale);;os.font::if (scale &gt;= 2) { f = 1; }||return face_base[face] + (ch - ' ');||i32 face_base[4] =">
+      <p>x は、本文の <code>draw_label</code> が <code>draw_glyph</code> に渡す。行の左上 <span data-x="pen"></span> から、字を 1 つずつ置いていく。切り抜きの外にある字は、装置に頼まずに飛ばす。</p>
+      <p>字体は <code>font_sans</code>。<code>tools/gen_font.py</code> が Noto Sans から作った表で、<span data-n="faces"></span> つの字体に <span data-n="glyphCount"></span> 文字ずつ入っている。倍率 <span data-n="scale"></span> の普通の字体は <span data-n="face"></span> 番（<span class="mono" data-x="faceName"></span>）。x の行は face_base[<span data-n="face"></span>] + (0x78 − 0x20) = <span data-n="faceBase"></span> + <span data-n="charOff"></span> = <b data-n="glyphIndex"></b> 番。</p>
+      <figure class="code" data-code="os.draw_label"></figure>
+      <figure class="code" data-code="os.font"></figure>
+    </div>
+    <div class="step" data-hl="os.draw_glyph::i32 src = font_sans.data(face, ch);||i32 gy = y + font_sans.bearing_y(face, ch);||mask_blit(src, w, gx, gy, w, h, color);;os.mask_blit::dma_src(src + off_y * stride + off_x, stride);||dma_run(DMA2D_CMD_MASK_A8);">
+      <p><span data-n="glyphIndex"></span> 番の行を引くと、幅 <span data-n="glyphW"></span>、高さ <span data-n="glyphH"></span>、行の上から <span data-n="glyphBy"></span> 下、送り幅 <span data-n="glyphAdv"></span>。字の形は、1 画素 1 バイトの濃さ（被覆：字がその画素をどれだけ覆うか、0〜255）で <span data-n="glyphPx"></span> バイト。<code>g_data</code> の <span data-n="glyphOff"></span> バイト目から並ぶ。</p>
+      <p><code>mask_blit</code> は、置く所 <span data-x="glyphAt"></span> の番地を DEST に、濃さの番地 <span class="mono" data-x="glyphSrc"></span> を SRC に、1 行のバイト数 <span data-n="glyphW"></span> を SRC_STRIDE に、字の色 <span class="mono" data-x="textColour"></span> を COLOR に書き、CMD に <span data-n="cmdMask"></span>（MASK_A8）を書く。</p>
+      <figure class="code" data-code="os.draw_glyph"></figure>
+      <figure class="code" data-code="os.mask_blit"></figure>
+    </div>
+    <div class="step" data-dur="2600" data-hl="emu.mask::let c = (d * (255 - a) + s * a + 127) / 255;||blend_pixel(dst, color, a)">
+      <p>装置は <span data-n="glyphPx"></span> 画素それぞれで、今の色と字の色を濃さの割合で混ぜる。色の成分ごとに (今 × (255 − a) + 字 × a + 127) ÷ 255。本文の地は白（255）なので、濃さ <span data-n="sampleA"></span> の画素の赤は (255 × <span data-n="sampleInv"></span> + <span data-n="textR"></span> × <span data-n="sampleA"></span> + 127) ÷ 255 = <b data-n="sampleR"></b>。</p>
+      <p>濃さ 0 の画素は今の色のまま、255 なら字の色そのもの。x では <span data-n="glyphPx"></span> 画素のうち <span data-n="covered"></span> 画素が 0 でなかった。記録した画面の <span data-n="glyphPx"></span> 画素は、この式の答えと 1 つ残らず同じだった。</p>
+      <figure class="code" data-code="emu.mask"></figure>
+    </div>
+    <div class="step" data-dur="1800" data-hl="os.font::i32 glyph_index(i32 face, i32 ch) {">
+      <p>x の 1 文字に、CPU は <b data-n="glyphIns"></b> 命令を使った。字の表を引く <code>glyph_index</code> が <span data-n="indexCalls"></span> 回で <span data-n="indexIns"></span> 命令（幅、高さ、番地、左右と上下のずれ、送り幅を 1 つずつ引くたび）。<code>mask_blit</code> が <span data-n="maskIns"></span> 命令で、そのうち <span data-n="destIns"></span> が <code>dma_dest</code>。</p>
+      <p><span data-n="glyphPx"></span> 画素を混ぜる仕事は、ここでも装置の中で起きる。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="swap" data-title="裏の画面を表へ" id="s7">
+    <h2><span class="no">7</span>裏の画面を表へ</h2>
+    <div class="step" data-dur="3600" data-hl="os.swap::export const i32 VRAM_BASE = 0x30000000;;;emu.scanout::let interval = Duration::from_nanos(1_000_000_000 / DISPLAY_REFRESH_HZ);||let base = if display.swapped { &amp;display.front } else { &amp;display.vram };">
+      <p>ここまで塗った VRAM は裏の画面。窓に出ているのは、エミュレータが別に持つ表の画面（front）で、エミュレータは 1 秒に <span data-n="refresh"></span> 回、表を窓に出す。だから描きかけの絵は見えない。</p>
+      <p>1 枚目を描いている途中、<span data-n="tickAt"></span> 命令目にタイマーが鳴り、Editor が <span data-n="edRun"></span> 命令走った（4・5 章）。そのあいだも表は x の無い前の絵のまま。コンポジタに CPU が戻り、残りを描き終えた。</p>
+      <figure class="code" data-code="os.swap"></figure>
+      <figure class="code" data-code="emu.scanout"></figure>
+    </div>
+    <div class="step" data-dur="2200" data-hl="os.present::graphics.present();;os.swap::*swap = 1;;emu.swap::self.devices.display.swap();;emu.front::self.front.copy_from_slice(&amp;self.vram);">
+      <p>描き終えると <code>graphics.present</code> が DISPLAY_SWAP（<span class="mono" data-x="swapAddr"></span>）に 1 を書く。エミュレータは裏の <span data-n="vramPx"></span> 画素（<span data-n="vramMiB"></span> MiB）を表へまるごと写す。<b data-n="swap0"></b> 命令目、ここで x が目に見えた。</p>
+      <p>次に窓へ出すとき、エミュレータはマウスの矢印を表の写しの上に描く。矢印は VRAM には描かれない。2 枚目は <span data-n="swap1"></span> 命令目に同じように表へ写された。</p>
+      <figure class="code" data-code="os.present"></figure>
+      <figure class="code" data-code="emu.swap"></figure>
+      <figure class="code" data-code="emu.front"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="cost" data-title="2 枚の値段" id="s8">
+    <h2><span class="no">8</span>2 枚の値段</h2>
+    <div class="step" data-dur="1800">
+      <p>2 枚を描くのに <b data-n="paint"></b> 命令。x の 1 回の <span data-n="end"></span> 命令の <span data-n="paintPct"></span>。1 枚目は <span data-n="paint0"></span> 命令で、色が変わった画素は <span data-n="px0"></span>。2 枚目は <span data-n="paint1"></span> 命令で <span data-n="px1"></span> 画素（窓の題、下の行の数字、タスクバーのボタンの題）。</p>
+      <p>図は、命令を何に使ったかの地図で、面積が命令の数。いちばん大きいのは Editor の後ろの Terminal で、2 枚で <b data-n="termBoth"></b> 命令（<span data-n="termPct"></span>）。</p>
+    </div>
+    <div class="step" data-dur="1800" data-hl="os.put_pixel::if (x &lt; g_clip.x0) { return; }||*ptr = color;">
+      <p>関数ごとに見ると（自分で使った命令）、いちばん多いのは <code>dma_dest</code> の <span data-n="destSelf"></span> 命令（<span data-n="destCalls"></span> 回）。そのうち <span data-n="mulAll"></span> 命令が y × <span data-n="dispW" data-raw></span> の掛け算。次が字の表を引く <code>glyph_index</code>（<code>font_sans</code> <span data-n="sansIndex"></span>、<code>font_mono</code> <span data-n="monoIndex"></span>）。</p>
+      <p>線は装置を使わず、CPU が 1 画素ずつ <code>put_pixel</code> で書く。窓の右下の 3 本の線（大きさを変える所の印）のために、<code>draw_line</code> と <code>put_pixel</code> で <span data-n="lineIns"></span> 命令を使ったが、書いた画素は <span data-n="pxStored"></span> 個。残りの <span data-n="pxSkipped"></span> 回は切り抜きの外で、何も書かなかった。</p>
+      <figure class="code" data-code="os.put_pixel"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="cost" data-title="なぜこう作ったか" id="s9">
+    <h2><span class="no">9</span>なぜこう作ったか</h2>
+    <div class="step">
+      <p><b>OS が木を持ち、OS が描く。</b>アプリは要求を送るだけで、どのノードがどこにあるかは OS が知っている。だから OS は変わったノードから傷を決められ、アプリを待たずに描ける。1 枚目は <span data-n="pf0At"></span> 命令目に描き始め、Editor が初めて CPU を受け取ったのは <span data-n="edAt"></span> 命令目だった。</p>
+      <p><b>奥から全部、重ねて塗る。</b>描く関数は、自分の上に何があるかを知らなくてよい。影や角の丸みのように半分透ける所も、後ろが先に塗ってあるので正しく混ざる。</p>
+      <p><b>装置に頼み、裏で描いて表へ写す。</b>四角、丸い四角、影、字は、レジスタにいくつか書くだけで、画素ごとの仕事は装置がする。描きかけは表に出ない。</p>
+      <p><b>弱いところ。</b>隠れた所も描く。2 枚で Terminal に <span data-n="termBoth"></span> 命令（描く仕事の <span data-n="termPct"></span>）を使い、1 枚目ではそれが画面に 1 画素も残らなかった。傷は窓の題 1 つで窓と影の <span data-n="rect1aW" data-raw></span>×<span data-n="rect1aH" data-raw></span> になり、傷の四角ごとにデスクトップ全体をたどり直す。表へは毎回 <span data-n="vramPx"></span> 画素を写す。変わったのが <span data-n="px0"></span> 画素でも。</p>
+      <h3>ほかのしくみと比べると</h3>
+      <div class="cmp-wrap"><table class="cmp">
+        <thead><tr><th></th><th>MyComputer</th><th>ブラウザ（Chromium）</th><th>Linux（Wayland）</th><th>xv6（RISC-V）</th></tr></thead>
+        <tbody>
+          <tr><td>部品の木</td><td>OS の DOM（カーネルの中の <span data-n="nodeMax"></span> 行の表）</td><td>レンダラのプロセスの DOM と、そこから作る layout の木</td><td>アプリごと（GTK や Qt の部品の木）。コンポジタが知るのは窓（surface）だけ</td><td>無い</td></tr>
+          <tr><td>描き直す所</td><td>変わったノードの四角（窓は影を含む）、<span data-n="damageMax"></span> 枠の表</td><td>変わった所を無効にし（invalidation）、層のタイルのうちかかるものを描き直す</td><td>アプリが <code>wl_surface.damage_buffer</code> で変わった所を伝え、コンポジタは画面のその所を合成し直す</td><td>―</td></tr>
+          <tr><td>重なった所</td><td>奥から全部描く。隠れる所も</td><td>層ごとに別の絵にして、合成で重ねる。不透明な所の後ろは合成で省く</td><td>アプリは自分の窓だけを描き、重ねるのはコンポジタ</td><td>―</td></tr>
+          <tr><td>画素を塗る</td><td>DMA2D（エミュレータの中）。線は CPU</td><td>GPU（ラスタライズと合成）</td><td>アプリ（CPU か GPU）と、コンポジタ（多くは GPU）</td><td>―</td></tr>
+          <tr><td>画面に出す</td><td>裏をまるごと表へ写す（DISPLAY_SWAP）</td><td>合成した絵を、OS の窓のしくみに渡す</td><td>DRM/KMS の page flip。表示する絵の番地を替えるだけで、写さない</td><td>文字を UART に送る（<code>consolewrite</code> → <code>uartputc</code>）</td></tr>
+        </tbody>
+      </table></div>
+      <p>ブラウザも Wayland も、重なりを層や窓ごとの別の絵にして、合成で解く。MyComputer は絵を 1 枚しか持たず、重なりを塗る順番だけで解く。仕組みは小さい。その代わり、隠れた所を描く。</p>
+    </div>
+  </section>
+
+  <section class="sec" id="s10">
+    <h2><span class="no">10</span>やってみる</h2>
+    <div class="task">
+      <h3>1. x を打って、傷を RAM から読む</h3>
+      <p>この章の数は、走っている機械から取った。同じことをする道具が、この章のフォルダにある（<code>make build</code> のあとで、10 秒ほど）。<code>build/disk.img</code> の写しから起動し、Editor に x を打ち、1 枚ごとに <code>memory.read</code>（機械を走らせずに RAM を読む自動操作の要求）で <code>g_frame</code> を読み、画面を撮る。</p>
+      <pre class="sh" id="cmd-shot"></pre>
+      <p>手元で取った出力：</p>
+      <pre class="out" id="out-shot"></pre>
+      <p>傷の四角と命令の数が 2・7・8 節と同じになる。撮った画面は <code>frames/</code> にある。<code>before.png</code> と <code>frame-0.png</code> を並べて、左上の 17×35 だけが変わったことを確かめよう。タイマーの鳴る所はホストの時計で決まるので、走らせるたびに「何命令目に画面へ」は変わることがある。描くのに使った命令の数は変わらない。</p>
+    </div>
+    <div class="task">
+      <h3>2. 描く関数の、行ごとの命令を見る</h3>
+      <p>1 で書いたプロファイル（実行した命令を番地ごとに数えたもの）を、MyProfiler でソースの行に重ねる。</p>
+      <pre class="sh" id="cmd-annotate"></pre>
+      <p>手元で取った出力（<code>dma_dest</code> の所だけ。家のフォルダの名前は … にした）：</p>
+      <pre class="out" id="out-annotate"></pre>
+      <p>左の数がその行で実行した命令の数。<span data-n="addrLineNo" data-raw></span> 行の 1 行だけで <span data-n="addrLineIns"></span> 命令、<code>dma_dest</code> の <span data-n="destSelf"></span> 命令の <span data-n="addrLinePct"></span>。5 節の掛け算がここにある。</p>
+    </div>
+    <div class="task">
+      <h3>3. 影を大きくして、傷と画面の変わり方を見る</h3>
+      <p><code>theme.mln</code> の <code>SHADOW_SIZE</code> は、カーネルのイメージの中の 1 語（<code>build/kernel_linked.mbin.map</code> の <code>theme_SHADOW_SIZE</code>）。ファームウェアはディスクの <span data-n="kernelBlock" data-raw></span> 番目のブロックからイメージをそのまま読むので、ディスクの写しのその 1 語を書き換えれば、作り直さずに試せる。窓を描くときも、窓の範囲を計算するときも、コードは毎回この語を読む。</p>
+      <pre class="sh" id="cmd-shadow"></pre>
+      <p>手元で取った出力：</p>
+      <pre class="out" id="out-shadow"></pre>
+      <svg class="ls-shadow" id="shadow-diff" role="img" aria-label="影を 12 から 24 にして色が変わった画素"></svg>
+      <p class="ls-cap">影を 24 にした写しで、x を打つ前の画面のうち色が変わった画素（青）。Editor と Terminal の窓のまわりの影。</p>
+      <p>2 枚目の窓の傷は、右と下に <span data-n="shadowGrow"></span> 画素ずつ広がった（右端 <span data-n="shadowRight" data-raw></span>、下端 <span data-n="shadowBottom" data-raw></span>）。左と上は、<code>damage_rect</code> が画面の端 0 で切り詰めるので変わらない。1 枚目の傷も変わらない。本文は窓ではないから（2 節）。試したら、写しのフォルダ <code>build/course-sandbox/learn-screen/</code> を消してよい。</p>
+    </div>
+  </section>
+
+  <section class="sec" id="s11">
+    <h2><span class="no">11</span>確かめる</h2>
+    <details><summary>1. 1 枚目の傷の四角はどこか。なぜ窓全体ではないのか。</summary>
+      <div class="ans"><span data-x="rect0"></span>。変わったのは本文のノードで、窓ではない。本文の範囲はノードの四角そのものだから（2 節）。</div></details>
+    <details><summary>2. 2 枚目の傷が 2 つなのはなぜか。下の行「Ln 1, Col 2」の傷はどこへ行ったか。</summary>
+      <div class="ans">窓の題を変えると、影を含む窓の範囲と、題を映すタスクバーが傷になる。2 つは離れているので別の枠に入る。下の行の傷は窓の傷の中にあるので、枠 0 にまとまった（2 節）。</div></details>
+    <details><summary>3. 1 枚目で Terminal が描かれたのはなぜか。画面に何が残ったか。</summary>
+      <div class="ans"><code>render</code> は、範囲が傷の四角にかかるかだけを見る。Terminal の範囲は本文の四角にかかる。あとから Editor の窓が上から塗るので、画面には何も残らない（3・4 節）。</div></details>
+    <details><summary>4. カーソルの <span data-n="caretPx"></span> 画素のうち、CPU が自分で書いたのは何画素か。</summary>
+      <div class="ans">0 画素。CPU は DMA2D のレジスタに番地・幅・高さ・色・命令を書いただけで、画素は装置が塗った（5 節）。線のように CPU が <code>put_pixel</code> で書く所もある（8 節）。</div></details>
+    <details><summary>5. 描きかけの絵が画面に出ないのはなぜか。</summary>
+      <div class="ans">描くのは裏の VRAM で、窓に出るのは表。表へは DISPLAY_SWAP に 1 を書いたときに、まとめて写すから（7 節）。</div></details>
+    <div class="next">
+      <a href="whole.html#at=MyOS/ui"><span>地図で見る</span>全体の地図の「画面係」</a>
+      <a href="paint.html"><span>手描きのページ</span>描く仕事の内訳</a>
+      <a href="screen.html"><span>手描きのページ</span>画面と DOM</a>
+      <a href="glyphs.html"><span>手描きのページ</span>1 文字の描き方</a>
+      <a href="learn-requests.html"><span>前の章</span>8　要求と返事</a>
+      <a href="learn-files.html"><span>次の章</span>10　ファイル：ディスクの上のファイル</a>
+    </div>
+  </section>
+</article>
+
+<!-- include: _course/fig.html -->
+</main>
+
+<footer>
+  <h2>記録と、このページの作り方</h2>
+  <ul id="sources"></ul>
+</footer>
+
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>

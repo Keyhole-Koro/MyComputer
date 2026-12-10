@@ -266,6 +266,8 @@ PAGES = [
                                          'runtime/MyEmulator/src/instruction.rs']),
     ('page/learn-boot', 'learn-boot.html', ['system/MyFirmware', 'system/MyOS/src/boot', 'system/MyKernel/src/kernel/loader.unsafe.mln']),
     ('page/learn-memory', 'learn-memory.html', ['system/MyKernel/src/mm', 'runtime/MyEmulator/src/machine/mmu.rs']),
+    ('page/learn-screen', 'learn-screen.html', ['system/MyOS/src/ui/dom/dom_render.mln', 'system/MyOS/src/ui/graphics.unsafe.mln',
+                                               'runtime/MyEmulator/src/machine/dma2d.rs']),
     ('page/compiler', 'compiler.html', ['toolchain/MyLangCompiler', 'toolchain/MyAssembler']),
     ('page/boot', 'boot.html', ['system/MyFirmware', 'system/MyOS/src/boot']),
     ('page/kernel', 'kernel.html', ['system/MyKernel', 'system/MyOS']),
