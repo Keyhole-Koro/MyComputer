@@ -1,0 +1,251 @@
+namespace myos_net_args;
+
+import { Result } from "@std/core/result.mln";
+import { Describe } from "@std/core/describe.mln";
+import { OsService, OsCall } from "@contracts/myos/services.contract.mln";
+
+// OS_CALL argument records for the hosted network API: MyOS's IPv4 stack on
+// the MyNet card. Each record is followed by the OsService it travels under.
+// result_out points into caller memory and must only be written through the
+// OS user-memory helpers. An IPv4 address crosses as one word in the order it
+// is written, so 10.0.0.2 is 0x0A000002; a port is 1 to 65535.
+//
+// A service that has to wait for the network answers Err(Pending) and arms
+// ProcessSignal::NET for the calling thread. The OS raises that bit when the
+// answer may have changed, so the caller waits for it and asks again.
+
+/**
+ * Why a network service did not do what was asked.
+ * @property NoNetwork The machine has no network: no card, or its link is down.
+ * @property Pending Not yet: ProcessSignal::NET is armed, wait for it and ask again.
+ * @property TimedOut No answer came in time.
+ * @property Unreachable No host answered for the address, or no route leads
+ *           to it: it is not on this machine's network, or it is this machine
+ *           (there is no loopback).
+ * @property PortInUse Another socket holds the port.
+ * @property NoPort The caller holds no such port.
+ * @property NoSlot Every slot the request needs is in use: ports, outstanding
+ *           pings, or packets waiting for an address.
+ * @property TooLong More data than one datagram carries here (UDP_DATA_MAX).
+ * @property BadArgs A port or sequence number out of range, or no ping of the
+ *           caller's has that sequence number.
+ */
+export enum NetError {
+    NoNetwork,
+    Pending,
+    TimedOut,
+    Unreachable,
+    PortInUse,
+    NoPort,
+    NoSlot,
+    TooLong,
+    BadArgs,
+}
+
+export impl Describe for NetError {
+    str (Self self) describe() {
+        return case self of {
+            NetError::NoNetwork -> "no network";
+            NetError::Pending -> "no answer yet";
+            NetError::TimedOut -> "timed out";
+            NetError::Unreachable -> "unreachable";
+            NetError::PortInUse -> "port in use";
+            NetError::NoPort -> "no such port";
+            NetError::NoSlot -> "too many at once";
+            NetError::TooLong -> "too long";
+            NetError::BadArgs -> "bad arguments";
+        };
+    }
+}
+
+/** The most data a datagram carries, each way; a port queues 4 of them. */
+export const i32 UDP_DATA_MAX = 512;
+
+/** The bytes of data in the echo request NET_PING sends, as ping sends by default. */
+export const i32 PING_DATA_LEN = 56;
+
+/**
+ * What the network stack has counted since boot. Every frame it took from the
+ * card is either handled or counted as dropped for one reason.
+ * @property rx_frames Frames the stack took from the card.
+ * @property tx_frames Frames the card took from the stack to send.
+ * @property arp_in ARP requests and replies received.
+ * @property arp_out ARP requests and replies sent.
+ * @property icmp_in Echo requests and replies received.
+ * @property icmp_out Echo requests and replies sent.
+ * @property udp_in Datagrams received for a port.
+ * @property udp_out Datagrams sent.
+ * @property short_frames Dropped: shorter than a header, or a length field
+ *           that does not fit the packet (above the bytes received, or below
+ *           its own header).
+ * @property bad_checksum Dropped: an IPv4, ICMP or UDP checksum did not match.
+ * @property not_for_us Dropped: for another MAC or IPv4 address, from this
+ *           card's own MAC address, or an echo reply no ping waits for.
+ * @property unsupported Dropped: an EtherType, IP version, option, fragment,
+ *           protocol or ICMP or ARP kind this stack does not take; an echo
+ *           request, or an ARP packet for this machine, from a sender MAC
+ *           address that is not one other card's (broadcast, multicast, all
+ *           zero, or this card's own in ARP's sender field); an IPv4 source,
+ *           or the sender address of such an ARP packet, that no one host can
+ *           have (0.0.0.0 as an IPv4 source, this machine, 10.0.0.0 and
+ *           10.0.0.255, loopback, a multicast group or a reserved address:
+ *           224.0.0.0 and up, 255.255.255.255 among them).
+ * @property no_port Dropped: a datagram for a port nobody holds.
+ * @property queue_full Dropped: a datagram for a port whose queue was full, or
+ *           longer than UDP_DATA_MAX.
+ * @property card_overruns Times the card reported frames lost in its own
+ *           queue, which was full. Frames wait there while the kernel's ring
+ *           is full, so a stack that falls behind loses them there. One
+ *           report can stand for several frames: the card keeps a flag for
+ *           it, not a count.
+ */
+export struct NetCounters {
+    i32 rx_frames;
+    i32 tx_frames;
+    i32 arp_in;
+    i32 arp_out;
+    i32 icmp_in;
+    i32 icmp_out;
+    i32 udp_in;
+    i32 udp_out;
+    i32 short_frames;
+    i32 bad_checksum;
+    i32 not_for_us;
+    i32 unsupported;
+    i32 no_port;
+    i32 queue_full;
+    i32 card_overruns;
+};
+
+/**
+ * The machine's network interface, eth0.
+ * @property mac The card's MAC address, in the order it is sent.
+ * @property address Its IPv4 address: 10.0.0.N, where N is the MAC's last byte.
+ * @property prefix_length Bits of the address that name the network: 24, for 10.0.0.0/24.
+ * @property counters What the stack has counted since boot.
+ */
+export struct NetInfo {
+    u8 mac[6];
+    i32 address;
+    i32 prefix_length;
+    NetCounters counters;
+};
+
+/** NET_INFO: the interface, or Err(NoNetwork). */
+export struct NetInfoArgs {
+    Result<NetInfo, NetError> *result_out;
+};
+export impl OsCall for NetInfoArgs = OsService::NET_INFO;
+
+/**
+ * NET_PING: sends one ICMP echo request, PING_DATA_LEN bytes of data with the
+ * low 16 bits of the caller's pid as its identifier, and answers at once. Ask
+ * NET_PING_RESULT for the reply.
+ * @property destination IPv4 address to ping.
+ * @property sequence The request's sequence number, 0 to 65535; the caller's
+ *           earlier ping with the same number is forgotten.
+ */
+export struct NetPingArgs {
+    i32 destination;
+    i32 sequence;
+    Result<_, NetError> *result_out;
+};
+export impl OsCall for NetPingArgs = OsService::NET_PING;
+
+/**
+ * An echo reply.
+ * @property rtt Round-trip time: from NET_PING, including any ARP exchange
+ *           for the destination's MAC address, to the reply reaching the
+ *           stack, in kernel clock units (256 a tick).
+ * @property ttl The reply's IPv4 Time to Live.
+ * @property bytes Length of the reply's ICMP message: 8 header bytes and the data.
+ */
+export struct PingReply {
+    i32 rtt;
+    i32 ttl;
+    i32 bytes;
+};
+
+/**
+ * NET_PING_RESULT: what became of the caller's ping with this sequence
+ * number: Ok with its reply, or Err(Pending) while it waits, Err(TimedOut)
+ * when no reply came within 1000 ticks, Err(Unreachable) when nobody answered
+ * for the address. A final answer forgets the ping.
+ * @property sequence The ping's sequence number.
+ */
+export struct NetPingResultArgs {
+    i32 sequence;
+    Result<PingReply, NetError> *result_out;
+};
+export impl OsCall for NetPingResultArgs = OsService::NET_PING_RESULT;
+
+/**
+ * NET_UDP_BIND: takes a UDP port for the caller, until NET_UDP_CLOSE or its end.
+ * @property port The port; 0 takes a free one from 49152 up.
+ */
+export struct NetUdpBindArgs {
+    i32 port;
+    Result<i32, NetError> *result_out;
+};
+export impl OsCall for NetUdpBindArgs = OsService::NET_UDP_BIND;
+
+/**
+ * NET_UDP_SEND: sends one datagram. It is on its way, or waiting for the
+ * destination's MAC address, when the answer comes.
+ * @property port The caller's port it is sent from.
+ * @property destination IPv4 address it goes to.
+ * @property destination_port Port it goes to.
+ * @property data Its bytes, in caller memory.
+ * @property length How many: 0 to UDP_DATA_MAX.
+ */
+export struct NetUdpSendArgs {
+    i32 port;
+    i32 destination;
+    i32 destination_port;
+    char *data;
+    i32 length;
+    Result<_, NetError> *result_out;
+};
+export impl OsCall for NetUdpSendArgs = OsService::NET_UDP_SEND;
+
+/**
+ * Where a received datagram came from.
+ * @property source The sender's IPv4 address.
+ * @property source_port The sender's port.
+ * @property length Bytes of data written to the buffer.
+ */
+export struct UdpReceived {
+    i32 source;
+    i32 source_port;
+    i32 length;
+};
+
+/**
+ * NET_UDP_RECV: takes the oldest datagram the port received. With none
+ * queued it answers Err(Pending), or Err(TimedOut) once `timeout` ticks have
+ * passed since the first Pending of this wait. The port keeps one deadline,
+ * shared by every thread that receives on it, so use one receiving thread
+ * per port: an untimed receive cancels a waiting thread's deadline, and an
+ * expiry ends whichever thread's receive asks first.
+ * @property port The caller's port.
+ * @property buffer Where the data goes, in caller memory.
+ * @property capacity Its size; data past it is dropped.
+ * @property timeout Ticks to wait in all; 0 or less waits as long as it takes.
+ */
+export struct NetUdpRecvArgs {
+    i32 port;
+    char *buffer;
+    i32 capacity;
+    i32 timeout;
+    Result<UdpReceived, NetError> *result_out;
+};
+export impl OsCall for NetUdpRecvArgs = OsService::NET_UDP_RECV;
+
+/**
+ * NET_UDP_CLOSE: gives a port back, with the datagrams still queued on it.
+ * @property port The caller's port.
+ */
+export struct NetUdpCloseArgs {
+    i32 port;
+};
+export impl OsCall for NetUdpCloseArgs = OsService::NET_UDP_CLOSE;

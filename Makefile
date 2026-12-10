@@ -7,13 +7,14 @@ $(shell mkdir -p $(TMPDIR))
 
 .PHONY: help run system build system-build screenshot readme readme-check kernel kernel-build emulator qa test qa-no-build \
 	qa-compiler qa-assembler qa-linker qa-heap qa-serial-rx qa-scheduler qa-dom qa-graphics \
-	mlc-test as-test linker-test serial-rx-test dom-test dom-tester-test apps-test framework-test dom-inspect font profile profile-tools profile-diff bench bench-save clean-qa \
+	mlc-test as-test linker-test serial-rx-test dom-test dom-tester-test apps-test framework-test net-test run-net dom-inspect font profile profile-tools profile-diff bench bench-save clean-qa \
 	unused-exports check lsp-check atlas atlas-check atlas-trace atlas-pages atlas-publish
 
 help:
 	@printf '%s\n' \
 		'Targets:' \
 		'  make run              Build and run the full system' \
+		'  make run-net          Build and run two machines wired by MyNet: windows A 10.0.0.1 and B 10.0.0.2 (ARGS="--headless --seconds N")' \
 		'  make build            Build system images without running the emulator' \
 		'  make screenshot       Build, boot headless and save the desktop as build/screenshot.png (OUT=path to change)' \
 		'  make readme           Refresh readme.md code snippets and docs/images screenshots (needs make build)' \
@@ -31,6 +32,7 @@ help:
 		'  make qa-graphics      Run the graphics primitives (DMA2D) and input-queue QA suites' \
 		'  make dom-tester-test  Build the system image and run the headless MyDOMTester E2E test' \
 		'  make framework-test   Build the system image and run the app framework E2E test' \
+		'  make net-test         Build the system image and run the network E2E test: two machines, a Python peer (frames, a flood), a boot with no network' \
 		'  make dom-inspect      Dump the live DOM tree (ARGS="--watch" to follow changes, needs make build first)' \
 		'  make profile          Profile the boot up to the first idle and report (TOP=n for more rows)' \
 		'  make profile SOURCE=fs/fs.unsafe.mln  Show that file from the last profile with the cost of each line' \
@@ -153,6 +155,21 @@ apps-test:
 framework-test:
 	$(PYTHON) $(QA_DIR)/runners/run_system.py --no-run --headless
 	$(PYTHON) system/MyOS/tests/app_framework_test.py
+
+# The network end to end (system/MyOS/tests/net_e2e_test.py): two machines
+# that ping each other and trade datagrams; then the script itself as one
+# machine's peer, with frames byte for byte, broken frames, a burst and a
+# flood the machine must keep running through; then a boot with no network.
+net-test:
+	$(PYTHON) $(QA_DIR)/runners/run_system.py --no-run --headless
+	$(PYTHON) system/MyOS/tests/net_e2e_test.py $(ARGS)
+
+# Two machines wired together by MyNet, each in its own window, on fresh
+# copies of the disk (qa/runners/run_net_pair.py): A is 10.0.0.1 on
+# 127.0.0.1:9001, B 10.0.0.2 on 127.0.0.1:9002, captures in build/net.
+run-net:
+	$(PYTHON) $(QA_DIR)/runners/run_system.py --no-run
+	$(PYTHON) $(QA_DIR)/runners/run_net_pair.py $(ARGS)
 
 # Read-only DOM inspector using the automation bridge. It does not rebuild.
 dom-inspect:

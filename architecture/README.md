@@ -216,7 +216,9 @@ IRET restore SR separately from guest register writes.
 
   * Single 32-bit handler slot at `0x24000080` (all sources share one vector)
   * `0x24000084` = IRQ Cause register: bit0=timer, bit1=mouse, bit2=serial, bit3=SSD.
-    bit4=syscall, bit5=page/access fault, bit6=privilege violation, bit7=keyboard.
+    bit4=syscall, bit5=page/access fault, bit6=privilege violation, bit7=keyboard,
+    bit8=illegal instruction, bit9=automation request, bit10=network (frames
+    entered MyNet's RX FIFO; raised at each device service point that queued one).
     Read to dispatch; write 1s to acknowledge (clear) the handled bits.
     Synchronous traps have a separate pending latch, bypass IE, and consume that
     latch on entry. Their cause bits do not repeatedly retrigger the trap.
@@ -248,6 +250,7 @@ IRET restore SR separately from guest register writes.
 | Mouse         | `0x24000040–0x2400005C` | Live state: X=`0x40`, Y=`0x44`, BUTTONS=`0x48` (bit0=left). Event FIFO (64 deep, oldest dropped on overflow): COUNT=`0x4C`, EVT_X=`0x50`, EVT_Y=`0x54`, EVT_BTN=`0x58`, POP=`0x5C` (W). Each change raises IRQ cause bit 1 |
 | IRQ control   | `0x24000080–0x24000084` | VECTOR=`0x80` (single shared handler address), CAUSE=`0x84` (R to dispatch, write 1s to acknowledge) |
 | Timer         | (internal)              | Wall-clock tick (period from `--timer-interval`, default 1000 µs); raises IRQ cause bit 0. No MMIO registers yet |
+| Network (MyNet) | `0x24000130–0x2400013C` | CMD=`0x130` (W: 1=TX, 2=RX, 3=MAC), STATUS=`0x134` (bit0=link up, bit1=RX ready, bit2=RX overrun, bit3=error; write 1s to clear bits 2–3), ADDR=`0x138` (physical RAM), LEN=`0x13C` (W: TX length or RX capacity; R: length of the head frame). Each command completes in its write; frames entering the RX FIFO (32 deep; a full FIFO drops the newest and sets RX overrun) raise IRQ cause bit 10. A frame is one UDP datagram to the peer given by `myemu --net-udp-bind/--net-udp-peer`; without them the link is down |
 
 CPU MMIO words are aligned, except UART LSR at `0x24000005`. Byte access is
 supported only for UART and automation registers. Unsupported widths and MMIO

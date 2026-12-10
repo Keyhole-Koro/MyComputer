@@ -23,14 +23,16 @@ export enum Syscall {
 
 /**
  * Notification bits the OS raises for a process's own I/O, for
- * SYS_WAIT_NOTIFICATION. A thread's bits are shared with the app transport's
- * TransportSignal (1, 2, 4), so these start above them. Like those, a service
- * that finds nothing ready arms its bit for the calling thread, so a bit raised
- * between that answer and the wait is not lost.
+ * SYS_WAIT_NOTIFICATION. A thread has one set of bits, shared with the app
+ * transport's TransportSignal (1, 2, 4) and the kernel's KernelSignal (32 to
+ * 1024), so each value here is a bit neither of those uses. Like those, a
+ * service that finds nothing ready arms its bit for the calling thread, so a
+ * bit raised between that answer and the wait is not lost.
  */
 export enum ProcessSignal {
     STDIN = 8,   // a line reached the process's stdin queue (SYS_READ arms it)
     CHILD = 16,  // a child ended and can be reaped (PROC_EXITED arms it)
+    NET = 2048,  // a ping or a port of the process's has news (a Pending NET_* answer arms it)
 }
 
 /**

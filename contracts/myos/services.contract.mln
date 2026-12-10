@@ -37,6 +37,17 @@ export enum OsService {
     PROC_ARGS,      // ProcArgsArgs: what the caller was started with
     // Diagnostics.
     LOG,
+    // Network. Each service is bound to its Net*Args record by an `impl OsCall`
+    // in myos/net-args.contract.mln; Result values are written through
+    // result_out in caller memory. An Err(Pending) answer arms
+    // ProcessSignal::NET for the caller: wait for it, then ask again.
+    NET_INFO,        // NetInfoArgs: the card's address and the stack's counters
+    NET_PING,        // NetPingArgs: send one echo request
+    NET_PING_RESULT, // NetPingResultArgs: its reply, Pending, TimedOut or Unreachable
+    NET_UDP_BIND,    // NetUdpBindArgs: take a port for the caller
+    NET_UDP_SEND,    // NetUdpSendArgs: send a datagram from one of its ports
+    NET_UDP_RECV,    // NetUdpRecvArgs: take the oldest datagram a port received
+    NET_UDP_CLOSE,   // NetUdpCloseArgs: give a port back
 };
 
 /**

@@ -215,6 +215,13 @@ SUITES = {
     "dom-text-rows": mytest_suite(MYOS_DIR / "tests" / "dom" / "dom_text_rows.unsafe.test.mln"),
     "input-queues": mytest_suite(MYKERNEL_DIR / "tests" / "io" / "input_queues.unsafe.test.mln"),
     "graphics": mytest_suite(MYOS_DIR / "tests" / "ui" / "graphics.unsafe.test.mln"),
+    # MyOS's network protocols (Ethernet, ARP, IPv4, ICMP, UDP): frames as a
+    # Linux host sends them, the answers built byte for byte, and broken frames;
+    # and the kernel's MyNet driver against a fake card.
+    "net": mytest_suite(
+        MYKERNEL_DIR / "tests" / "io" / "net_device.unsafe.test.mln",
+        *sorted((MYOS_DIR / "tests" / "net").glob("*.test.mln")),
+    ),
     # The firmware built from this checkout, booted in the emulator.
     "firmware": (
         [sys.executable, str(SYSTEM_DIR / "MyFirmware" / "tests" / "boot_test.py")],
