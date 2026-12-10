@@ -104,7 +104,7 @@
       <p>A0 に窓の番号 <span data-n="win"></span>、<code>put_s0</code> が S0 に題の文字の番地 <span class="mono" data-x="titleAt"></span> を、S0_LEN に長さ <span data-n="titleLen"></span> を入れる（<span data-n="putS0N"></span> 命令）。文字そのものは書類に入らない。書類は Editor のメモリの中の <code>e.title</code> を指すだけで、終わりの 0 も要らない（長さで区切る）。</p>
     </div>
     <div class="step" data-dur="1500" data-hl="sdk.request::request.owner = current_owner;;sdk.transport::while (service_value(OsService::REQUEST, (i32)&amp;m) == 0) {;;std.os_call::movi r1, 10||  syscall">
-      <p><code>send</code> が OWNER に <code>current_owner</code>（Editor の状態の番地 <span class="mono" data-x="owner"></span>）を入れ、<code>app_transport.request</code> が OS_CALL で REQUEST を頼む。<code>os_call</code> は r1 に 10（OS_CALL）を入れて <code>syscall</code> を実行する。MyLang の呼び出しでは引数が r5・r6・r7 に入るので、r5 は 1（REQUEST）、r6 は書類の番地。r6 の値（Editor のスタックの上の番地）は記録に残らない。ここまで Window_title から <b data-n="beforeSyscall"></b> 命令。この先はカーネル。syscall の入口は 7 章で読む。</p>
+      <p><code>send</code> が OWNER に <code>current_owner</code>（Editor の状態の番地 <span class="mono" data-x="owner"></span>）を入れ、<code>app_transport.request</code> が OS_CALL で REQUEST を頼む。<code>os_call</code> は r1 に 10（OS_CALL）を入れて <code>syscall</code> を実行する。MyLang の呼び出しでは引数が r5・r6・r7 に入るので、r5 は 1（REQUEST）、r6 は書類の番地（Editor のスタックの上）。この章の記録には r6 が残らないので、値は 7 章で、記録した SP とスタックの枠の大きさから求めている。ここまで Window_title から <b data-n="beforeSyscall"></b> 命令。この先はカーネル。syscall の入口は 7 章で読む。</p>
       <figure class="code" data-code="sdk.transport"></figure>
       <figure class="code" data-code="std.os_call"></figure>
     </div>

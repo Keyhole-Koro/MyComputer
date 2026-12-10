@@ -319,7 +319,7 @@ const FIGS = {
     if (s === 2) {
       // the door: r1, r5, r6, then syscall
       const rw = (W2 - 20) / 3, h = T ? 42 : 56;
-      [['r1', `${FA.syscalls.OS_CALL}（OS_CALL）`], ['r5', `${FA.services.REQUEST}（REQUEST）`], ['r6', T ? '書類の番地' : '書類の番地（記録に無い）']].forEach(([l, v], j) => {
+      [['r1', `${FA.syscalls.OS_CALL}（OS_CALL）`], ['r5', `${FA.services.REQUEST}（REQUEST）`], ['r6', T ? '書類の番地' : '書類の番地（値は 7 章）']].forEach(([l, v], j) => {
         const show = REDUCED ? 1 : k.span(u, 0.35 + j * 0.15, 0.55 + j * 0.15);
         const gg = k.g('', g, { opacity: show });
         reg(k, gg, pad + j * (rw + 10), by, rw, h, l, v, j < 2, T ? 0.82 : 1);

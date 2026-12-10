@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 7 章 システムコール</title>
+<meta name="description" content="MyComputer で学ぶ 第 7 章：アプリはどう OS に頼むか。x を打ったあと Editor が題を変える要求を OS に渡した 1 回の syscall を、ライブラリの 4 命令から iret まで、エミュレータとカーネルの本物のコードと記録で追う。">
+<style>
+/* include: _course/course.css */
+
+/* ---- this chapter's figures: the app's side, the kernel's, the OS's, and what one syscall spends ---- */
+:root { --sc-user: #5fbfe8; --sc-user-soft: #e3f3fc; --sc-kern: #9ea4f0; --sc-kern-soft: #eceefd; --sc-os: #4fc7b5; --sc-os-soft: #e2f6f2;
+  --sc-entry: #c3c7f7; --sc-route: #9ea4f0; --sc-pdbr: #36c6e3; --sc-walk: #14a89a; --sc-bytes: #7cc6f4; --sc-copy: #bfe2f6; --sc-submit: #c3cde6; --sc-answer: #0a7fd1;
+  --sc-ink: #0e2a3f; }
+@media (prefers-color-scheme: dark) { :root { --sc-user: #3d9bd0; --sc-user-soft: #12304a; --sc-kern: #6a71d0; --sc-kern-soft: #1b2448; --sc-os: #2fa996; --sc-os-soft: #10332f;
+  --sc-entry: #4a51a0; --sc-route: #6a71d0; --sc-pdbr: #2aa9c4; --sc-walk: #2fc6b4; --sc-bytes: #3d8fc4; --sc-copy: #24557a; --sc-submit: #3b5274; --sc-answer: #52b6f5;
+  --sc-ink: #eaf4fc; } }
+#fig-view .small, #fig-view .lbl, #fig-view .addr, #fig-view .axis-t, #fig-view .note { fill: var(--fig-dim); }
+#fig-view .addr, #fig-view .hexv, #fig-view .mn, #fig-view .bitd, #fig-view .fld, #fig-view .chr { font-family: var(--font-mono); }
+#fig-view .hexv { font-weight: 650; } #fig-view .hexv.on { fill: var(--c-blue); }
+#fig-view .mn { font-weight: 600; } #fig-view .chr { font-weight: 700; fill: var(--sc-ink); }
+#fig-view .reg { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .reg.hot { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .reg.user { fill: var(--sc-user-soft); } #fig-view .reg.kern { fill: var(--sc-kern-soft); }
+#fig-view .blk { stroke: var(--fig-bg); stroke-width: 1; } #fig-view .blk.user { fill: var(--sc-user-soft); } #fig-view .blk.kern { fill: var(--sc-kern-soft); } #fig-view .blk.os { fill: var(--sc-os-soft); }
+#fig-view .blk.req { fill: color-mix(in srgb, var(--sc-user) 32%, var(--fig-card)); } #fig-view .blk.state { fill: color-mix(in srgb, var(--sc-os) 22%, var(--fig-card)); }
+#fig-view .word { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .word.on { fill: color-mix(in srgb, var(--c-sky) 28%, var(--fig-card)); stroke: var(--c-blue); stroke-width: 1.6; }
+#fig-view .word.arg { fill: color-mix(in srgb, var(--sc-user) 24%, var(--fig-card)); } #fig-view .word.cpu { fill: color-mix(in srgb, var(--c-mint) 26%, var(--fig-card)); }
+#fig-view .word.skip { fill: none; stroke-dasharray: 3 3; } #fig-view .word.new { fill: color-mix(in srgb, var(--c-blue) 18%, var(--fig-card)); stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .bit { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .bit.one { fill: var(--c-blue); stroke: var(--c-blue); }
+#fig-view .bit.op { stroke: var(--c-indigo); } #fig-view .bit.ra { stroke: var(--c-teal); } #fig-view .bit.rb { stroke: var(--c-cyan); } #fig-view .bit.im { stroke: var(--c-sky); }
+#fig-view .bit.one.op { fill: var(--c-indigo); } #fig-view .bit.one.ra { fill: var(--c-teal); } #fig-view .bit.one.rb { fill: var(--c-cyan); } #fig-view .bit.one.im { fill: var(--c-sky); }
+#fig-view .bitd { font-weight: 650; } #fig-view .bitd.one { fill: var(--on-fill); }
+#fig-view .fld { font-weight: 700; }
+#fig-view .lamp { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .lamp.on { fill: var(--c-blue); stroke: var(--c-blue); }
+#fig-view .path { fill: none; stroke: var(--c-blue); stroke-width: 2; } #fig-view .path.user { stroke: var(--sc-user); } #fig-view .path.os { stroke: var(--sc-os); }
+#fig-view .path.dim { stroke: var(--fig-dim); stroke-dasharray: 4 3; stroke-width: 1.4; } #fig-view .path.bad { stroke: var(--c-coral); }
+#fig-view .dot { fill: var(--c-blue); } #fig-view .dot.user { fill: var(--sc-user); } #fig-view .dot.bad { fill: var(--c-coral); }
+#fig-view .lit { fill: none; stroke: var(--c-blue); stroke-width: 2.4; } #fig-view .lit.thin { stroke-width: 1.5; } #fig-view .lit.bad { stroke: var(--c-coral); } #fig-view .lit.os { stroke: var(--c-teal); }
+#fig-view .rung { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .rung.none { fill: none; stroke-dasharray: 3 3; }
+#fig-view .rung.no { fill: color-mix(in srgb, var(--fig-line) 45%, var(--fig-card)); } #fig-view .rung.hit { fill: color-mix(in srgb, var(--c-blue) 18%, var(--fig-card)); stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .ok { fill: var(--c-teal); font-weight: 800; } #fig-view .no { fill: var(--c-coral); font-weight: 800; } #fig-view .bad-t { fill: var(--c-coral); font-weight: 700; }
+#fig-view .cell { fill: var(--fig-soft); }
+#fig-view .ph-entry { fill: var(--sc-entry); } #fig-view .ph-route { fill: var(--sc-route); } #fig-view .ph-pdbr { fill: var(--sc-pdbr); } #fig-view .ph-walk { fill: var(--sc-walk); }
+#fig-view .ph-bytes { fill: var(--sc-bytes); } #fig-view .ph-copy { fill: var(--sc-copy); } #fig-view .ph-submit { fill: var(--sc-submit); } #fig-view .ph-answer { fill: var(--sc-answer); }
+#fig-view .lane { fill: var(--fig-soft); } #fig-view .band-user { fill: var(--sc-user); } #fig-view .band-kern { fill: var(--sc-kern); } #fig-view .band-os { fill: var(--sc-os); }
+#fig-view .band-idle { fill: var(--fig-line); }
+#fig-view .tick { stroke: var(--fig-dim); stroke-width: 1.2; } #fig-view .tl { stroke: var(--fig-line); stroke-width: 2; }
+#fig-view .mark { stroke: var(--c-blue); stroke-width: 2; } #fig-view .mark.os { stroke: var(--c-teal); } #fig-view .mark.kern { stroke: var(--sc-kern); }
+#fig-view .gate { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .gate.stop { stroke: var(--c-coral); stroke-width: 2.2; } #fig-view .gate.pass { stroke: var(--c-teal); stroke-width: 1.8; }
+#fig-view .tok { stroke: var(--fig-card); stroke-width: 2; } #fig-view .tok.user { fill: var(--sc-user); } #fig-view .tok.bad { fill: var(--c-coral); }
+#fig-view .chip { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .chip.ok { stroke: var(--c-teal); stroke-width: 1.8; } #fig-view .chip.bad { stroke: var(--c-coral); stroke-width: 1.8; }
+#fig-view .state { fill: var(--fig-soft); } #fig-view .state.run { fill: var(--c-blue); } #fig-view .state.ready { fill: var(--c-teal); } #fig-view .state.wait { fill: var(--sc-kern); }
+#fig-view .state-t { font-weight: 650; fill: var(--fig-dim); } #fig-view .state.run + .state-t, #fig-view .state.ready + .state-t, #fig-view .state.wait + .state-t { fill: var(--on-fill); }
+#fig-view .onink { fill: var(--on-fill); font-weight: 700; }
+#fig-view .zoom { fill: color-mix(in srgb, var(--c-blue) 7%, transparent); stroke: color-mix(in srgb, var(--c-blue) 30%, transparent); }
+</style>
+</head>
+<body data-ch="7">
+<!-- include: _course/bar.html -->
+
+<main class="chapter">
+<article class="text" id="text">
+  <p class="kicker">MyComputer で学ぶ コンピュータのしくみ　第 7 章</p>
+  <h1>システムコール：アプリはどう OS に頼むか</h1>
+  <p class="lead">アプリはユーザーモード（SR の U が 1 の状態）で走り、装置にもほかのプロセスのメモリにも触れられない。何かしてほしいときは、syscall 命令でカーネルに頼む。x を打ったあと、Editor が題を「<span data-x="title"></span>」に変える要求を OS に渡した 1 回の syscall を、ライブラリの 4 命令から iret まで追う。</p>
+  <ol class="points" aria-label="この章でわかること">
+    <li><b>入口は割り込みと同じ</b>：syscall 命令はトラップ（命令が起こす割り込み）を立てるだけ。CPU はカーネルのスタックに乗り換え、4・5 章と同じ入口へ飛ぶ。番号と引数はレジスタで渡す。</li>
+    <li><b>アプリの番地は確かめてから使う</b>：アプリが渡した番地は、カーネルがそのアプリのページ表を自分でたどって確かめ、物理ページから写す。だめなら BadAddress で答える。</li>
+    <li><b>答えは枠に書く</b>：結果は止めたときの枠の r1・r2 に書き、iret でアプリに戻す。待つ syscall では、起こす側が眠っている枠に答えを書く。</li>
+  </ol>
+  <p class="prereq">前提：4・5 章（割り込みの入口、16 語の枠、iret）と 6 章（ページ表と U の印）。関数を呼ぶと引数がレジスタで渡ることがわかっていれば読める。右の図は、いま読んでいる段落に合わせて動く。図の下の ▶ で次の段落へ進める。</p>
+
+  <section class="sec" data-fig="stub" data-title="頼む 4 命令" id="s1">
+    <h2><span class="no">1</span>頼む 4 命令</h2>
+    <div class="step" data-hl="sdk.send_text::Request request = runtime.ui_request(UiOp::SET_TEXT);||runtime.put_s0(&amp;request, value);||runtime.send(&amp;request);;;sdk.request::while (service_value(OsService::REQUEST, (i32)&amp;m) == 0) {||return case myos_service.call(service_number, args) of {">
+      <p>x が入ると、Editor の題は「<span data-x="title"></span>」になる。題を画面に出すのは OS の仕事なので、Editor の SDK（アプリの部品）は要求を作る。<code>send_text</code> は Request（15 語の構造体）を自分の枠に作り、題の文字列の番地と長さ（<span data-n="titleLen"></span> バイト）を入れて、<code>runtime.send</code> から <code>app_transport.request</code> へ渡す。</p>
+      <p><code>request</code> は <code>service_value(REQUEST, &amp;m)</code> を呼び、それが <code>myos_service.call</code> を呼ぶ。全体の地図の記録では、x を打ってから <b data-n="reqAt"></b> 命令目のことだ。</p>
+      <figure class="code" data-code="sdk.send_text"></figure>
+      <figure class="code" data-code="sdk.request"></figure>
+    </div>
+    <div class="step" data-hl="std.call::SyscallStatus status = os_call(service, args, &amp;value);||if (status == SyscallStatus::Ok) { return Ok(value); }">
+      <p><code>myos_service.call</code> は <code>os_call(service, args, &amp;value)</code> を呼ぶ。MyLang の関数呼び出しは、最初の 3 つの引数を r5・r6・r7 に入れる。だから <code>os_call</code> に入ったとき、r5 は <span data-n="r5"></span>（REQUEST）、r6 は Request の番地 <span class="mono" data-x="r6"></span>、r7 は答えを受け取る変数 <code>value</code> の番地 <span class="mono" data-x="r7"></span>。どれも Editor のスタックの番地だ。</p>
+      <p>r1 と r5 は記録に残る（エミュレータの記録は、syscall のたびにこの 2 つを書く）。r6 と r7 は残らないので、記録した SP <span class="mono" data-x="sp"></span> から、コンパイラが出した各関数の枠の大きさをたどって求めた（確かめ方は、このページの終わりに書いた）。</p>
+      <figure class="code" data-code="std.call"></figure>
+    </div>
+    <div class="step" data-hl="std.os_call::movi r1, 10||  syscall||store r7, r2||mov pc, lr||The MyLang calling convention puts arguments in r5/r6/r7.;;c.syscall::OS_CALL,">
+      <p><code>os_call</code> 自身は 4 命令しかない。r1 に番号 10 を入れて syscall を実行し、戻ったら r2 を r7 の番地にしまって、呼んだ側へ戻る。10 は Syscall の列挙で OS_CALL の番号だ。</p>
+      <p>引数はもう r5〜r7 にあるので、スタブ（syscall を包む小さな関数）は番号を入れるだけで済む。答えも、状態は r1（関数の戻り値と同じレジスタ）に、値は r2 に返る。</p>
+      <figure class="code" data-code="std.os_call"></figure>
+      <figure class="code" data-code="c.syscall"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="trap" data-title="syscall 命令で、カーネルへ" id="s2">
+    <h2><span class="no">2</span>syscall 命令で、カーネルへ</h2>
+    <div class="step" data-hl="emu.syscall::.raise_trap(crate::constants::IRQ_CAUSE_SYSCALL);;;emu.raise_trap::self.pending_trap = Some(cause);;;emu.step::self.cpu.program_counter = pc.wrapping_add(4);;;emu.user_ops::| Opcode::In||| Opcode::Out||return Err(MmuFault::PrivilegeViolation {">
+      <p>syscall 命令は、どこへも飛ばない。エミュレータでは、トラップの印（SYSCALL）を立てるだけだ。命令を実行する前に PC はもう次の <span class="mono" data-x="pcNext"></span> に進んでいるので、戻る先はスタブの 3 つ目の命令になる。</p>
+      <p>アプリが自分でできないことも、ここで確かめられる。ユーザーモードで in・out（装置のレジスタを読み書きする命令）、ei・di、iret、wfi、halt を実行すると、特権違反になる。アプリがカーネルに頼む道は syscall だけだ。</p>
+      <figure class="code" data-code="emu.syscall"></figure>
+      <figure class="code" data-code="emu.raise_trap"></figure>
+      <figure class="code" data-code="emu.step"></figure>
+      <figure class="code" data-code="emu.user_ops"></figure>
+    </div>
+    <div class="step" data-hl="emu.step::self.try_dispatch_irq()?;;;emu.trap::if trap.is_none() &amp;&amp; !(self.cpu.interrupt_enable &amp;&amp; self.interrupts.pending_irq) {||let vector = self.bus_read_physical(IRQ_VECTOR_ADDR);||self.interrupts.cause |= cause;">
+      <p>次の命令を読む前に、CPU は毎回 <code>try_dispatch_irq</code> を呼ぶ（4・5 章）。装置の割り込みは IE が 1 のときだけ入るが、トラップは IE を見ずに必ず入る。理由の語に SYSCALL の印 <span data-n="causeSyscall"></span> を足し、飛び先は装置の割り込みと同じ <span class="mono" data-x="vectorAddr"></span> の語にある <span class="mono" data-x="entry"></span>（<code>irq_dispatch.entry</code>）。</p>
+      <figure class="code" data-code="emu.trap"></figure>
+    </div>
+    <div class="step" data-hl="emu.trap::let was_user = self.is_user_mode();||self.memory.mmu.kernel_sp||self.write_prepared_word(pc_addr, self.cpu.program_counter);||self.write_prepared_word(sr_addr, sr);||self.memory.mmu.kernel_sp = self.cpu.stack_pointer;||self.cpu.stack_pointer = frame_sp;">
+      <p>止めたのはユーザーモードの Editor なので、CPU はカーネル用のスタックに乗り換える。KERNEL_SP（<span class="mono" data-x="kspAddr"></span>）には、Editor のカーネルスタックのいちばん上 <span class="mono" data-x="kstackTop"></span> が入っている。その下に PC（<span class="mono" data-x="pcNext"></span>）と SR（<span class="mono" data-x="sr"></span>、U と IE が 1）を積む。</p>
+      <p>そして KERNEL_SP に Editor の SP <span class="mono" data-x="sp"></span> をしまい、SP を <span class="mono" data-x="frameSp"></span> に移す。アプリのスタックには何も積まない。</p>
+    </div>
+    <div class="step" data-hl="emu.trap::self.restore_status_register(sr &amp; !crate::constants::SR_USER &amp; !SR_IE);||self.cpu.program_counter = vector;">
+      <p>最後に SR の U と IE を消し、PC を <span class="mono" data-x="entry"></span> にする。ここから先はカーネルモードで、割り込みは止まっている。記録では、これが <b data-n="reqAt"></b> 命令目、カーネルの最初の命令だ。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="frame" data-title="同じ入口、同じ枠" id="s3">
+    <h2><span class="no">3</span>同じ入口、同じ枠</h2>
+    <div class="step" data-hl="k.entry::dispatch(irq_frame.complete(irq_trampoline()));;;k.frame:://   +0   r7   third syscall argument||//   +4   r6   second syscall argument||//   +8   r5   first syscall argument||//   +24  r1   syscall number on entry, SyscallStatus on return">
+      <p>入口は 4・5 章のタイマーと同じ <code>irq_dispatch.entry</code>。lr と bp を積み、<code>irq_trampoline</code> が r0〜r7 を積み、<code>complete</code> が残りを埋めて、<span data-n="frameEnd"></span> 命令で 16 語の枠ができる。場所は <span class="mono" data-x="frameAt"></span>。Editor のスレッドがユーザーモードから入るときは、いつもこの場所になる。</p>
+      <p>今度の枠は syscall の中身を持っている。+24 の r1 に番号 <span data-n="r1"></span>、+8・+4・+0 の r5・r6・r7 に 3 つの引数。枠の説明にも、r1 は「入るときは番号」と書いてある。</p>
+      <figure class="code" data-code="k.entry"></figure>
+      <figure class="code" data-code="k.frame"></figure>
+    </div>
+    <div class="step" data-hl="k.dispatch::i32 cause = mem.read_word(IRQ_CAUSE_ADDR);||mem.write_word(IRQ_CAUSE_ADDR, cause);||if (cause &amp; IRQ_CAUSE_SYSCALL) {||case syscall.dispatch(sp) of {">
+      <p><code>dispatch</code> は理由の語 <span class="mono" data-x="causeAddr"></span> を読む。立っていたのは SYSCALL（<span data-n="causeSyscall"></span>）だけだった。書き戻して受け取ったことを伝え、シリアル・マウス・キーなどの印を順に見たあと、SYSCALL の印で <code>syscall.dispatch(sp)</code> を呼ぶ。sp は枠の番地 <span class="mono" data-x="frameAt"></span>。</p>
+      <figure class="code" data-code="k.dispatch"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="dispatch" data-title="番号で振り分ける" id="s4">
+    <h2><span class="no">4</span>番号で振り分ける</h2>
+    <div class="step" data-hl="k.args::SAVED_R1||SAVED_R5||SAVED_R6||SAVED_R7;;k.sys_dispatch::i32 sys_nr = irq_frame.syscall_number(sp);||user_access.begin();">
+      <p><code>syscall.dispatch</code> は枠から番号と 3 つの引数を読む。+24 から <span data-n="r1"></span>、+8 から <span data-n="r5"></span>、+4 から <span class="mono" data-x="r6"></span>、+0 から <span class="mono" data-x="r7"></span>。4 回の読み出しに <span data-n="argsLen"></span> 命令。続く <code>user_access.begin</code> は「まだ何も断っていない」に戻す（5 節）。</p>
+      <figure class="code" data-code="k.args"></figure>
+      <figure class="code" data-code="k.sys_dispatch"></figure>
+    </div>
+    <div class="step" data-hl="k.sys_dispatch::if (sys_nr == Syscall::EXIT) {||if (sys_nr == Syscall::READ) {||if (sys_nr == Syscall::SPAWN) {||if (sys_nr == Syscall::OS_CALL) {||return Err(SyscallError::UnknownSyscall);">
+      <p>番号は表で引かず、if で 1 つずつ比べる。EXIT、READ、WRITE、SBRK、YIELD、SPAWN と外れて、7 つ目の OS_CALL で当たる。ここまで <span data-n="chainLen"></span> 命令。WAIT_NOTIFICATION なら 8 つ目で、<span data-n="chainWait"></span> 命令かかった。</p>
+      <p>どの if にも当たらない番号は、最後の <code>Err(UnknownSyscall)</code> に落ちる。Syscall の列挙にある OPEN（4）・CLOSE（5）・SEEK（6）にも if は無い。ファイルの操作は、OS_CALL の FS_OPEN などのサービスにある。</p>
+    </div>
+    <div class="step" data-hl="k.sys_dispatch::Pid pid = case thread.current_pid() of {||g_os_handler(pid, arg1, UserAddress(arg2));;;k.os_handler::g_os_handler = handler;;;os.router::if (service == OsService::REQUEST) {||if (request_gateway.request(pid, args)) { return Ok(1); }||syscall.set_os_handler(handle);">
+      <p>OS_CALL のサービスを、カーネルは知らない。今のスレッドのプロセス番号を求め（<code>current_pid</code>）、<code>g_os_handler</code> に渡す。これは MyOS が起動のときに <code>set_os_handler(handle)</code> で登録した関数の番地だ。MyOS のコードはカーネルと同じイメージにリンクされていて、ここでは Editor のカーネルスタックの上で、カーネルモードのまま走る。</p>
+      <p><code>os_call_router.handle</code> も if でサービスを比べ、最初の REQUEST（<span data-n="r5"></span>）で当たって <code>request_gateway.request</code> を呼ぶ。</p>
+      <figure class="code" data-code="k.os_handler"></figure>
+      <figure class="code" data-code="os.router"></figure>
+      <figure class="code" data-code="c.services"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="copy" data-title="アプリの番地を確かめて写す" id="s5">
+    <h2><span class="no">5</span>アプリの番地を確かめて写す</h2>
+    <div class="step" data-hl="k.user_access::Every page||directory also maps the kernel's RAM, MMIO and VRAM, for the kernel only,||through here: the range is checked against the process's own page tables;;os.gateway::if (!read_user_request(pid, user_request, &amp;request)) { return false; }">
+      <p>r6 の <span class="mono" data-x="r6"></span> は、Editor のページ表で引く番地だ。syscall のあいだも PDBR は Editor の表のままで、どの表にもカーネルの RAM・MMIO・VRAM が U = 0 で写っている（6 章）。カーネルモードの読み書きは U を見ないので、渡された番地をそのまま読むと、アプリがカーネルに、カーネル自身のメモリを読み書きさせられてしまう。</p>
+      <p>だからカーネルと OS は、アプリのメモリを <code>user_access</code> を通してだけ扱う。<code>request_gateway.request</code> も、まず <code>read_user_request</code> で Request を写し取る。</p>
+      <figure class="code" data-code="k.user_access"></figure>
+      <figure class="code" data-code="os.gateway"></figure>
+    </div>
+    <div class="step" data-hl="k.check::i32 required = mmu.PTE_USER;||Some(pdbr) -&gt; mmu.user_range_has_flags(pdbr, (i32)addr, length, required);;;k.walk::i32 pde = mem.read_word(pd_addr + pdi * 4);||i32 pte = mem.read_word((pde &amp; FRAME_MASK) + pti * 4);||if ((pte &amp; required) != required) { return false; }">
+      <p><code>read_user_request</code> は 15 語（<span data-n="reqBytes"></span> バイト）を写す前に <code>check</code> を呼ぶ。読むだけなので、要る印は U だけ。<code>get_pdbr</code> で Editor の表の場所 <span class="mono" data-x="pdbr"></span> を求め、<code>user_range_has_flags</code> が範囲のページを 1 つずつ <code>user_mapping</code> で引く。</p>
+      <p>引き方は 6 章の MMU と同じ 2 段だが、カーネルのコードが <code>mem.read_word</code> で自分で読む。ディレクトリの <span data-n="pdi"></span> 番 <span class="mono" data-x="pde"></span>、表の <span data-n="pti"></span> 番 <span class="mono" data-x="pte"></span>。V と U が 1 なので通る。<code>check</code> だけで <span data-n="checkLen"></span> 命令。</p>
+      <figure class="code" data-code="k.check"></figure>
+      <figure class="code" data-code="k.walk"></figure>
+    </div>
+    <div class="step" data-hl="k.copy::if (!check(pid, user, length, access)) { return false; }||i32 pte = case mmu.user_mapping(pdbr, at) of {||char *frame = (char*)((pte &amp; ~(mmu.PAGE_SIZE - 1)) + offset);||while (k &lt; chunk) { kernel[done + k] = frame[k]; k++; }">
+      <p>通ったら <code>copy</code> がもう一度ページを引き、物理ページ <span class="mono" data-x="frame"></span> の <span class="mono" data-x="reqPa"></span> から 1 バイトずつ、カーネルスタックの <code>words</code> に写す。カーネルの表は物理メモリを番地そのままに写しているので（6 章 7 節）、物理番地がそのままカーネルの番地になる。</p>
+      <p><span data-n="reqBytes"></span> バイトを写すループに <span data-n="bytesLen"></span> 命令、1 バイトに <span data-n="perByte"></span> 命令ほどかかった。</p>
+      <figure class="code" data-code="k.copy"></figure>
+    </div>
+    <div class="step" data-hl="os.strings::user_memory.copy_in_view(caller, UserAddress((i32)request-&gt;s0), request-&gt;s0_len, s0, S0_CAP)||request-&gt;s0 = s0;">
+      <p>Request の中の s0 も Editor の番地なので、同じように確かめて写す。<span class="mono" data-x="titleVa"></span> からの <span data-n="titleLen"></span> バイト「<span data-x="title"></span>」が、ゲートウェイの受け皿 <span class="mono" data-x="s0Buf"></span>（カーネルのヒープ）に入る。s1 は長さ 0 なので、何も写さない。</p>
+      <p>そして Request の s0・s1 を受け皿の番地に書き換える。この先で Editor の番地を使う者はいない。止めた機械のメモリでも、受け皿にはこの <span data-n="titleLen"></span> バイトが入っていた。</p>
+      <figure class="code" data-code="os.strings"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="ret" data-title="答えを枠に書いて戻る" id="s6">
+    <h2><span class="no">6</span>答えを枠に書いて戻る</h2>
+    <div class="step" data-hl="os.gateway::if (!request_channel.submit(&amp;request, gateway_slots[i].reply_ch)) {||gateway_slots[i].pending = true;;;k.os_call_end::case user_access.refused() of {||outcome.status = SyscallStatus::Ok;||outcome.value = value;">
+      <p>写し終えた要求は <code>request_channel.submit</code> で OS の要求の通り道に置かれ、受け持ちのスレッド（コンポジタ）に知らせが行く。誰がどう読むかは 8 章。<code>request</code> は true を、<code>handle</code> は Ok(1) を返す。</p>
+      <p><code>syscall.dispatch</code> は <code>user_access.refused()</code> を確かめる。断った範囲は無いので、答えは状態 Ok、値 1。</p>
+      <figure class="code" data-code="k.os_call_end"></figure>
+    </div>
+    <div class="step" data-hl="k.dispatch::if (!outcome.parked) { irq_frame.set_syscall_return(sp, outcome.status, outcome.value); };;k.set_return::mem.write_word(sp + SAVED_R1, (i32)status);||mem.write_word(sp + SAVED_R2, value);;;c.status::Ok = 0,||The interrupt ABI writes this enum to r1.">
+      <p><code>dispatch</code> は <code>set_syscall_return</code> で、枠の +24（r1）に 0（Ok）、+20（r2）に 1 を書く。答えはレジスタに直接ではなく、止めたときのレジスタをしまった枠に書く。iret のときに、それがレジスタに戻るからだ。</p>
+      <figure class="code" data-code="k.set_return"></figure>
+      <figure class="code" data-code="c.status"></figure>
+    </div>
+    <div class="step" data-hl="k.dispatch::sp = scheduler.resume_after_interrupt(sp);||irq_resume(sp);;;k.resume::mov sp, r5||pop r1||pop r2||addis sp, 16||  iret;;emu.iret::let (sr, pc) = self.pop_interrupt_frame()?;||std::mem::swap(&amp;mut self.cpu.stack_pointer, &amp;mut self.memory.mmu.kernel_sp);">
+      <p>タイマーの印は無いので <code>resume_after_interrupt</code> が同じ枠を返し（記録でも、ほかのスレッドへは替わらなかった）、<code>irq_resume</code> がそこから戻る。r7〜r0（ここで r1 = 0、r2 = 1）、bp、lr を戻し、4 語を飛ばして iret。SR <span class="mono" data-x="sr"></span> の U が 1 なので、SP と KERNEL_SP を入れ替えて Editor のスタック <span class="mono" data-x="sp"></span> に戻り、PC は <span class="mono" data-x="pcNext"></span>。</p>
+      <p>入口の最初の命令から iret まで、<b data-n="reqLen"></b> 命令だった。</p>
+      <figure class="code" data-code="k.resume"></figure>
+      <figure class="code" data-code="emu.iret"></figure>
+    </div>
+    <div class="step" data-hl="std.os_call::store r7, r2||mov pc, lr;;std.call::if (status == SyscallStatus::Ok) { return Ok(value); }">
+      <p>Editor に戻った最初の命令は <code>store r7, r2</code>。r2 の 1 を r7 の番地 <span class="mono" data-x="r7"></span>、つまり <code>value</code> にしまう。r1 の 0 はそのまま <code>os_call</code> の戻り値になり、<code>myos_service.call</code> は Ok(1) を返す。1 は「要求を受け付けた」の意味だ。</p>
+      <p>エミュレータに iret のたびにレジスタを比べさせると（MYEMU_IRQ_CHECK）、この syscall では r1 が <span class="mono" data-x="r1Change"></span>、r2 が <span class="mono" data-x="r2Change"></span> に変わって戻った。r5〜r7 は変わらない。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="park" data-title="待つ syscall" id="s7">
+    <h2><span class="no">7</span>待つ syscall</h2>
+    <div class="step" data-hl="sdk.wait_for::while (service_value(OsService::REPLY, (i32)(&amp;r[0])) == 0) {||wait_for(TransportSignal::REPLY);||sys_wait_notification(mask, &amp;notification);;;os.reply::if (!user_memory.writable(pid, user_out, 4)) { return false; }||scheduler.arm_notification(TransportSignal::REPLY);;;std.wait::movi r1, 11">
+      <p>要求は置いたが、返事はまだ無い。<code>request</code> はすぐ REPLY を頼む（<span data-n="reply1At"></span> 命令目）。OS は返事の受け皿 r[0]（<span class="mono" data-x="rAddr"></span>）に書けるかを確かめてから通り道を見て、何も無いので REPLY の印を構え（<code>arm_notification</code>）、0 を返す。<span data-n="reply1Len"></span> 命令。</p>
+      <p>0 なので <code>wait_for(REPLY)</code> が <code>sys_wait_notification</code> を呼ぶ。r1 は 11（WAIT_NOTIFICATION）、r5 は REPLY の印 <span data-n="replyBit"></span>、r6 は <code>notification</code> の番地 <span class="mono" data-x="notifAddr"></span>。</p>
+      <figure class="code" data-code="sdk.wait_for"></figure>
+      <figure class="code" data-code="os.reply"></figure>
+      <figure class="code" data-code="std.wait"></figure>
+    </div>
+    <div class="step" data-hl="k.wait::outcome.next_sp = scheduler.wait_notification(sp, arg1, &amp;notification);||outcome.parked = arg1 != 0 &amp;&amp; notification == 0;;;k.wait_notification::i32 ready = thread.take_notification(current, mask);||irq_frame.set_syscall_return(sp, SyscallStatus::Ok, 0);||thread.block_notification(current, mask);||return reschedule(sp);">
+      <p><span data-n="waitAt"></span> 命令目の WAIT_NOTIFICATION も同じ入口・同じ枠を通り、8 つ目の if に当たる。<code>wait_notification</code> は届いている印が無いことを確かめると、先に枠へ答え（Ok と 0）を書き、スレッドを Blocked にして <code>reschedule</code> を呼ぶ。入口から <span data-n="parkLen"></span> 命令で、CPU はコンポジタに渡った。</p>
+      <p>眠った Editor に残るのは、カーネルスタックの枠（<span class="mono" data-x="frameAt"></span>）と、スレッドの表の 1 行だけ。syscall の続きをカーネルの中で走らせることはなく、戻るときはこの枠から iret するだけだ。key.type のあとで止めた機械の表でも、Editor の行には待っていた印 REPLY と、この枠の番地、SP <span class="mono" data-x="notifAddr"></span> が残っていた。<span data-x="parkedNote"></span></p>
+      <figure class="code" data-code="k.wait"></figure>
+      <figure class="code" data-code="k.wait_notification"></figure>
+    </div>
+    <div class="step" data-hl="k.notify::t.state = ThreadState::Runnable;||t.wake_result = reason;||irq_frame.set_syscall_return(t.saved_kernel_sp, SyscallStatus::Ok, reason);">
+      <p>コンポジタは要求を処理して返事を置き（8 章）、<span data-n="notifyAt"></span> 命令目に <code>notify</code> で Editor の行を見る。待っていた REPLY が来たので Runnable にし、眠っている枠に Ok と <span data-n="replyBit"></span> を書く。答えを書くのは、起こした側だ。</p>
+      <figure class="code" data-code="k.notify"></figure>
+    </div>
+    <div class="step" data-hl="std.wait::store r6, r2">
+      <p>CPU が Editor に戻るのは、<span data-n="tickAt"></span> 命令目のタイマー（4・5 章）。<code>irq_resume</code> がこの枠から戻ると r1 は 0、r2 は <span data-n="replyBit"></span> で、PC は <code>store r6, r2</code>（6 章で番地を引いた命令）。<code>notification</code> に <span data-n="replyBit"></span> が入る。syscall から戻るまで <b data-n="waitTotal"></b> 命令、そのうち Runnable のまま待ったのが <span data-n="waitGap"></span> 命令。</p>
+      <p>起きた Editor は、もう一度 REPLY を頼む（<span data-n="reply2At"></span> 命令目）。今度は返事があり、OS は r[0] に答えを写して 1 を返す（<span data-n="reply2Len"></span> 命令）。1 つの要求に、REQUEST 1 回、REPLY 2 回、WAIT_NOTIFICATION 1 回の syscall を使った。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="errors" data-title="だめな番号、だめな番地" id="s8">
+    <h2><span class="no">8</span>だめな番号、だめな番地</h2>
+    <div class="step" data-hl="k.sys_dispatch::return Err(SyscallError::UnknownSyscall);;;k.irq_err::Err(error) -&gt; ({ irq_frame.set_syscall_return(sp, syscall.error_status(error), 0); });;;c.status::UnknownSyscall,">
+      <p>番号を間違えたら？ やってみる 3 の <code>sc</code>（syscall を 1 回だけするプログラム）で、番号 99 を試した。<code>dispatch</code> のどの if にも当たらず <code>Err(UnknownSyscall)</code> になり、<code>irq_dispatch</code> が r1 に <span data-n="stUnknown"></span>、r2 に 0 を書いた。プログラムは止められず、「<span class="mono" data-x="sc99"></span>」と表示して終わった。OPEN の 4 でも同じだった。</p>
+      <figure class="code" data-code="k.irq_err"></figure>
+    </div>
+    <div class="step" data-hl="k.refuse::g_refused_at = (i32)at;;;k.bad_address::outcome.status = SyscallStatus::BadAddress;||outcome.value = (i32)address;;;os.log::if (!user_memory.copy_in(pid, args, (char*)(&amp;request), sizeof(request));;c.status::BadAddress,">
+      <p>番地を間違えたら？ OS_CALL の LOG（文字列を OS の記録に書くサービス）に、何も写っていない <span class="mono" data-x="bad1"></span> を渡した（6 章の peek が読むとページ違反になった番地）。<code>user_mapping</code> はその番地を写す項目が無いので None を返し、<code>check</code> が <code>refuse</code> でその番地を覚える。LOG 自身は 0 を返すが、<code>dispatch</code> は <code>refused()</code> を見て、BadAddress（<span data-n="stBad"></span>）と断った番地を返した：「<span class="mono" data-x="sc1"></span>」。</p>
+      <figure class="code" data-code="k.refuse"></figure>
+      <figure class="code" data-code="k.bad_address"></figure>
+      <figure class="code" data-code="os.log"></figure>
+    </div>
+    <div class="step" data-hl="k.walk::if (!(pde &amp; PTE_VALID) || !(pde &amp; PTE_USER)) { return None; }">
+      <p>カーネルの番地 <span class="mono" data-x="bad2"></span> を渡しても同じで、r2 に <span class="mono" data-x="bad2"></span> が返った。この番地はどのプロセスの表にも写っているが、U が 0 なので <code>user_mapping</code> が断る。6 章の peek は同じ番地を自分で読み、MMU に止められて特権違反で終わった。自分で触れば終わらされ、syscall で渡せば断られて、続きを走れる。</p>
+      <p>正しい LogArgs を渡せば Ok で、カーネルの記録に「<span class="mono" data-x="scLog"></span>」と出た。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="cost" data-title="1 回の syscall の内訳" id="s9">
+    <h2><span class="no">9</span>1 回の syscall の内訳</h2>
+    <div class="step">
+      <p>REQUEST の <span data-n="reqLen"></span> 命令を、何に使ったかで分けた。1 マスが 100 命令。入口から番号を読むまでが <span data-n="phEntry"></span> 命令、振り分けが <span data-n="phRoute"></span> 命令。いちばん大きいのは、Editor のメモリを確かめて写す <b data-n="phCopy"></b> 命令（<span data-n="phCopyPct"></span>）。要求を通り道に置くのが <span data-n="phSubmit"></span> 命令、答えを書いて戻るのは <span data-n="phAnswer"></span> 命令だけだった。</p>
+    </div>
+    <div class="step">
+      <p>x の 1 回で、Editor は <span data-n="nSys"></span> 回の syscall をした（OS_CALL <span data-n="nOsCall"></span> 回、WAIT_NOTIFICATION <span data-n="nWait"></span> 回）。Editor の席が CPU を持っていた <span data-n="edBand"></span> 命令のうち、<b data-n="edSys"></b> 命令（<span data-n="edSysPct"></span>）が syscall の中、つまりカーネルと OS のコードだった。Editor 自身のコードは <span data-n="edOwn"></span> 命令で、残る <span data-n="edTimer"></span> 命令はタイマー割り込みの後半。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="cost" data-title="なぜこう作ったか" id="s10">
+    <h2><span class="no">10</span>なぜこう作ったか</h2>
+    <div class="step">
+      <p><b>入口を 1 つにする。</b>syscall も装置の割り込みもページ違反も、同じ入口と同じ 16 語の枠を通る。番号と引数は関数呼び出しと同じレジスタに置くので、スタブは 4 命令で済み、カーネルは枠を読むだけで引数がわかる。答えも枠に書けば、iret がそのままレジスタに返す。</p>
+      <p><b>OS のサービスを 1 つの syscall に入れる。</b>カーネルが if を持つ syscall は <span data-n="nBranches"></span> 個だけで、UI・ファイル・プロセスの頼みごとは、すべて OS_CALL のサービス番号で区別する。サービスを足しても、カーネルの番号は増えない。そのかわり if の振り分けが 2 段になる。</p>
+      <p><b>アプリの番地は、毎回ページ表で確かめる。</b>カーネルはどの表にも入っているので、確かめなければ、アプリがカーネルの番地を渡せてしまう。<code>user_access</code> は範囲を確かめてから、物理ページを通して写す。</p>
+      <p><b>待つ syscall は、枠だけを残す。</b>カーネルの中で眠り続けるのではなく、仮の答えを枠に書いて別のスレッドへ移る。起こす側が枠に本当の答えを書くので、待っているスレッドのためにカーネルの関数を残しておかなくてよい。そのかわり、アプリは起きてからもう一度 REPLY を頼む。</p>
+      <p><b>弱いところ。</b>REQUEST の <span data-n="phCopyPct"></span> は Editor のメモリを確かめて写すことに使われた。写すのは 1 バイトずつで、<span data-n="reqBytes"></span> バイトに <span data-n="bytesLen"></span> 命令。表の場所は PDBR に入っているのに、<code>get_pdbr</code> でプロセスの表から <span data-n="pdbrCalls"></span> 回引き直し、それだけで <span data-n="pdbrTotal"></span> 命令。Editor の席の <span data-n="edSysPct"></span> が syscall の中で、カーネルに入らずに済む道（Linux の vDSO のようなもの）は無い。</p>
+      <h3>ほかの OS と比べると</h3>
+      <div class="cmp-wrap"><table class="cmp">
+        <thead><tr><th></th><th>MyComputer</th><th>xv6（RISC-V）</th><th>Linux（x86-64）</th></tr></thead>
+        <tbody>
+          <tr><td>頼む命令</td><td>syscall（トラップの印を立てるだけ）</td><td>ecall</td><td>syscall（RIP を RCX に、RFLAGS を R11 に置き、MSR の LSTAR の番地へ）</td></tr>
+          <tr><td>入口</td><td>割り込みと同じ 1 つ（<code>irq_dispatch.entry</code>）</td><td>ユーザーからのトラップはすべて uservec（トランポリンのページ）</td><td>syscall だけの <code>entry_SYSCALL_64</code>。割り込みは IDT の別の入口</td></tr>
+          <tr><td>スタック</td><td>CPU が SP と KERNEL_SP を入れ替える</td><td>uservec が trapframe から kernel_sp を読む</td><td>入口のコードが CPU ごとのカーネルスタックに替える</td></tr>
+          <tr><td>レジスタのしまい場所</td><td>カーネルスタックの 16 語の枠</td><td>プロセスごとの trapframe（汎用レジスタすべて）</td><td>カーネルスタックの pt_regs</td></tr>
+          <tr><td>番号と引数</td><td>r1 と r5・r6・r7（関数呼び出しと同じ）</td><td>a7 と a0〜a5</td><td>rax と rdi・rsi・rdx・r10・r8・r9</td></tr>
+          <tr><td>振り分け</td><td>if を順に。OS のサービスは OS_CALL の中でもう一度</td><td><code>syscalls[]</code> の表を番号で引く</td><td><code>sys_call_table</code>（新しい版では <code>x64_sys_call</code> の switch）</td></tr>
+          <tr><td>アプリの番地</td><td><code>user_access</code> がアプリの表をたどり、1 バイトずつ写す</td><td><code>copyin</code> が <code>walkaddr</code> でたどって memmove</td><td><code>access_ok</code> で範囲を見て、変換は MMU。失敗は例外表で拾って -EFAULT</td></tr>
+          <tr><td>答え</td><td>r1 に状態、r2 に値</td><td>a0 に値（失敗は -1）</td><td>rax に値（失敗は負の errno）</td></tr>
+          <tr><td>待つとき</td><td>枠に仮の答えを書いて別のスレッドへ。起こす側が枠に書く</td><td>カーネルの中で <code>sleep</code> し、起きたら syscall の続きを走る</td><td>カーネルの中で <code>schedule()</code> し、起きたら続きを走る</td></tr>
+          <tr><td>カーネルに入らない道</td><td>無い</td><td>無い</td><td>vDSO（<code>clock_gettime</code> など）</td></tr>
+        </tbody>
+      </table></div>
+      <p>xv6 はユーザーのページ表にカーネルを入れないので、アプリの番地はそもそもカーネルの表では引けず、<code>copyin</code> がアプリの表をたどる。MyComputer はカーネルをどの表にも入れたうえで、同じことを <code>user_access</code> でしている。</p>
+    </div>
+  </section>
+
+  <section class="sec" id="s11">
+    <h2><span class="no">11</span>やってみる</h2>
+    <div class="task">
+      <h3>1. 記録の中で syscall を探す</h3>
+      <p>同じ道筋は MyProfiler の記録でも見える（<code>make build</code> のあとで、15 秒ほど）。</p>
+      <pre class="sh">python3 tools/MyProfiler/myprofiler.py trace --out /tmp/syscalls-trace.json</pre>
+      <p>出力は呼ばれた関数の列で、全部で <span data-n="traceTotal"></span> 行。行頭の <code>t3</code> が Editor の席。題の要求のところを抜き出すと、手元ではこうだった：</p>
+      <pre class="out" id="out-trace"></pre>
+      <p><code>editor</code> の行が <code>irq</code> の行でカーネルに替わり、<code>resume_after_interrupt</code> のあとでまた <code>editor</code> に戻る所を探そう。2〜6 節のどこに当たるか、照らし合わせよう。</p>
+    </div>
+    <div class="task">
+      <h3>2. 1 回の syscall が何命令か数える</h3>
+      <p>記録の irq（入った）と iret（戻った）には、そこまでの命令の数が付いている。差をとれば、syscall ごとの命令の数になる。</p>
+      <pre class="sh" id="snippet-src"></pre>
+      <pre class="out" id="out-costs"></pre>
+      <p>行頭は席の番号で、この記録では <span data-x="costSeats"></span> の席。REQUEST は <span data-n="reqLen"></span> 命令で、この章の記録と同じだ。WAIT_NOTIFICATION だけ桁が違うのは、iret までに眠っていたあいだを含むから（7 節）。</p>
+    </div>
+    <div class="task">
+      <h3>3. 番号と番地を変えて、自分で syscall する</h3>
+      <p><code>sc.py</code> は、syscall を 1 回だけして r1 と r2 を表示するプログラムを作り、ディスクの写しの /bin に入れて起動し、Terminal で <code>sc</code> と打つ。共有のビルドやディスクは書き換えない（<code>make build</code> のあとで、10 秒ほど）。スタブは os_call と同じ形で、番号だけを変える。</p>
+      <pre class="sh" id="sc-stub"></pre>
+      <pre class="sh" id="sc-src"></pre>
+      <p>まず、正しい LogArgs を渡す。</p>
+      <pre class="sh">python3 docs/atlas/pages/learn-syscalls/sc.py 10</pre>
+      <pre class="out" id="out-sc0"></pre>
+      <p>次に、r6 の番地だけを変える。</p>
+      <pre class="sh">python3 docs/atlas/pages/learn-syscalls/sc.py 10 0x50000000</pre>
+      <pre class="out" id="out-sc1"></pre>
+      <pre class="sh">python3 docs/atlas/pages/learn-syscalls/sc.py 10 0x00100000</pre>
+      <pre class="out" id="out-sc2"></pre>
+      <p>最後に、番号を変える。</p>
+      <pre class="sh">python3 docs/atlas/pages/learn-syscalls/sc.py 99</pre>
+      <pre class="out" id="out-sc3"></pre>
+      <p>どれもプログラムは最後まで走り、終了コードに r1 を返した。BadAddress のときの r2 は、断られた番地そのものだ。8 節の図と照らし合わせよう。</p>
+      <details><summary>Syscall の列挙にある OPEN（4）を呼ぶとどうなるか</summary>
+        <div class="ans">試すと「<span class="mono" data-x="sc4"></span>」だった。<code>syscall.dispatch</code> に OPEN の if は無いので、99 と同じ UnknownSyscall（<span data-n="stUnknown"></span>）になる。ファイルを開くのは OS_CALL の FS_OPEN の仕事だ（4 節）。</div>
+      </details>
+    </div>
+  </section>
+
+  <section class="sec" id="s12">
+    <h2><span class="no">12</span>確かめる</h2>
+    <details><summary>1. syscall 命令そのものは何をするか。カーネルの入口へ飛ぶのはいつか。</summary>
+      <div class="ans">トラップの印（SYSCALL）を立てるだけ。PC はもう次の命令を指している。次の命令を読む前の <code>try_dispatch_irq</code> が、IE に関係なく入口へ飛ぶ（2 節）。</div></details>
+    <details><summary>2. Editor の syscall で、CPU は PC と SR をどのスタックに積んだか。Editor の SP はどこへ行ったか。</summary>
+      <div class="ans">KERNEL_SP が指す Editor のカーネルスタック（<span class="mono" data-x="kstackTop"></span> の下）。Editor の SP <span class="mono" data-x="sp"></span> は KERNEL_SP にしまわれ、iret で入れ替えて戻った（2・6 節）。</div></details>
+    <details><summary>3. カーネルは syscall の番号と引数をどこから読むか。答えはどこに書くか。</summary>
+      <div class="ans">止めたときの枠から読む：+24 の r1 が番号、+8・+4・+0 の r5・r6・r7 が引数。答えは同じ枠の +24（r1）と +20（r2）に書き、iret でレジスタに戻る（3・4・6 節）。</div></details>
+    <details><summary>4. カーネルが r6 の番地をそのまま読まないのはなぜか。</summary>
+      <div class="ans">どの表にもカーネルの番地が U = 0 で入っていて、カーネルモードでは U を見ないから。そのまま読むと、アプリが渡したカーネルの番地も読めてしまう。<code>user_access</code> がアプリの表で U（書くなら W も）を確かめてから写す（5・8 節）。</div></details>
+    <details><summary>5. WAIT_NOTIFICATION で眠った Editor に、答えの 2 を書いたのは誰か。Editor はそれをいつ受け取ったか。</summary>
+      <div class="ans">返事を置いたコンポジタが、<code>notify</code> の中で眠っている枠に書いた。Editor が受け取ったのは、次のタイマーで CPU が渡り、その枠から iret したとき（7 節）。</div></details>
+    <details><summary>6. 番号 99 の syscall をしたプログラムと、カーネルの番地を自分で読んだ 6 章の peek は、どう違う終わり方をしたか。</summary>
+      <div class="ans">sc は r1 = <span data-n="stUnknown"></span>（UnknownSyscall）を受け取り、自分で終わった。peek は MMU に止められ、カーネルにプロセスを終わらされた（8 節、6 章）。</div></details>
+    <div class="next">
+      <a href="whole.html#at=MyOS/受付&amp;film=0"><span>映画で見る</span>全体の地図の「要求 1 通」（題の * が画面に出るまで）</a>
+      <a href="whole.html#at=MyKernel"><span>地図で見る</span>全体の地図の MyKernel</a>
+      <a href="learn-memory.html"><span>前の章</span>6　メモリ：番地は誰のものか</a>
+      <a href="learn-requests.html"><span>次の章</span>8　要求と返事：プロセスどうしのやりとり</a>
+    </div>
+  </section>
+</article>
+
+<!-- include: _course/fig.html -->
+</main>
+
+<footer>
+  <h2>記録と、このページの作り方</h2>
+  <ul id="sources"></ul>
+</footer>
+
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>
