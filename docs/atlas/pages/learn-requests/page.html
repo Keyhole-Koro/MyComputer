@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 8 章 要求と返事</title>
+<meta name="description" content="MyComputer で学ぶ 第 8 章：プロセスどうしのやりとり。Editor が窓の題に * を付けるために OS の UI サーバへ送った 1 通の要求を、書類を書くところから、カーネルの輪、サーバのスレッド、返事、画面まで、本物のコードと記録で追う。">
+<style>
+/* include: _course/course.css */
+
+/* ---- this chapter's figures (prefix rq-): who a word belongs to, and the parts of each picture ---- */
+:root { --rq-app: #4fc7b5; --rq-app-soft: #e3f6f2; --rq-kern: #9ea4f0; --rq-kern-soft: #eceefd; --rq-os: #7cc6f4; --rq-os-soft: #e6f4fd;
+  --rq-ring: #22b8d6; --rq-empty: #e6eef6; --rq-ink: #0e2a3f; --rq-other: #c9d6e3; }
+@media (prefers-color-scheme: dark) { :root { --rq-app: #23a08f; --rq-app-soft: #13302e; --rq-kern: #5960b8; --rq-kern-soft: #1b2142; --rq-os: #2f7fb3;
+  --rq-os-soft: #12293f; --rq-ring: #1f9fbd; --rq-empty: #16283d; --rq-ink: #eaf4fc; --rq-other: #2b4260; } }
+#fig-view .rq-small, #fig-view .rq-lbl, #fig-view .rq-addr, #fig-view .rq-off { fill: var(--fig-dim); }
+#fig-view .rq-addr, #fig-view .rq-hex, #fig-view .rq-off, #fig-view .rq-mono, #fig-view .rq-ch { font-family: var(--font-mono); }
+#fig-view .rq-hex { font-weight: 650; } #fig-view .rq-hex.on { fill: var(--c-blue); }
+#fig-view .rq-h { font-weight: 650; } #fig-view .rq-b { font-weight: 700; }
+#fig-view .rq-call { font-weight: 700; fill: var(--c-blue); }
+#fig-view .rq-ok { fill: var(--c-teal); font-weight: 800; } #fig-view .rq-no { fill: var(--c-coral); font-weight: 800; }
+#fig-view .rq-card { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .rq-card.on { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .rq-app { fill: var(--rq-app-soft); stroke: var(--rq-app); } #fig-view .rq-kern { fill: var(--rq-kern-soft); stroke: var(--rq-kern); }
+#fig-view .rq-os { fill: var(--rq-os-soft); stroke: var(--rq-os); }
+#fig-view .rq-f-app { fill: var(--rq-app); } #fig-view .rq-f-kern { fill: var(--rq-kern); } #fig-view .rq-f-os { fill: var(--rq-os); } #fig-view .rq-f-ring { fill: var(--rq-ring); }
+#fig-view .rq-f-other { fill: var(--rq-other); }
+#fig-view .rq-cell { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .rq-cell.on { fill: color-mix(in srgb, var(--c-sky) 30%, var(--fig-card)); stroke: var(--c-blue); }
+#fig-view .rq-cell.new { fill: color-mix(in srgb, var(--rq-app) 32%, var(--fig-card)); stroke: var(--rq-app); }
+#fig-view .rq-cell.kern { fill: color-mix(in srgb, var(--rq-kern) 26%, var(--fig-card)); stroke: var(--rq-kern); }
+#fig-view .rq-cell.zero { fill: var(--rq-empty); stroke: var(--fig-line); }
+#fig-view .rq-ch { font-weight: 650; }
+#fig-view .rq-wall { stroke: var(--c-coral); stroke-width: 2; stroke-dasharray: 6 4; }
+#fig-view .rq-line { stroke: var(--fig-line); stroke-width: 1.5; fill: none; }
+#fig-view .rq-arrow { stroke: var(--c-blue); stroke-width: 2.2; fill: none; } #fig-view .rq-arrow.head { fill: var(--c-blue); stroke: none; }
+#fig-view .rq-arrow.app { stroke: var(--rq-app); } #fig-view .rq-arrow.app.head { fill: var(--rq-app); stroke: none; }
+#fig-view .rq-arrow.kern { stroke: var(--rq-kern); } #fig-view .rq-arrow.kern.head { fill: var(--rq-kern); stroke: none; }
+#fig-view .rq-arrow.bad { stroke: var(--c-coral); } #fig-view .rq-arrow.bad.head { fill: var(--c-coral); stroke: none; }
+#fig-view .rq-arrow.dim { stroke: var(--fig-dim); stroke-width: 1.4; } #fig-view .rq-arrow.dim.head { fill: var(--fig-dim); stroke: none; }
+#fig-view .rq-row { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .rq-row.on { stroke: var(--c-blue); stroke-width: 2; fill: color-mix(in srgb, var(--c-sky) 18%, var(--fig-card)); }
+#fig-view .rq-row.dim { opacity: 0.5; }
+#fig-view .rq-reg { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .rq-reg.hot { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .rq-slot { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .rq-slot.old { fill: var(--rq-empty); stroke: var(--rq-other); }
+#fig-view .rq-slot.ours { fill: var(--rq-ring); stroke: var(--rq-ring); } #fig-view .rq-slot.ours.gone { fill: color-mix(in srgb, var(--rq-ring) 35%, var(--fig-card)); }
+#fig-view .rq-slot.free { fill: var(--fig-card); stroke: var(--c-teal); stroke-dasharray: 3 2; }
+#fig-view .rq-ptr { font-weight: 700; fill: var(--c-blue); } #fig-view .rq-ptr.h { fill: var(--c-teal); }
+#fig-view .rq-lane { fill: var(--fig-soft); } #fig-view .rq-band.app { fill: var(--rq-app); } #fig-view .rq-band.os { fill: var(--rq-os); } #fig-view .rq-band.kern { fill: var(--rq-kern); }
+#fig-view .rq-band.idle { fill: var(--rq-empty); } #fig-view .rq-band.fut { opacity: 0.25; }
+#fig-view .rq-mark { stroke: var(--fig-ink); stroke-width: 1.6; } #fig-view .rq-mark.blue { stroke: var(--c-blue); stroke-width: 2.4; } #fig-view .rq-mark.teal { stroke: var(--c-teal); stroke-width: 2.4; }
+#fig-view .rq-node { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .rq-node.on { stroke: var(--c-blue); stroke-width: 2.2; }
+#fig-view .rq-node.app { fill: color-mix(in srgb, var(--rq-app) 14%, var(--fig-card)); }
+#fig-view .rq-edge { stroke: var(--fig-line); stroke-width: 1.4; fill: none; }
+#fig-view .rq-station { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .rq-station.on { stroke: var(--c-blue); stroke-width: 2.4; fill: color-mix(in srgb, var(--c-sky) 22%, var(--fig-card)); }
+#fig-view .rq-station.done { fill: var(--rq-os-soft); stroke: var(--rq-os); }
+#fig-view .rq-track { fill: none; stroke: var(--fig-line); stroke-width: 6; stroke-linecap: round; } #fig-view .rq-track.on { stroke: var(--rq-os); }
+#fig-view .rq-dot { fill: var(--c-blue); } #fig-view .rq-dot.app { fill: var(--rq-app); } #fig-view .rq-dot.kern { fill: var(--rq-kern); }
+#fig-view .rq-seg { stroke: var(--fig-bg); stroke-width: 1.5; }
+#fig-view .rq-pic { opacity: 1; } #fig-view .rq-frame { fill: none; stroke: var(--fig-line); }
+#fig-view .rq-onfill { fill: var(--rq-ink); font-weight: 650; }
+#fig-view .rq-state { fill: var(--fig-soft); } #fig-view .rq-state.run { fill: var(--c-blue); } #fig-view .rq-state.ok { fill: var(--c-teal); } #fig-view .rq-state.wait { fill: var(--rq-other); }
+#fig-view .rq-statet { font-weight: 650; fill: var(--rq-ink); } #fig-view .rq-state.run + .rq-statet, #fig-view .rq-state.ok + .rq-statet { fill: var(--on-strong); }
+#fig-view .rq-zoom { fill: color-mix(in srgb, var(--c-blue) 7%, transparent); stroke: color-mix(in srgb, var(--c-blue) 35%, transparent); }
+</style>
+</head>
+<body data-ch="8">
+<!-- include: _course/bar.html -->
+
+<main class="chapter">
+<article class="text" id="text">
+  <p class="kicker">MyComputer で学ぶ コンピュータのしくみ　第 8 章</p>
+  <h1>要求と返事：プロセスどうしのやりとり</h1>
+  <p class="lead">Editor の窓の題は、Editor のメモリではなく、OS の DOM（画面に出すものの木）にある。Editor は別のプロセスなので、OS の関数を呼ぶことも、OS のメモリに触ることもできない。だから 1 通の要求を書いて頼み、返事を待つ。x を打ったとき題に * を付けた 1 通を、書くところから画面に出るまで、本物のコードと記録で追う。</p>
+  <ol class="points" aria-label="この章でわかること">
+    <li><b>要求</b>：アプリは 15 語の書類（Request）を書き、OS_CALL で渡す。中の番地はアプリのページ表でしか意味がないので、カーネルは書類と文字を自分の側へ写す。</li>
+    <li><b>輪</b>：写した要求は 24 語の封筒になり、全アプリで 1 本の、32 枠の輪に入る。UI サーバ（コンポジタ）は自分のスレッドでそれを取り出し、DOM を変える。</li>
+    <li><b>返事</b>：答えは呼んだプロセスの返事の輪に入り、知らせ（notify）で Editor が起きる。1 往復には、写し、2 回のスレッドの切り替え、次のタイマーまでの待ちがかかる。</li>
+  </ol>
+  <p class="prereq">前提：4・5 章（割り込み、スレッドの状態、notify）と 6 章（プロセスごとのページ表）。syscall 命令そのものは 7 章で読む。この章では扉としてだけ使う。右の図は、いま読んでいる段落に合わせて動く。図の下の ▶ で次の段落へ進める。</p>
+
+  <section class="sec" data-fig="owner" data-title="題は OS が持っている" id="s1">
+    <h2><span class="no">1</span>題は OS が持っている</h2>
+    <div class="step" data-dur="1800" data-hl="ed.retitle::Text&lt;48&gt; title;||e.dirty = true;||e.retitle();||if (e.dirty) { e.title.append(&quot;*&quot;); }">
+      <p>x を打つと、Editor の <code>edited</code> が dirty（変更あり）を立て、<code>retitle</code> が題を作り直す。題は Editor の状態の <code>e.title</code>（48 バイトの Text）にあり、「<span data-x="before"></span>」が「<span data-x="after"></span>」（<b data-n="titleLen"></b> バイト）になった。状態は Editor のスタックの <span class="mono" data-x="owner"></span> にあり、題の文字はその +<span data-n="titleOff"></span> の <span class="mono" data-x="titleAt"></span> から並ぶ。</p>
+      <figure class="code" data-code="ed.retitle"></figure>
+    </div>
+    <div class="step" data-hl="sdk.title::export void Window_title(i32 slot, str value) {||if (runtime.text_changed(slot, value)) { send_text(runtime.bound(slot), value); };;sdk.changed::if (!first &amp;&amp; bindings[slot].length == value.length &amp;&amp; same_bytes(bindings[slot].text, value)) {">
+      <p>イベントを 1 つ処理するたびに、SDK（アプリにリンクされる MyAppFramework）は、<code>view</code> の中で状態を読む所ごとの hook を呼ぶ。窓の題の hook が <code>elements.Window_title</code>。<code>text_changed</code> が前に送った題と比べ（<b data-n="changedN"></b> 命令）、長さが違うので変わったと答え、<code>send_text</code> が呼ばれる。同じなら何も送らない。</p>
+      <figure class="code" data-code="sdk.title"></figure>
+      <figure class="code" data-code="sdk.changed"></figure>
+    </div>
+    <div class="step" data-dur="1500">
+      <p>題の文字を画面に出すのは OS の UI サーバで、題そのものは OS の DOM の窓のノード <b data-n="win"></b> にある。DOM はカーネルのメモリにある（ノードは最大 512 行の表 <code>entity Node</code> の 1 行、文字はカーネルのヒープ）。カーネルの番地は、Editor のページ表では U（アプリから使える印）が 0 だ（6 章）。Editor が持っているのは、窓の番号 <span data-n="win"></span> だけだ。だから Editor は、番号と新しい題を書いて頼む。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="form" data-title="15 語の書類を書く" id="s2">
+    <h2><span class="no">2</span>15 語の書類を書く</h2>
+    <div class="step" data-dur="1800" data-hl="sdk.request::Request request = Request {};||request.domain = RequestDomain::UI;||request.op = op;||request.s0 = &quot;&quot;;||request.s1 = &quot;&quot;;;c.request::export struct Request {;;c.uiop::SET_TEXT,">
+      <p><code>send_text</code> は <code>ui_request(SET_TEXT)</code> で書類を作る。書類は 15 語（60 バイト）の構造体 <code>Request</code> で、送る側と受ける側が同じ contract（約束の型）を読む。<code>Request {}</code> が 15 語を 0 にし、DOMAIN に UI（<span data-n="domUI"></span>）、OP に SET_TEXT（<span data-n="opSet"></span>）を入れる。S0 と S1 には、空の文字列 "" の番地 <span class="mono" data-x="empty"></span> を入れておく。ここまで <b data-n="uiReqN"></b> 命令。</p>
+      <figure class="code" data-code="sdk.request"></figure>
+      <figure class="code" data-code="c.request"></figure>
+      <figure class="code" data-code="c.uiop"></figure>
+    </div>
+    <div class="step" data-dur="1500" data-hl="sdk.title::request.a0 = (i32)id;||runtime.put_s0(&amp;request, value);;sdk.request::request.s0 = s.data;||request.s0_len = s.length;">
+      <p>A0 に窓の番号 <span data-n="win"></span>、<code>put_s0</code> が S0 に題の文字の番地 <span class="mono" data-x="titleAt"></span> を、S0_LEN に長さ <span data-n="titleLen"></span> を入れる（<span data-n="putS0N"></span> 命令）。文字そのものは書類に入らない。書類は Editor のメモリの中の <code>e.title</code> を指すだけで、終わりの 0 も要らない（長さで区切る）。</p>
+    </div>
+    <div class="step" data-dur="1500" data-hl="sdk.request::request.owner = current_owner;;sdk.transport::while (service_value(OsService::REQUEST, (i32)&amp;m) == 0) {;;std.os_call::movi r1, 10||  syscall">
+      <p><code>send</code> が OWNER に <code>current_owner</code>（Editor の状態の番地 <span class="mono" data-x="owner"></span>）を入れ、<code>app_transport.request</code> が OS_CALL で REQUEST を頼む。<code>os_call</code> は r1 に 10（OS_CALL）を入れて <code>syscall</code> を実行する。MyLang の呼び出しでは引数が r5・r6・r7 に入るので、r5 は 1（REQUEST）、r6 は書類の番地。r6 の値（Editor のスタックの上の番地）は記録に残らない。ここまで Window_title から <b data-n="beforeSyscall"></b> 命令。この先はカーネル。syscall の入口は 7 章で読む。</p>
+      <figure class="code" data-code="sdk.transport"></figure>
+      <figure class="code" data-code="std.os_call"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="route" data-title="番号で行き先を選ぶ" id="s3">
+    <h2><span class="no">3</span>番号で行き先を選ぶ</h2>
+    <div class="step" data-dur="1500" data-hl="k.dispatch::i32 sys_nr = irq_frame.syscall_number(sp);||i32 arg1   = irq_frame.syscall_arg1(sp);||i32 arg2   = irq_frame.syscall_arg2(sp);||if (sys_nr == Syscall::OS_CALL) {||Pid pid = case thread.current_pid() of {||g_os_handler(pid, arg1, UserAddress(arg2));;c.syscall::OS_CALL,">
+      <p>カーネルの <code>syscall.dispatch</code> は、Editor の止まった所に積んだ枠から r1・r5・r6・r7 を読む（<span data-n="readArgsN"></span> 命令）。r1 は 10、OS_CALL なので、いま走っていたスレッドのプロセス（pid <b data-n="pid"></b>）を自分で調べ、<code>g_os_handler(pid, 1, 書類の番地)</code> を呼ぶ。誰が頼んだかは、書類ではなくカーネルが知っている。</p>
+      <figure class="code" data-code="k.dispatch"></figure>
+      <figure class="code" data-code="c.syscall"></figure>
+    </div>
+    <div class="step" data-dur="1500" data-hl="k.set_os_handler::g_os_handler = handler;;os.router::if (service == OsService::REQUEST) {||if (request_gateway.request(pid, args)) { return Ok(1); }||syscall.set_os_handler(handle);;c.services::REQUEST,">
+      <p><code>g_os_handler</code> は、起動のときに MyOS の <code>os_call_router.init</code> が <code>set_os_handler</code> で登録した <code>handle</code>。カーネルは MyOS を知らず、OS_CALL を 1 つの関数に渡すだけだ。<code>handle</code> が service の番号で窓口を選ぶ。REQUEST・REPLY・POLL は <code>request_gateway</code>、FS_ はファイル、PROC_ はプロセス、LOG は記録。<code>request_gateway.request</code> に入ったのは、syscall から <b data-n="toGateway"></b> 命令目。</p>
+      <figure class="code" data-code="k.set_os_handler"></figure>
+      <figure class="code" data-code="os.router"></figure>
+      <figure class="code" data-code="c.services"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="copy" data-title="写して、確かめる" id="s4">
+    <h2><span class="no">4</span>写して、確かめる</h2>
+    <div class="step" data-hl="os.gw_request::if (gateway_slots[i].pending) {||if (!read_user_request(pid, user_request, &amp;request)) { return false; };;os.gw_read::i32 words[15];||user_memory.copy_in(caller, user_request, (char*)(&amp;words[0]), request_channel.REQUEST_WORD_COUNT * 4)">
+      <p>窓口の <code>request_gateway.request</code> は、まず Editor に返事をまだ取っていない要求がないかを見る（pending）。なかったので、<code>read_user_request</code> が書類の <span data-n="reqBytes"></span> バイトを、カーネルの側の <code>words[15]</code> に写す。書類の番地は Editor のページ表でしか意味がない。カーネルは書類を自分の手元に写してから読む。</p>
+      <figure class="code" data-code="os.gw_request"></figure>
+      <figure class="code" data-code="os.gw_read"></figure>
+    </div>
+    <div class="step" data-dur="2400" data-hl="k.user_access::i32 required = mmu.PTE_USER;||mmu.user_range_has_flags(pdbr, (i32)addr, length, required)||i32 pte = case mmu.user_mapping(pdbr, at) of {||char *frame = (char*)((pte &amp; ~(mmu.PAGE_SIZE - 1)) + offset);||while (k &lt; chunk) { kernel[done + k] = frame[k]; k++; }">
+      <p>写すのはカーネルの <code>user_access.copy</code>。まず <code>check</code> が、Editor のページ表（PDBR <span class="mono" data-x="pdbr"></span>）をソフトウェアでたどり、その範囲のページに U が立っているかを見る（<span data-n="checkN"></span> 命令）。それから <code>user_mapping</code> でもう一度表を引き、ページの物理番地を通して 1 バイトずつ写す。物理番地はカーネルの恒等写像で読めるので、ページ表を切り替えずに済む。60 バイトを写す繰り返しが <span data-n="loopN"></span> 命令、<code>copy_in</code> 全体で <b data-n="copyInN"></b> 命令。</p>
+      <figure class="code" data-code="k.user_access"></figure>
+    </div>
+    <div class="step" data-dur="1500" data-hl="os.gw_read::request_channel.decode_request_words(&amp;words[0], request);;os.gw_request::request.owner = (i32)pid;">
+      <p><code>decode_request_words</code> が 15 語を名前のある欄に分け（<span data-n="decodeN"></span> 命令）、窓口が OWNER を Editor の書いた <span class="mono" data-x="owner"></span> から pid <span data-n="pid"></span> に書き換える。OS は書類の自己申告を使わない。</p>
+    </div>
+    <div class="step" data-dur="2000" data-hl="os.gw_strings::i32 S0_CAP = 1024;||!user_memory.copy_in_view(caller, UserAddress((i32)request-&gt;s0), request-&gt;s0_len, s0, S0_CAP)||request-&gt;s0 = s0;||request-&gt;s1 = s1;;os.copy_view::dst[n] = (char)0;;os.gw_stage::request-&gt;result_out = 0;">
+      <p><code>copy_request_strings</code> が S0 の <span data-n="titleLen"></span> バイトを、Editor の窓口の枠（<span data-n="gwSlot"></span> 番）の S0 の箱 <span class="mono" data-x="s0Box"></span>（<span data-n="s0Cap"></span> バイト）へ写し、終わりに 0 を置く（<b data-n="s0CopyN"></b> 命令）。S1 は 0 バイト（<span data-n="s1CopyN"></span> 命令）。書類の S0 と S1 は、箱の番地 <span class="mono" data-x="s0Box"></span> と <span class="mono" data-x="s1Box"></span> に変わる。SET_TEXT は値を返さないので、<code>stage_request_outputs</code> は RESULT_OUT を 0 にしておく（<span data-n="stageN"></span> 命令）。値を返す要求なら、窓口の <span data-n="resultCap"></span> バイトの箱を代わりに渡し、返事のときに写し戻す。</p>
+      <figure class="code" data-code="os.gw_strings"></figure>
+      <figure class="code" data-code="os.copy_view"></figure>
+      <figure class="code" data-code="os.gw_stage"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="ring" data-title="封筒にして、輪に入れる" id="s5">
+    <h2><span class="no">5</span>封筒にして、輪に入れる</h2>
+    <div class="step" data-dur="1600" data-hl="os.words::REPLY_CHANNEL,||export const i32 REQUEST_WORD_COUNT = RequestWord::REPLY_CHANNEL;;os.submit::i32 words[24];||encode_request_words(request, reply_channel, &amp;words[0]);">
+      <p><code>request_channel.submit</code> が書類を <span data-n="msgWords"></span> 語の封筒にする（<span data-n="encodeN"></span> 命令）。0〜14 語が書類、15 語目が返事を入れる輪の番号 <b data-n="replyCh"></b>（Editor の返事の輪）、残る 8 語は 0。輪の 1 枠が 24 語なのは、同じしくみでイベント（5 語と 64 バイトの文字）も運ぶから。</p>
+      <figure class="code" data-code="os.words"></figure>
+      <figure class="code" data-code="os.submit"></figure>
+    </div>
+    <div class="step" data-dur="2000" data-hl="k.ring::export const i32 MSG_WORDS = 24;||i32 SLOTS = 32;||i32 next = g_channels[c].tail + 1;||if (next == g_channels[c].head) { return false; }||while (i &lt; MSG_WORDS) { g_ring[at + i] = words[i]; i++; }||g_channels[c].tail = next;">
+      <p><code>ipc.send</code> が封筒を要求の輪（チャネル <span data-n="reqCh"></span>）へ写す。輪は <span data-n="slots"></span> 枠で、全アプリがこの 1 本を使う。tail（次に書く枠）は <b data-n="slot"></b> 番、head（次に読む枠）も同じで、輪は空だった。<span data-n="slot"></span> 番に 24 語を 1 語ずつ写し、tail を進める（<span data-n="sendN"></span> 命令）。head と tail が重なると空と区別できないので、1 枠は空けておく。入るのは <span data-n="slotsMax"></span> 通まで。</p>
+      <figure class="code" data-code="k.ring"></figure>
+    </div>
+    <div class="step" data-dur="1600" data-hl="os.submit::scheduler.notify_armed(KernelSignal::SERVICE);;k.notify_armed::thread.notify_all(mask);;k.signals::SERVICE = 256,;;os.gw_request::gateway_slots[i].pending = true;">
+      <p><code>notify_armed(SERVICE)</code> が、SERVICE（<span data-n="service"></span>）の印を付けて待つスレッドに知らせを届ける。6 席を順に見て、印を付けていたのはコンポジタ（席 0）だけ（<span data-n="notifyN"></span> 命令）。窓口は pending を立て、REQUEST は 1（受け付けた）を返す。REQUEST の syscall は入口から iret まで <b data-n="reqN"></b> 命令。</p>
+      <figure class="code" data-code="k.notify_armed"></figure>
+      <figure class="code" data-code="k.signals"></figure>
+    </div>
+    <div class="step" data-dur="1600" data-hl="os.gw_reply::if (!ipc.recv(gateway_slots[i].reply_ch, &amp;r[0])) {||scheduler.arm_notification(TransportSignal::REPLY);;sdk.transport::while (service_value(OsService::REPLY, (i32)(&amp;r[0])) == 0) {||wait_for(TransportSignal::REPLY);;k.wait::thread.block_notification(current, mask);||return reschedule(sp);">
+      <p>SDK はすぐ REPLY を呼ぶ。Editor の返事の輪（チャネル <span data-n="replyCh"></span>）は空なので、窓口は REPLY（<span data-n="replyBit"></span>）の印を付けて 0 を返す（<span data-n="reply0N"></span> 命令）。<code>wait_for</code> が WAIT_NOTIFICATION を呼ぶと、印はまだ来ていないので Editor は Blocked になり、スケジューラが <b data-n="sleepAt"></b> 命令目に CPU をコンポジタへ渡す。先に印を付けてから見るので、見たあとで来た返事も取りこぼさない。</p>
+      <figure class="code" data-code="os.gw_reply"></figure>
+      <figure class="code" data-code="c.signals"></figure>
+      <figure class="code" data-code="k.wait"></figure>
+    </div>
+    <div class="step">
+      <p>輪が満杯なら、<code>ipc.send</code> は false を返し、窓口は REQUEST_SPACE の印を付けて 0（もう一度）を返す。返事を取っていない要求があるとき（pending）も同じ。SDK の <code>request</code> は REQUEST_SPACE を待って送り直す。この記録では一度も起きていない。書類や文字の番地が Editor のものでなければ何も入れず、カーネルは BadAddress（<span data-n="badAddress"></span>）を返す。ただし SDK の <code>service_value</code> は失敗をすべて 0 にするので、<code>request</code> はこれも満杯と同じに扱い、待って送り直す。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="loop" data-title="サーバの 1 周" id="s6">
+    <h2><span class="no">6</span>サーバの 1 周</h2>
+    <div class="step" data-dur="2200" data-hl="os.wake_bits::i32 WAKE_BITS = KernelSignal::INPUT | KernelSignal::PROCESS_ENDED | KernelSignal::SERVICE;;os.pass::while (1) {||scheduler.arm_notification(WAKE_BITS);||bool served = g_request_pump();||i32 woke = scheduler.await_notification(WAKE_BITS, deadline);;os.boot_wire::compositor.set_request_pump(request_channel.serve);">
+      <p>UI サーバは、カーネルのスレッド（席 0）で回るコンポジタの 1 本のループだ。1 周ごとに WAKE_BITS（INPUT・PROCESS_ENDED・SERVICE、<span data-n="wakeMask"></span>）の印を付け、入力、タイマー、要求、イベントの順に片付けて、描き、印が来るまで眠る。要求を運ぶ <code>g_request_pump</code> は、起動のときに <code>request_channel.serve</code> が登録される。</p>
+      <figure class="code" data-code="os.wake_bits"></figure>
+      <figure class="code" data-code="os.pass"></figure>
+      <figure class="code" data-code="os.boot_wire"></figure>
+    </div>
+    <div class="step" data-dur="2400">
+      <p>Editor が眠ったとき、コンポジタは描く途中だった。x の文字を描く 1 周の途中で、<span data-n="tick0At"></span> 命令目のタイマーに止められていたからだ（4・5 章）。続きを描いて <b data-n="frame0At"></b> 命令目にフレーム 0（x だけ）を出し、<code>await_notification</code> は SERVICE の印がもう届いていたのですぐ戻る。次の 1 周で <code>serve</code> に入ったのは、CPU を受け取ってから <span data-n="toServe"></span> 命令あと。要求は輪の中で <b data-n="inRing"></b> 命令待った。</p>
+    </div>
+    <div class="step" data-dur="1800" data-hl="os.serve::while (ipc.recv(g_requests, &amp;w[0])) {||scheduler.notify_armed(TransportSignal::REQUEST_SPACE);||decode_request_words(&amp;w[0], &amp;m);||r[0] = RequestStatus::INVALID_DOMAIN;||if (m.domain == RequestDomain::UI) { r[0] = ui_protocol.handle(&amp;m); };;k.recv::if (g_channels[c].head == g_channels[c].tail) { return false; }||while (i &lt; MSG_WORDS) { out[i] = g_ring[at + i]; i++; }||g_channels[c].head = next;">
+      <p><code>serve</code> は輪から一番古い封筒を自分のスタックの <code>w[24]</code> へ写し（<code>ipc.recv</code>、<span data-n="recvN"></span> 命令）、1 枠空いたことを REQUEST_SPACE で知らせ、書類の形に戻す。返事 <code>r[24]</code> を 0 で埋めて r[0] を INVALID_DOMAIN にしておき、DOMAIN が UI なので <code>ui_protocol.handle</code> を呼ぶ。</p>
+      <figure class="code" data-code="os.serve"></figure>
+      <figure class="code" data-code="k.recv"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="dom" data-title="DOM の題を書き換える" id="s7">
+    <h2><span class="no">7</span>DOM の題を書き換える</h2>
+    <div class="step" data-dur="1600" data-hl="os.handle::dom.set_current_owner(Some(Pid(m-&gt;owner)));||if (names_a_node(op) &amp;&amp; !dom.owns(Pid(m-&gt;owner), id)) {||return RequestStatus::OK;;os.owns::Some(pid) -&gt; pid == owner">
+      <p><code>handle</code> は DOM の今の持ち主を pid <span data-n="pid"></span> にしてから <code>run_request</code> を呼ぶ。SET_TEXT はノードを名指しするので、まず <code>dom.owns</code> で、窓 <span data-n="win"></span> の持ち主が頼んだプロセスかを確かめる（<span data-n="ownsN"></span> 命令）。持ち主でなければ何もせず OK を返す。アプリから見ると、ほかのアプリのノードは無いのと同じだ。</p>
+      <figure class="code" data-code="os.handle"></figure>
+      <figure class="code" data-code="os.owns"></figure>
+    </div>
+    <div class="step" data-dur="2000" data-hl="os.handle::if (op == UiOp::SET_TEXT)       { set_text(id, m-&gt;s0); return RequestStatus::OK; }||void set_text(NodeId id, char *s) { dom.set_text(id, str.from_c(s)); };;os.dom_set_text::old.free();||case blob.blob_from(text) of {||damage_row(&amp;n);   // old string's extent||n.text = replaced_text(n.text, text);||if (n.kind == NodeKind::WINDOW) { damage_taskbar(); }||damage_row(&amp;n);   // new string may be longer||touch();">
+      <p><code>set_text</code> は箱の文字を <code>str.from_c</code> で読む（0 まで数えて <span data-n="titleLen"></span> バイト、<span data-n="fromCN"></span> 命令）。<code>dom.set_text</code> は、まずノードの広さを描き直す範囲（damage）に足す。窓のノードの広さは、窓の箱（<span data-x="winBox"></span> 画素）と影の全体だ。<code>replaced_text</code> が古い文字を捨てて新しい <span data-n="titleLen"></span> バイトをカーネルのヒープへ写す（<span data-n="replacedN"></span> 命令）。窓の題はタスクバーにも出るのでそこも足し、もう一度ノードの広さを足して、DOM の版（revision）を進める。<code>set_text</code> 全体で <b data-n="setTextN"></b> 命令。</p>
+      <figure class="code" data-code="os.dom_set_text"></figure>
+    </div>
+    <div class="step" data-hl="os.pass::if (served) { g_paint_deferred++; } else { g_paint_deferred = 0; }||if (!served || g_paint_deferred &gt; 8) {">
+      <p>DOM の題を変え終えたのは <b data-n="domAt"></b> 命令目。けれども画面はまだ変わらない。要求に答えた 1 周は、続けて要求が来ることが多いので描かずに次へ回す（<code>g_paint_deferred</code>）。返事の処理は 8 節、画面に出るところは 8 節の終わりで見る。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="reply" data-title="返事が戻る" id="s8">
+    <h2><span class="no">8</span>返事が戻る</h2>
+    <div class="step" data-dur="1800" data-hl="os.serve::if (!ipc.send(reply_channel, &amp;r[0])) {||scheduler.notify_pid(Pid(m.owner), TransportSignal::REPLY);;k.notify_pid::if (owner == pid) { thread.notify(i, mask); };;k.notify::t.state = ThreadState::Runnable;||irq_frame.set_syscall_return(t.saved_kernel_sp, SyscallStatus::Ok, reason);">
+      <p><code>handle</code> が返した 0（OK）を r[0] に入れ、<code>serve</code> は返事の封筒を、封筒の 15 語目にあった Editor の返事の輪（チャネル <span data-n="replyCh"></span>）の <span data-n="replySlot"></span> 番へ送る（<span data-n="replySendN"></span> 命令）。1 プロセスが同時に出せる要求は 1 通なので、返事の輪はいつも空いている。<code>notify_pid</code> が Editor のスレッドに REPLY を届け、Blocked から Runnable に戻し、枠の r1・r2 に WAIT の答え（Ok と <span data-n="replyBit"></span>）を書く（くわしくは 4・5 章）。<b data-n="runnableAt"></b> 命令目。</p>
+      <figure class="code" data-code="k.notify_pid"></figure>
+      <figure class="code" data-code="k.notify"></figure>
+    </div>
+    <div class="step" data-dur="2000">
+      <p>それでも CPU はコンポジタのままだ。コンポジタは 1 周の残り（使わなくなった文字を捨てる <code>blob.collect</code> など）を終えて、WFI（割り込みまで止まる命令）で眠る。<span data-n="tickAt"></span> 命令目のタイマーでスケジューラが Editor を選び、<b data-n="switchAt"></b> 命令目に Editor が CPU を受け取った。Runnable になってから <b data-n="waitGap"></b> 命令あと。WFI で止まっている時間は命令が進まないので、この数には入らない。</p>
+    </div>
+    <div class="step" data-dur="2000" data-hl="os.gw_reply::scheduler.disarm_notification(TransportSignal::REPLY);||gateway_slots[i].pending = false;||scheduler.notify_pid(pid, TransportSignal::REQUEST_SPACE);||user_memory.copy_out(pid, user_out, (char*)(&amp;r[0]), 4);;sdk.transport::return r[0];">
+      <p>起きた Editor は WAIT から戻り、もう一度 REPLY を呼ぶ。今度は返事の輪に封筒がある。窓口はそれを <code>r[24]</code> へ写し（<span data-n="recvN2"></span> 命令）、pending を下ろし、Editor のほかのスレッドが送れるように REQUEST_SPACE を知らせる。そして答えの 1 語だけを、Editor のメモリの <code>r[0]</code> へ写す（<code>copy_out</code>、4 バイトで <span data-n="copyOutN"></span> 命令）。REPLY は入口から iret まで <span data-n="reply1N"></span> 命令。<code>request</code> は 0（OK）を返し、Window_title は <span data-n="wtEnd"></span> 命令目に終わった。呼んでから <b data-n="wtN"></b> 命令。</p>
+    </div>
+    <div class="step" data-dur="1800">
+      <p>画面に * が出たのは、<b data-n="frame1At"></b> 命令目のフレーム 1。DOM が変わってから <span data-n="domToFrame"></span> 命令あとだ。そのあいだに Editor は、行と桁の表示（「<span data-x="position"></span>」）も同じ道を通る SET_TEXT で頼み、コンポジタは 2 つの変化をまとめて描いた。描く仕事は 9 章で読む。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="cost" data-title="1 通の値段" id="s9">
+    <h2><span class="no">9</span>1 通の値段</h2>
+    <div class="step" data-dur="2400">
+      <p>Window_title を呼んでから答えを受け取るまでの <span data-n="wtN"></span> 命令を、何に使ったかで分けた。一番大きいのは、要求が輪で待つあいだ、コンポジタが描きかけの 1 周を終えて <code>serve</code> に入るまでの <b data-n="otherN"></b> 命令（<span data-n="otherPct"></span>）。サーバは 1 本のスレッドなので、要求は今の 1 周が終わるまで待つ。題を変える仕事そのもの（<code>set_text</code>）は <b data-n="setTextN"></b> 命令（<span data-n="setTextPct"></span>）。Editor 自身のコードは <span data-n="edUserN"></span> 命令（<span data-n="edUserPct"></span>）で、残りはカーネルとコンポジタが使った。</p>
+    </div>
+    <div class="step" data-dur="2400">
+      <p>要求の言葉は、Editor の書類から、カーネルの <code>words[15]</code>、窓口の Request、24 語の封筒、輪の枠、サーバの <code>w[24]</code>、サーバの Request へと 6 回写された。題の <span data-n="titleLen"></span> バイトは窓口の箱へ、答えは返事の輪を通って Editor へ。写すだけで <b data-n="copyAllN"></b> 命令。Editor のページを確かめてから 1 バイトずつ写す <code>copy_in</code> と <code>copy_out</code> が、その半分を超える（<span data-n="userCopyN"></span> 命令）。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="cost" data-title="なぜこう作ったか" id="s10">
+    <h2><span class="no">10</span>なぜこう作ったか</h2>
+    <div class="step">
+      <p><b>番地を渡さず、写す。</b>アプリの番地はそのアプリのページ表でしか意味がなく、カーネルの番地を書いて渡すこともできる。だから窓口はすべての範囲をアプリのページ表で確かめてから、自分の箱へ写す。写したあとでアプリが文字を書き換えても、サーバが見るものは変わらない。サーバはアプリの番地を一度も見ない。</p>
+      <p><b>サーバは 1 本のスレッドで、要求は届いた順に 1 つずつ。</b>どのアプリの要求も、コンポジタのループの中で <code>serve</code> が順に運ぶ。DOM を変える順番がはっきりし、アプリの関数がサーバの中で走ることはない。カーネルは OS_CALL を 1 つの関数に渡すだけで、MyOS の中身を知らない。</p>
+      <p><b>弱いところ。</b>1 往復ごとに、写しと 2 回のスレッドの切り替えと、次のタイマーまでの待ちがある。今回、要求は輪の中で <span data-n="inRing"></span> 命令待ち、返事が届いてから Editor が CPU を受け取るまで <span data-n="waitGap"></span> 命令かかった。SET_TEXT は値を返さないのに、Editor は返事が来るまで眠る。</p>
+      <h3>ほかの OS と比べると</h3>
+      <div class="cmp-wrap"><table class="cmp">
+        <thead><tr><th></th><th>MyComputer</th><th>xv6（RISC-V）</th><th>Linux</th><th>マイクロカーネル</th></tr></thead>
+        <tbody>
+          <tr><td>やりとりの道具</td><td>カーネルの輪（<code>ipc.send</code>・<code>recv</code>）と、OS_CALL の窓口</td><td>パイプだけ（<code>pipe</code> を <code>write</code> と <code>read</code>）</td><td>パイプ、Unix ドメインソケット、共有メモリと futex。その上に D-Bus。Android は Binder</td><td>L4・seL4：送って返事を待つ同期の call と reply。Mach：ポートへのメッセージ</td></tr>
+          <tr><td>写す回数</td><td>書類と文字をカーネルへ、封筒を輪へ入れて出す。返事も輪を通る</td><td>write でカーネルのバッファへ、read で受け手へ。<code>pipewrite</code> は 1 バイトごとに <code>copyin</code> を呼び、そのたびにページ表をたどる</td><td>パイプとソケットは送るときと受けるときの 2 回。共有メモリは 0 回。Binder は受け手に写像した場所へ 1 回</td><td>L4・seL4 は短い言葉をレジスタのまま渡す。Mach は大きなものをコピーオンライトのページで渡す</td></tr>
+          <tr><td>受け手が動くまで</td><td>notify で Runnable にするだけ。今の 1 周が終わり、次のタイマーで替わる</td><td><code>wakeup</code> で RUNNABLE にし、スケジューラが選ぶまで待つ</td><td>起こしたスレッドを優先すべきなら、タイマーを待たずに切り替えることもある</td><td>L4・seL4 の call は受け手へ直接切り替える（seL4 の fastpath）</td></tr>
+          <tr><td>窓の題を変える</td><td>SET_TEXT を送り、返事（OK）を待つ</td><td>（窓が無い）</td><td>X11 は ChangeProperty、Wayland は <code>xdg_toplevel.set_title</code> を送るだけで、返事は無い</td><td>—</td></tr>
+        </tbody>
+      </table></div>
+      <p>MyComputer の作りは、表示サーバへソケットで頼む Linux のデスクトップに近い。違うのは、サーバがカーネルの中のスレッドで、輪がカーネルの配列だということ。</p>
+    </div>
+  </section>
+
+  <section class="sec" id="s11">
+    <h2><span class="no">11</span>やってみる</h2>
+    <div class="task">
+      <h3>1. 自分で記録を取って、この 1 通を見つける</h3>
+      <p>この章の命令の数は、エミュレータが呼び出しを 1 つずつ書き出した記録から取った。同じ場面の記録を自分で取れる（<code>make build</code> のあとで、30 秒ほど）。</p>
+      <pre class="sh">python3 tools/MyProfiler/myprofiler.py trace --out /tmp/req-trace.json</pre>
+      <p>出力は、呼ばれた関数の列。行頭の <code>t3</code> は Editor、<code>t0</code> はコンポジタのスレッドの席。<code>Editor.edited</code> から始まる 1 通を探そう。手元で取った例：</p>
+      <pre class="out">  t3   editor   Editor.edited
+  t3   editor   elements.Window_title
+  t3   editor   elements.send_text
+  t3   editor   runtime.send
+  t3   editor   app_transport.request
+  t3   editor   myos_service.call
+  t3   editor   os_call
+  t3   irq      IRQ syscall OS_CALL REQUEST
+  t3   kernel   irq_dispatch.dispatch
+  t3   kernel   syscall.dispatch
+  t3   kernel   os_call_router.handle
+  t3   kernel   request_gateway.request
+  t3   kernel   request_gateway.read_user_request
+  t3   kernel   request_gateway.copy_request_strings
+  t3   kernel   request_gateway.stage_request_outputs
+  t3   kernel   request_channel.submit
+  t3   kernel   ipc.send
+  t3   kernel   scheduler.notify_armed</pre>
+      <p>少し下に、コンポジタが運ぶ所と、Editor が返事を受け取る所がある。</p>
+      <pre class="out">  t0   kernel   request_channel.serve
+  t0   kernel   ipc.recv
+  t0   kernel   scheduler.notify_armed
+  t0   kernel   ui_protocol.handle
+  t0   kernel   ui_protocol.run_request
+  t0   kernel   ui_protocol.set_text
+  t0   kernel   ipc.send
+  t0   kernel   scheduler.notify_pid
+  t0   kernel   ipc.recv
+  t0   kernel   scheduler.await_notification
+  t0   kernel   scheduler.charge_elapsed
+  t0   kernel   scheduler.charge
+  t0   irq      IRQ timer
+  t0   kernel   irq_dispatch.dispatch
+  t0   kernel   scheduler.tick
+  t0   kernel   scheduler.reschedule
+  t0   kernel   scheduler.charge_elapsed
+  t0   kernel   scheduler.charge
+  t3   editor   myos_service.call
+  t3   editor   os_call
+  t3   irq      IRQ syscall OS_CALL REPLY
+  t3   kernel   irq_dispatch.dispatch
+  t3   kernel   syscall.dispatch
+  t3   kernel   os_call_router.handle
+  t3   kernel   request_gateway.reply
+  t3   kernel   ipc.recv
+  t3   kernel   scheduler.notify_pid</pre>
+      <p><code>serve</code> の中で <code>ipc.recv</code> が 2 回あるのはなぜか、行頭が <code>t0</code> から <code>t3</code> に替わるのはどこか、6・8 節と照らし合わせよう。さらに下には、行と桁の表示を変える 2 通目（<code>Editor.moved</code> から）がある。</p>
+    </div>
+    <div class="task">
+      <h3>2. 輪に残った封筒を読む</h3>
+      <p><code>ipc.recv</code> は枠から封筒を写し出すだけで、枠を消さない。だから x を打ったあとで機械を止めれば、輪の枠に Editor の封筒がそのまま残っている。この章の記録係で読める（20 秒ほど）。</p>
+      <pre class="sh">python3 docs/atlas/pages/learn-requests/record.py --ring</pre>
+      <pre class="out" id="out-ring"></pre>
+      <p>2 番が 5 節で入れた題の封筒。1 番はその前に題を「<span data-x="before"></span>」（<span data-n="titleLenBefore"></span> バイト）にした 1 通、3 番はこのあと行と桁の表示を変えた 1 通だ。窓口の S0 の箱は Editor のすべての要求で同じなので、今は最後の 1 通の文字が入っている。1 プロセスに 1 通ずつしか出させない（pending）のは、このためでもある。</p>
+    </div>
+    <div class="task">
+      <h3>3. 送り手を変える、番地を変える</h3>
+      <p><code>ask.py</code> は、Editor の <code>send_text</code> と同じ書類を自分で書いて OS_CALL で送る小さなプログラム（下の <code>main</code>）を作り、ディスクの写しの /bin に入れて起動し、Terminal で <code>ask</code> と打つ。共有のビルドやディスクは書き換えない（<code>make build</code> のあとで、10 秒ほど）。</p>
+      <pre class="sh" id="ask-src"></pre>
+      <p>まず、送り手だけを変える。Editor ではなく、別のプロセスの ask が、Editor の窓 <span data-n="win"></span> の題を "hello" にしてと頼む。</p>
+      <pre class="sh" id="ask-cmd1"></pre>
+      <pre class="out" id="out-ask1"></pre>
+      <p>REQUEST は 1（受け付けた）。最初の REPLY は 0（まだ）で、待ってから 2 回目で 1、答えは 0（OK）。それでも題は変わらない。<code>run_request</code> が持ち主を確かめ、ask のものではないノードには何もせずに OK を返したからだ（7 節）。</p>
+      <p>次に、S0 だけを ask が持っていない番地にする。</p>
+      <pre class="sh" id="ask-cmd2"></pre>
+      <pre class="out" id="out-ask2"></pre>
+      <p>今度は REQUEST が status <span data-n="badAddress"></span>（BadAddress）を返し、r2 は拒まれた番地 <span data-x="badAt"></span>（<span class="mono" data-x="badHex"></span>）。窓口は何も輪に入れていないので、返事も無い。SDK の <code>request</code> なら、失敗を 0 にするので満杯と同じに扱い、REQUEST_SPACE を待って同じ書類を送り直すところだ（5 節）。</p>
+    </div>
+  </section>
+
+  <section class="sec" id="s12">
+    <h2><span class="no">12</span>確かめる</h2>
+    <details><summary>1. Editor の書類の S0 には何が入っていたか。窓口はなぜそれをそのまま使わないのか。</summary>
+      <div class="ans">Editor の状態の中の題の番地 <span class="mono" data-x="titleAt"></span>。この番地は Editor のページ表でしか意味がなく、ほかの番地（カーネルの番地も）を書くこともできる。窓口は範囲を Editor のページ表で確かめてから、自分の箱へ写す（4 節）。</div></details>
+    <details><summary>2. 封筒が 15 語ではなく 24 語なのはなぜか。15 語の書類のあとには何が入るか。</summary>
+      <div class="ans">同じ輪のしくみでイベント（5 語と 64 バイトの文字）も運ぶので、1 枠が 24 語ある。書類のすぐあと（0 から数えて 15 語目）に返事の輪の番号、残りの 8 語は 0（5 節）。</div></details>
+    <details><summary>3. 要求の輪に入るのは最大何通か。満杯のとき Editor はどうなるか。</summary>
+      <div class="ans"><span data-n="slotsMax"></span> 通（1 枠は空けておく）。REQUEST が 0 を返し、SDK は REQUEST_SPACE の知らせを待って送り直す。<code>serve</code> は封筒を 1 つ取るたびに REQUEST_SPACE を知らせる（5・6 節）。</div></details>
+    <details><summary>4. ほかのアプリの窓に SET_TEXT を送ると、何が返り、何が起きるか。</summary>
+      <div class="ans">OK（0）が返り、何も変わらない。<code>run_request</code> は <code>dom.owns</code> で持ち主を確かめ、違えば無いノードと同じに扱う（7 節、やってみる 3）。</div></details>
+    <details><summary>5. Editor が Runnable になってから CPU を受け取るまで、なぜ待つのか。</summary>
+      <div class="ans"><code>notify</code> は状態を変えるだけで、CPU を渡さない。コンポジタが 1 周を終えて WFI で眠り、次のタイマーで <code>reschedule</code> が Editor を選ぶまで替わらない（8 節、くわしくは 4・5 章）。</div></details>
+    <div class="next">
+      <a href="whole.html#at=MyOS/受付&amp;film=0"><span>映画で見る</span>全体の地図の受付「要求 1 通」</a>
+      <a href="learn-syscalls.html"><span>前の章</span>7　アプリはどう OS に頼むか</a>
+      <a href="learn-screen.html"><span>次の章</span>9　画面：DOM から画素まで</a>
+    </div>
+  </section>
+</article>
+
+<!-- include: _course/fig.html -->
+</main>
+
+<footer>
+  <h2>記録と、このページの作り方</h2>
+  <ul id="sources"></ul>
+</footer>
+
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>
