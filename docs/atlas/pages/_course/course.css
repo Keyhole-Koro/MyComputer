@@ -1,0 +1,147 @@
+/* 「MyComputer で学ぶ コンピュータのしくみ」: what every chapter shares. A chapter's page.html takes this in with
+   `/* include: _course/course.css *\/` at the top of its <style> and adds the classes of its own figures after it.
+   The look is cool and light: a white page, a pale blue figure sheet, parts in blue, sky, teal, lilac and cyan. */
+:root {
+  color-scheme: light;
+  --bg: #ffffff; --surface: #ffffff; --surface-2: #f4f8fb;
+  --text: #1c2b39; --text-2: #55677a; --text-3: #94a3b4;
+  --border: #e3eaf1; --border-strong: #cbd7e3;
+  --accent: #0a7fd1; --accent-text: #ffffff; --accent-soft: #e9f5fe;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono", monospace;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5rem; --text-2xl: 2rem;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px; --space-8: 64px;
+  --radius: 14px; --radius-sm: 8px;
+  /* the figure: a pale, airy sheet; colours from the cool side only (coral is for "no" and for what breaks) */
+  --fig-bg: #f3f8fc; --fig-card: #ffffff; --fig-line: #d6e2ee; --fig-ink: #1c2b39; --fig-dim: #6b7d90; --fig-soft: #e8f0f7;
+  --c-blue: #0a7fd1; --c-sky: #7cc6f4; --c-teal: #14a89a; --c-mint: #5fd6c4; --c-indigo: #7b83eb; --c-lilac: #c3c7f7; --c-cyan: #22b8d6; --c-coral: #f0857a;
+  --on-fill: #0e2a3f;
+  --hl: #e8f5fe; --hl-edge: #3ba7ee; --step: #f2f9fe;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0b1320; --surface: #0f1a2a; --surface-2: #132235;
+    --text: #e4edf6; --text-2: #9db0c5; --text-3: #6c8099;
+    --border: #1e2f45; --border-strong: #2b4260;
+    --accent: #52b6f5; --accent-text: #06121f; --accent-soft: #0f2a44;
+    --fig-bg: #0e1a2b; --fig-card: #12233a; --fig-line: #24405f; --fig-ink: #e4edf6; --fig-dim: #8aa0b8; --fig-soft: #163049;
+    --c-blue: #52b6f5; --c-sky: #3d8fc4; --c-teal: #2fc6b4; --c-mint: #2a9e90; --c-indigo: #9aa1f5; --c-lilac: #3e4585; --c-cyan: #36c6e3; --c-coral: #f39b91;
+    --on-fill: #eaf4fc;
+    --hl: #0f2d48; --hl-edge: #52b6f5; --step: #10233a;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 64px; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 var(--text-md)/1.85 var(--font-sans); }
+a { color: var(--accent); }
+code, .mono { font-family: var(--font-mono); }
+p code, li code, td code, dd code { font-size: 0.88em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+h1 { font-size: var(--text-2xl); line-height: 1.3; margin: 0 0 var(--space-3); letter-spacing: -0.01em; }
+h2 { font-size: var(--text-xl); line-height: 1.4; margin: 0 0 var(--space-3); }
+h3 { font-size: var(--text-lg); line-height: 1.45; margin: var(--space-5) 0 var(--space-2); }
+p { margin: 0 0 1em; }
+button { font: inherit; font-size: var(--text-sm); font-weight: 600; padding: var(--space-1) var(--space-3); border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; }
+button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- the course's bar: where this chapter is among the others (body data-ch names the chapter) ---- */
+.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: var(--space-3); min-height: 48px; padding: 4px var(--space-4); background: var(--surface); border-bottom: 1px solid var(--border); }
+.top .course { font-weight: 700; font-size: var(--text-sm); white-space: nowrap; color: var(--text); text-decoration: none; }
+.top ol { display: flex; gap: 2px; list-style: none; margin: 0; padding: 0; overflow-x: auto; scrollbar-width: none; flex: 1 1 auto; min-width: 0; }
+.top li { flex: none; font-size: var(--text-xs); border-radius: 999px; color: var(--text-3); white-space: nowrap; }
+.top li > a, .top li > span { display: block; padding: 2px var(--space-2); border-radius: 999px; color: inherit; text-decoration: none; }
+.top li > a { color: var(--text-2); }
+.top li > a:hover { background: var(--surface-2); }
+.top li b { font-weight: 700; margin-right: 2px; }
+body[data-ch="1"] .top li[data-ch="1"], body[data-ch="2"] .top li[data-ch="2"], body[data-ch="3"] .top li[data-ch="3"],
+body[data-ch="4・5"] .top li[data-ch="4・5"], body[data-ch="6"] .top li[data-ch="6"], body[data-ch="7"] .top li[data-ch="7"],
+body[data-ch="8"] .top li[data-ch="8"], body[data-ch="9"] .top li[data-ch="9"], body[data-ch="10"] .top li[data-ch="10"],
+body[data-ch="11"] .top li[data-ch="11"], body[data-ch="12"] .top li[data-ch="12"] { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+body[data-ch] .top li[data-ch] > a[aria-current] { color: var(--accent); }
+.top .map { font-size: var(--text-sm); white-space: nowrap; }
+
+/* ---- the chapter: text on the left, the figure staying on the right ---- */
+.chapter { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: var(--space-6); max-width: 1500px; margin: 0 auto; padding: var(--space-6) var(--space-5) var(--space-8); }
+.text { min-width: 0; max-width: 46em; justify-self: end; width: 100%; }
+.fig { position: sticky; top: 64px; height: calc(100svh - 80px); display: flex; flex-direction: column; background: var(--fig-bg); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; color: var(--fig-ink); }
+.fig-head { display: flex; align-items: baseline; gap: var(--space-3); padding: var(--space-3) var(--space-4) 0; }
+.fig-title { font-weight: 700; font-size: var(--text-sm); }
+.fig-step { font-size: var(--text-xs); color: var(--fig-dim); margin-left: auto; font-variant-numeric: tabular-nums; }
+.fig svg { flex: 1 1 auto; width: 100%; min-height: 0; display: block; }
+.fig-bar { display: flex; gap: var(--space-2); padding: var(--space-2) var(--space-4) var(--space-3); align-items: center; }
+.fig-bar button { background: var(--fig-card); color: var(--fig-ink); border-color: var(--fig-line); }
+.fig-bar button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.fig-bar .say { font-size: var(--text-xs); color: var(--fig-dim); margin-left: auto; }
+
+.kicker { font-size: var(--text-sm); color: var(--text-2); margin-bottom: var(--space-1); }
+.lead { font-size: var(--text-lg); line-height: 1.7; color: var(--text-2); }
+.points { display: grid; gap: var(--space-2); margin: var(--space-5) 0; padding: 0; list-style: none; counter-reset: pt; }
+.points li { background: var(--surface-2); border: 1px solid transparent; border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4) var(--space-3) 3em; position: relative; line-height: 1.7; }
+.points li::before { counter-increment: pt; content: counter(pt); position: absolute; left: var(--space-4); top: var(--space-3); width: 1.5em; height: 1.5em; border-radius: 50%; background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: var(--text-sm); display: grid; place-items: center; }
+.prereq { font-size: var(--text-sm); color: var(--text-2); border-left: 3px solid var(--border-strong); padding-left: var(--space-3); }
+
+.sec { margin-top: calc(var(--space-8) + var(--space-4)); }
+.sec > h2 .no { color: var(--accent); margin-right: var(--space-2); }
+.step { padding: var(--space-3) var(--space-4); margin: 0 calc(-1 * var(--space-4)) var(--space-3); border-radius: var(--radius-sm); border-left: 3px solid transparent; transition: background 0.25s, border-color 0.25s; }
+.step.on { background: var(--step); border-left-color: var(--accent); }
+.step > p:last-child { margin-bottom: 0; }
+
+/* ---- code, as it is at the pinned commit ---- */
+.code { margin: var(--space-3) 0 var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; }
+.code-head { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); align-items: baseline; padding: 6px var(--space-3); border-bottom: 1px solid var(--border); font-size: var(--text-xs); color: var(--text-2); background: var(--surface-2); }
+.code-head .path { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.code-head a { margin-left: auto; white-space: nowrap; }
+.code pre { margin: 0; padding: var(--space-2) 0; overflow-x: auto; font: 500 12.5px/1.6 var(--font-mono); }
+.code .ln { display: block; padding: 0 var(--space-3) 0 0; white-space: pre; border-left: 3px solid transparent; }
+.code .ln .no { display: inline-block; width: 3.6em; padding-right: 1em; text-align: right; color: var(--text-3); user-select: none; }
+.code .ln.hl { background: var(--hl); border-left-color: var(--hl-edge); }
+.code .gap { display: block; color: var(--text-3); padding-left: 3.9em; }
+.code figcaption { font-size: var(--text-xs); color: var(--text-2); padding: 4px var(--space-3) 6px; border-top: 1px solid var(--border); }
+
+table.cmp { width: 100%; border-collapse: collapse; font-size: var(--text-sm); margin: var(--space-3) 0; }
+table.cmp th, table.cmp td { text-align: left; vertical-align: top; padding: var(--space-2); border-bottom: 1px solid var(--border); line-height: 1.6; }
+table.cmp th { color: var(--text-2); font-weight: 600; }
+table.cmp td:first-child { color: var(--text-2); white-space: nowrap; }
+.cmp-wrap { overflow-x: auto; }
+pre.sh { background: var(--surface-2); border-radius: var(--radius-sm); padding: var(--space-3); overflow-x: auto; font: 500 13px/1.6 var(--font-mono); }
+pre.out { background: var(--fig-bg); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); overflow-x: auto; font: 500 12.5px/1.55 var(--font-mono); }
+.task { background: var(--surface-2); border: 0; border-radius: var(--radius); padding: var(--space-4) var(--space-5); margin: var(--space-5) 0; }
+.task h3 { margin-top: 0; }
+details { border-top: 1px solid var(--border); padding: var(--space-3) 0; }
+details summary { cursor: pointer; font-weight: 600; }
+details .ans { margin-top: var(--space-2); color: var(--text-2); }
+.next { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-6); }
+.next a { display: block; flex: 1 1 220px; padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); text-decoration: none; }
+.next a span { display: block; font-size: var(--text-xs); color: var(--text-2); }
+.next a[aria-disabled] { pointer-events: none; opacity: 0.55; }
+footer { max-width: 1500px; margin: 0 auto; padding: 0 var(--space-5) var(--space-8); font-size: var(--text-sm); color: var(--text-2); }
+footer ul { padding-left: 1.2em; }
+
+/* ---- the figure's common parts; each chapter adds the classes of its own pictures ---- */
+#fig-view text { font-family: var(--font-sans); fill: var(--fig-ink); }
+#fig-view .h { font-weight: 650; }
+#fig-view .dim { fill: var(--fig-dim); }
+#fig-view .mono { font-family: var(--font-mono); }
+#fig-view .big { font-weight: 700; }
+#fig-view .callout { font-weight: 700; fill: var(--c-blue); }
+#fig-view .card { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .card.on { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .soft { fill: var(--fig-soft); }
+#fig-view .ring { fill: none; stroke: var(--c-blue); stroke-width: 2.5; }
+#fig-view .axis { stroke: var(--fig-line); }
+#fig-view .arrow { stroke: var(--c-blue); stroke-width: 2.2; fill: none; } #fig-view .arrow.head { fill: var(--c-blue); stroke: none; }
+#fig-view .arrow.dim { stroke: var(--fig-dim); } #fig-view .arrow.dim.head { fill: var(--fig-dim); stroke: none; }
+#fig-view .f-blue { fill: var(--c-blue); } #fig-view .f-sky { fill: var(--c-sky); } #fig-view .f-teal { fill: var(--c-teal); } #fig-view .f-mint { fill: var(--c-mint); }
+#fig-view .f-indigo { fill: var(--c-indigo); } #fig-view .f-lilac { fill: var(--c-lilac); } #fig-view .f-cyan { fill: var(--c-cyan); } #fig-view .f-coral { fill: var(--c-coral); }
+#fig-view .s-blue { stroke: var(--c-blue); } #fig-view .s-teal { stroke: var(--c-teal); } #fig-view .s-indigo { stroke: var(--c-indigo); } #fig-view .s-cyan { stroke: var(--c-cyan); } #fig-view .s-coral { stroke: var(--c-coral); }
+#fig-view .on-fill { fill: var(--on-fill); font-weight: 650; }
+
+@media (max-width: 980px) {
+  .chapter { grid-template-columns: minmax(0, 1fr); padding: 0 var(--space-4) var(--space-8); gap: 0; }
+  .fig { grid-row: 1; top: 48px; height: 46svh; margin: 0 calc(-1 * var(--space-4)); border-radius: 0; border-width: 0 0 1px; z-index: 3; }
+  .text { justify-self: stretch; padding-top: var(--space-5); }
+  .top .course { display: none; }
+  html { scroll-padding-top: calc(48px + 46svh); }
+}
+.top li > a[aria-disabled] { color: var(--text-3); cursor: default; }
+.top li > a[aria-disabled]:hover { background: none; }

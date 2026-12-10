@@ -1,22 +1,7 @@
 // 第 4・5 章「割り込みとスレッド」. The text and its code scroll on the left; the figure on the right stays and shows the
 // step being read. Every figure is drawn from the recorded run (data/chapter.json): one timer interrupt, the one that
 // gave the CPU from the compositor to the Editor, followed from the CPU's side to the kernel's.
-const D = JSON.parse(document.getElementById('page-data').textContent);
-const C = D.data['chapter.json'];
-const SVGNS = 'http://www.w3.org/2000/svg';
-const fmt = new Intl.NumberFormat('ja-JP');
-const nf = (x) => (x == null ? '?' : fmt.format(Math.round(x)));
-const hex8 = (x) => (x == null ? '?' : `0x${(x >>> 0).toString(16).padStart(8, '0')}`);
-const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-const pct = (a, b) => (b ? `${(Math.round((a / b) * 1000) / 10).toFixed(1)}%` : '?');
-const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
-function el(tag, attrs, parent, text) {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) if (v != null && v !== false) e.setAttribute(k, v === true ? '' : v);
-  if (text != null) e.textContent = text;
-  if (parent) parent.append(e);
-  return e;
-}
+// include: _course/course.js
 
 // ---- the run, in the numbers the text quotes ----
 const T = C.tick, RUN = C.run, FX = C.facts;
@@ -39,79 +24,6 @@ const V = {
 };
 const X = { entry: hex8(C.entry_addr), vectorAddr: hex8(FX['kernel.irq_vector']), causeAddr: hex8(FX['kernel.irq_cause']),
   pdbrAddr: hex8(FX['kernel.pdbr_addr']), kspAddr: hex8(FX['kernel.ksp_addr']), timerAddr: hex8(FX['kernel.timer_addr']) };
-for (const e of document.querySelectorAll('[data-n]')) { const v = V[e.dataset.n]; e.textContent = typeof v === 'string' ? v : nf(v); if (v == null) console.warn(`章: 数 ${e.dataset.n} が無い`); }
-for (const e of document.querySelectorAll('[data-x]')) e.textContent = X[e.dataset.x];
-
-// ---- the code, as the pinned commits have it ----
-const LANG = { rust: 'Rust（エミュレータ）', mln: 'MyLang（カーネル）', masm: 'アセンブリ（カーネル）' };
-for (const fig of document.querySelectorAll('figure.code')) {
-  const x = C.code[fig.dataset.code];
-  if (!x) { console.warn(`章: コード ${fig.dataset.code} が無い`); continue; }
-  const head = el('div', { class: 'code-head' }, fig);
-  el('span', { class: 'path' }, head, `${x.repo.split('/').pop()}/${x.path}`);
-  el('span', {}, head, LANG[x.lang] || '');
-  if (x.url) el('a', { href: x.url, target: '_blank', rel: 'noopener' }, head, `GitHub（${x.sha}）`);
-  const pre = el('pre', {}, fig);
-  x.pieces.forEach((pc, j) => {
-    if (j) el('span', { class: 'gap' }, pre, '…');
-    pc.lines.forEach((line, k) => {
-      const ln = el('span', { class: 'ln', 'data-t': line }, pre);
-      el('span', { class: 'no' }, ln, String(pc.start + k));
-      ln.append(document.createTextNode(line || ' '));
-    });
-  });
-}
-function highlight(spec) {
-  for (const ln of document.querySelectorAll('.code .ln.hl')) ln.classList.remove('hl');
-  if (!spec) return;
-  for (const part of spec.split(';;')) {
-    // the id, then the markers: split at the first :: only (Rust and MyLang paths have their own)
-    const at = part.indexOf('::'), id = part.slice(0, at), marks = part.slice(at + 2);
-    const figs = [...document.querySelectorAll(`figure.code[data-code="${id}"]`)];
-    for (const m of (marks || '').split('||').filter(Boolean)) {
-      let hit = false;
-      for (const f of figs) for (const ln of f.querySelectorAll('.ln')) if (ln.dataset.t.includes(m)) { ln.classList.add('hl'); hit = true; }
-      if (!hit) console.warn(`章: ${id} に「${m}」の行が無い`);
-    }
-  }
-}
-
-// ---- drawing: a small kit over one SVG ----
-const view = document.getElementById('fig-view');
-const ctx2d = document.createElement('canvas').getContext('2d');
-const SANS = getComputedStyle(document.body).fontFamily, MONO = getComputedStyle(document.documentElement).getPropertyValue('--font-mono') || 'monospace';
-function kit(w, h) {
-  const k = { w, h };
-  const put = (tag, attrs, parent, text) => {
-    const e = document.createElementNS(SVGNS, tag);
-    for (const [a, v] of Object.entries(attrs || {})) if (v != null) e.setAttribute(a, v);
-    if (text != null) e.textContent = text;
-    (parent || view).append(e);
-    return e;
-  };
-  k.g = (cls, parent, attrs) => put('g', { class: cls, ...(attrs || {}) }, parent);
-  k.rect = (x, y, ww, hh, cls, rx = 4, parent, attrs) => put('rect', { x, y, width: Math.max(0, ww), height: Math.max(0, hh), rx, class: cls, ...(attrs || {}) }, parent);
-  k.line = (x1, y1, x2, y2, cls, parent, attrs) => put('line', { x1, y1, x2, y2, class: cls, ...(attrs || {}) }, parent);
-  k.path = (d, cls, parent, attrs) => put('path', { d, class: cls, ...(attrs || {}) }, parent);
-  k.circle = (cx, cy, r, cls, parent, attrs) => put('circle', { cx, cy, r: Math.max(0, r), class: cls, ...(attrs || {}) }, parent);
-  k.width = (s, size = 13, mono = false, weight = 600) => { ctx2d.font = `${weight} ${size}px ${mono ? MONO : SANS}`; return ctx2d.measureText(String(s)).width; };
-  k.text = (x, y, s, cls, o = {}) => {
-    if (s == null || s === '') return null;
-    let str = String(s);
-    const size = o.size || 13;
-    if (o.max) { const mono = /mono|code|reg-v|off|wname/.test(cls); while (str.length > 1 && k.width(str, size, mono) > o.max) str = `${str.slice(0, -2)}…`; }
-    return put('text', { x, y, class: cls, 'text-anchor': o.anchor || null, opacity: o.opacity, style: `font-size:${size.toFixed(1)}px` }, o.parent, str);
-  };
-  k.arrow = (x1, y1, x2, y2, cls, parent) => {
-    const L = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / L, uy = (y2 - y1) / L;
-    put('line', { x1, y1, x2: x2 - ux * 7, y2: y2 - uy * 7, class: cls }, parent);
-    put('path', { d: `M${x2},${y2} L${x2 - ux * 11 - uy * 5},${y2 - uy * 11 + ux * 5} L${x2 - ux * 11 + uy * 5},${y2 - uy * 11 - ux * 5} Z`, class: `${cls} head` }, parent);
-  };
-  k.ease = (u) => (u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2);
-  k.span = (u, a, b) => k.ease(clamp((u - a) / (b - a), 0, 1));
-  k.lerp = (a, b, u) => a + (b - a) * u;
-  return k;
-}
 
 // ---- the parts the figures share ----
 const SEAT_NAME = { 'kernel: compositor.run': 'コンポジタ', 'kernel: shell.run': 'カーネルの shell', 'kernel: automation_ui.run': '自動操作の受け口', editor: 'Editor', terminal: 'Terminal', sh: 'sh' };
@@ -432,76 +344,11 @@ const FIGS = {
   },
 };
 
-// ---- the steps: which one is being read, and the figure following it ----
-const steps = [];
-for (const sec of document.querySelectorAll('.sec[data-fig]')) {
-  const own = [...sec.querySelectorAll(':scope > .step')];
-  own.forEach((e, k) => steps.push({ e, sec, fig: sec.dataset.fig, k, n: own.length, title: sec.dataset.title, no: sec.querySelector('.no')?.textContent || '' }));
-}
-let cur = -1, t0 = 0, raf = 0, playing = 0;
-const figTitle = document.getElementById('fig-title'), figStep = document.getElementById('fig-step');
-function draw() {
-  raf = 0;
-  const st = steps[cur];
-  if (!st) return;
-  const w = view.clientWidth, h = view.clientHeight;
-  if (!w || !h) return;
-  view.setAttribute('viewBox', `0 0 ${w} ${h}`);
-  view.replaceChildren();
-  const u = REDUCED ? 1 : clamp((performance.now() - t0) / 1100, 0, 1);
-  const k = kit(w, h);
-  FIGS[st.fig](k, k.g('fig'), st.k, u, st.sec.id);
-  if (u < 1) raf = requestAnimationFrame(draw);
-}
-function activate(i) {
-  i = clamp(i, 0, steps.length - 1);
-  if (i === cur) return;
-  cur = i;
-  const st = steps[i];
-  steps.forEach((s, j) => s.e.classList.toggle('on', j === i));
-  highlight(st.e.dataset.hl);
-  figTitle.textContent = `${st.no}　${st.title}`;
-  figStep.textContent = `${st.k + 1} / ${st.n}`;
-  view.setAttribute('aria-label', `${st.title}、${st.k + 1} / ${st.n}`);
-  t0 = performance.now();
-  if (!raf) raf = requestAnimationFrame(draw);
-}
-const narrow = () => matchMedia('(max-width: 980px)').matches;
-const readingLine = () => (narrow() ? document.getElementById('fig').getBoundingClientRect().bottom + 40 : innerHeight * 0.42);
-function pick() {
-  const line = readingLine();
-  let best = 0;
-  steps.forEach((s, j) => { if (s.e.getBoundingClientRect().top <= line) best = j; });
-  activate(best);
-}
-function goStep(i) {
-  i = clamp(i, 0, steps.length - 1);
-  const r = steps[i].e.getBoundingClientRect();
-  scrollTo({ top: scrollY + r.top - readingLine() + 8, behavior: REDUCED ? 'auto' : 'smooth' });
-  activate(i);
-}
-addEventListener('scroll', () => requestAnimationFrame(pick), { passive: true });
-new ResizeObserver(() => { if (!raf) raf = requestAnimationFrame(draw); }).observe(view);
-document.getElementById('fig-prev').addEventListener('click', () => { stopPlay(); goStep(cur - 1); });
-document.getElementById('fig-next').addEventListener('click', () => { stopPlay(); goStep(cur + 1); });
-const playBtn = document.getElementById('fig-play'), say = document.getElementById('fig-say');
-function stopPlay() { clearInterval(playing); playing = 0; playBtn.textContent = '▶ 再生'; say.textContent = ''; }
-playBtn.addEventListener('click', () => {
-  if (playing) { stopPlay(); return; }
-  playBtn.textContent = '■ 止める';
-  say.textContent = '段落を 6 秒ごとに進める';
-  if (cur >= steps.length - 1) goStep(0); else goStep(cur + 1);
-  playing = setInterval(() => { if (cur >= steps.length - 1) stopPlay(); else goStep(cur + 1); }, 6000);
+// ---- the chapter: the course follows the step being read with these figures ----
+course({
+  V, X, FIGS, map: 'MyKernel',
+  sources: [
+    `数：${RUN.title_text ? `Editor の題が「${RUN.title_text.before}」から「${RUN.title_text.after}」に変わった` : ''} x の 1 回を、MyProfiler の記録の仕方で、エミュレータがすべての呼び出しと割り込みとスレッドの切り替えを書き出した記録（${(RUN.date || '').slice(0, 10)}、${Object.entries(RUN.sources || {}).map(([k, v]) => `${k} ${v}`).join('、')}）。命令の数はそこから数えた。`,
+    '作り方：python3 docs/atlas/pages/whole/record_films.py が記録を取り、python3 docs/atlas/pages/learn-interrupts/record.py がコードと数をこの章の data/chapter.json に書く。make atlas がページにする。',
+  ],
 });
-addEventListener('wheel', () => { if (playing) stopPlay(); }, { passive: true });
-addEventListener('touchstart', () => { if (playing) stopPlay(); }, { passive: true });
-
-// ---- where the numbers and the code come from ----
-(() => {
-  const ul = document.getElementById('sources');
-  const li = (s) => el('li', {}, ul, s);
-  li(`コード：${Object.entries(C.sources).map(([k, v]) => `${k} ${v}`).join('、')} のものを、関数の名前や行の中身で切り出した（record.py）。行番号とリンクはそのコミットのもの。`);
-  li(`数：${RUN.title_text ? `Editor の題が「${RUN.title_text.before}」から「${RUN.title_text.after}」に変わった` : ''} x の 1 回を、MyProfiler の記録の仕方で、エミュレータがすべての呼び出しと割り込みとスレッドの切り替えを書き出した記録（${(RUN.date || '').slice(0, 10)}、${Object.entries(RUN.sources || {}).map(([k, v]) => `${k} ${v}`).join('、')}）。命令の数はそこから数えた。`);
-  li('作り方：python3 docs/atlas/pages/whole/record_films.py が記録を取り、python3 docs/atlas/pages/learn-interrupts/record.py がコードと数をこの章の data/chapter.json に書く。make atlas がページにする。');
-})();
-pick();
