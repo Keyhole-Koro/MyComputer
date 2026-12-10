@@ -234,6 +234,10 @@ svg text { dominant-baseline: middle; }
 .card ul { margin: 0; padding-left: 1.2em; font-size: var(--text-sm); }
 .card li { margin: 2px 0; }
 @media (max-width: 640px) { .cards { grid-template-columns: minmax(0, 1fr); } }
+/* ---- the end of the film: the chapters of the course that read this x in the code (seen below the stage when the film
+   has played to its last step, so the pinned stage keeps its height) ---- */
+.course-link { margin: var(--space-2) 0 0; line-height: 1.6; }
+.course-link a { white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -270,6 +274,7 @@ svg text { dominant-baseline: middle; }
   <p class="hint" aria-hidden="true">↓ スクロールで進みます</p>
 </figure>
 </div>
+<p class="course-link" id="course-link" hidden></p>
 
 <h2 id="h-where"></h2>
 <figure class="figure">

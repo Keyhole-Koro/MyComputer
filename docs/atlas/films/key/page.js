@@ -867,6 +867,14 @@ if (missing.length) {
   $('film').hidden = true;
 } else {
   buildShot(); buildMachine(); buildCpu(); fillPage();
+  // the chapters of the course that read this x in the code: the flow's 学ぶ lines (docs/atlas/flows/key.md), linked
+  // where the set has the pages beside the film
+  const learn = (D.flow.learn || []).filter((l) => D.pages && D.pages[l.page]), cl = $('course-link');
+  if (learn.length) {
+    cl.append('→ コードを読みながら学ぶ：');
+    learn.forEach((l, j) => { if (j) cl.append('・'); h('a', { href: D.pages[l.page] }, cl, l.label); });
+    cl.hidden = false;
+  }
   const f = createFilm({
     marks: MARKS, restAt, render, section: $('film'), stage: $('stage'), rail: $('rail'), slider: $('slider'), speed: $('speed'),
     controls: { first: $('b-first'), prev: $('b-prev'), next: $('b-next'), play: $('b-play') },

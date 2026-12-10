@@ -1,6 +1,8 @@
 # CPU 時間
 CPU 時間が数えられ、タスクマネージャに届くまで
 はじめ：5
+学ぶ：第 4・5 章「割り込みとスレッド」 learn-interrupts.html
+学ぶ：第 7 章「システムコール」 learn-syscalls.html
 
 文脈 [[ctx.user]] tasks stats：タスクマネージャのプロセス
 文脈 [[ctx.syscall]] fill：OS_CALL の中 ｜位置 r

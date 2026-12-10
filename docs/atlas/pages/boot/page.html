@@ -161,6 +161,10 @@ tbody tr:hover td { background: var(--surface-2); }
 tbody tr.here td { background: var(--accent-soft); }
 tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (max-width: 640px) { th, td { padding: var(--space-2); } .hide-s { display: none; } }
+/* ---- the end: the chapter of the course that reads in the code what this page shows ---- */
+.course-link { margin: var(--space-6) 0 0; }
+.course-link + .course-link { margin-top: var(--space-2); }
+.course-link span { white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -236,6 +240,8 @@ tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px;
   <tbody id="stages"></tbody>
 </table>
 </div>
+
+<p class="course-link"><a href="learn-boot.html">→ コードを読みながら学ぶ：<span>第 3 章「起動」</span></a></p>
 
 <details>
 <summary>記録と、このページの作り方</summary>

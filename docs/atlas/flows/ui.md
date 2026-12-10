@@ -1,6 +1,8 @@
 # UI の要求
 タスクマネージャの表示の変更が DOM に届くまで
 はじめ：5
+学ぶ：第 7 章「システムコール」 learn-syscalls.html
+学ぶ：第 8 章「要求と返事」 learn-requests.html
 
 文脈 [[ctx.user]] view tick transport send next：タスクマネージャのプロセス（ユーザ空間）
 文脈 [[ctx.service]] serve handle dom：service task ｜位置 br

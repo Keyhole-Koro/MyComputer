@@ -501,6 +501,8 @@ const stateOf = (def) => STATE[def.id] || (STATE[def.id] = {});
 // def.film = { title, marks: [{ title, short, text, dur }], draw(fk, m, u, t), css }: draw paints the moment t, where
 // m is the step and u how far its motion has gone (0..1; the rest of the step holds still). The player around it is
 // the same for every film (film.js: the vertical rail, the buttons, the speed, the arrow keys); what is drawn is not.
+// A step's link ({ href, label }, or a list of them, one a line) goes under its words: another place's film, or the
+// chapter of the course that teaches what the film showed (on its last step).
 const films = new Map();
 let filmOn = null;
 const filmMark = () => { const rec = films.get(filmOn); return rec && rec.film ? rec.film.markAt(rec.film.time) : 0; };
@@ -590,7 +592,14 @@ function filmCaption(rec, m) {
   if (vals && vals.length) { const dl = h('dl', { class: 'vals' }, cap); for (const [k, v] of vals) { h('dt', {}, dl, k); h('dd', {}, dl, v); } }
   const fns = typeof mk.fns === 'function' ? mk.fns() : mk.fns;
   if (fns && fns.length) codeLinks(cap, fns, 'この手順のコード');
-  if (mk.link) h('p', { class: 'film-link' }, cap).append(h('a', { href: mk.link.href }, null, `→ ${mk.link.label}`));
+  // a link elsewhere in the map on a line of its own; the chapters of the course that teach this step (learn-*.html)
+  // in one line, as the atlas's films say it
+  const links = [].concat(mk.link || []), course = links.filter((ln) => /^learn-/.test(ln.href));
+  for (const ln of links) if (!course.includes(ln)) h('p', { class: 'film-link' }, cap).append(h('a', { href: ln.href }, null, `→ ${ln.label}`));
+  if (course.length) {
+    const p = h('p', { class: 'film-link course' }, cap, '→ コードを読みながら学ぶ：');
+    course.forEach((ln, j) => { if (j) p.append('・'); h('a', { href: ln.href }, p, ln.label); });
+  }
   rec.count.replaceChildren();
   h('b', {}, rec.count, `${m + 1} / ${rec.marks.length}`);
   rec.count.append(mk.short);
@@ -4816,7 +4825,7 @@ const nfI = (x) => fmt.format(Math.round(x));
         `${sn(to)}は、眠っていた sys_wait_notification の続きから動き出し、返事を取りに行く${reply ? `（${nfI(reply.at)} 命令目の OS_CALL REPLY）` : ''}。`],
       fns: () => ids('resume') },
     { title: `1 回 ${nfI(LEN)} 命令`, short: 'まとめ', dur: 12, span: [0, LEN],
-      link: { href: 'learn-interrupts.html', label: 'コードを読みながら学ぶ：第 4・5 章「割り込みとスレッド」' },
+      link: { href: 'learn-interrupts.html', label: '第 4・5 章「割り込みとスレッド」' },
       text: () => [`この割り込みは iret まで ${nfI(LEN)} 命令。${sn(from)}が CPU を持っていた ${nfI(T.ran)} 命令にくらべれば小さい。`,
         `x の 1 回の間にタイマーは ${ticksAll} 回鳴り、CPU の持ち主を替えたのは ${switched} 回。入口を通った ${FR.irqs.length} 回の処理（iret まで）を足すと ${nfI(handlersSum)} 命令、全体の ${pct(handlersSum, FR.end)}。`] },
   ];
@@ -5339,6 +5348,7 @@ const nfI = (x) => fmt.format(Math.round(x));
         `app_transport.request が答え 0 を返し、Window_title が終わる。呼び出しから ${nfI(WT.b - WT.a)} 命令。そのうちカーネルの中は ${nfI(sumK)} 命令。`],
       fns: fnsOf('reply') },
     { title: '画面に出る', short: '画面', dur: 10, span: [WT.b, swapAt || WT.b],
+      link: [{ href: 'learn-requests.html', label: '第 8 章「要求と返事」' }, { href: 'learn-screen.html', label: '第 9 章「画面」' }],
       text: () => [`DOM の題は変わったが、画面に出るのは次のフレーム。コンポジタが ${swapAt ? nfI(R.at + swapAt) + ' 命令目に' : ''}描いて出したフレーム 1 で、題が「${title1}」になった。`,
         `呼び出しから画面まで ${swapAt ? nfI(swapAt - WT.a) : '?'} 命令。下の行の場所（行と桁）の表示も、同じ道を 1 通の SET_TEXT で通った。`] },
   ];
@@ -5768,6 +5778,7 @@ const nfI = (x) => fmt.format(Math.round(x));
       text: () => { const L = lineOf(); return L.words.length ? [`myas が命令を 1 つずつ 32 ビットの語にする。上 6 ビットが命令の種類、続く 5 ビットずつがレジスタ、残りが即値。`,
         `${L.words.length} 語が count.mbin の ${hex8(L.words[0][3])} から並ぶ。`] : ['この行には語が無い。']; } },
     { title: '穴を埋め、全部を並べる', short: '全体', dur: 12,
+      link: [{ href: 'learn-compiler.html', label: '第 11 章「コンパイラ」' }, { href: 'learn-build.html', label: '第 12 章「組み立てと読み込み」' }],
       text: () => { const L = lineOf(), fx = L.words.filter((w) => w[4] && w[2] !== w[5]); return [fx.length ? `この行の ${fx.length} 語には、ほかのファイルの番地が入る穴があり、mllinker が埋めた（${fx.map((w) => w[0]).join('、')}）。` : 'この行の語には、mllinker が埋める穴は無い（飛び先は myas が決めた）。',
         `ほかの行も同じ道を通り、main は ${main ? nfI((main[1] - main[0]) / 4) : '?'} 語（${main ? hex8(main[0]) : ''} から）になる。`]; } },
   ];

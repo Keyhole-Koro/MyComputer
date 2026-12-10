@@ -1,6 +1,9 @@
 # キーを打つ
 Editor で x を打ってから、DOM の文字とタイトルが変わるまで
 はじめ：1
+学ぶ：第 1 章「全体像」 learn-overview.html
+学ぶ：第 8 章「要求と返事」 learn-requests.html
+学ぶ：第 9 章「画面」 learn-screen.html
 
 文脈 [[ctx.irq]] irq drain：割り込みの中 ｜位置 bl
 文脈 [[ctx.service]] input events serve handle：service task ｜位置 tl
