@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 1 章 全体像</title>
+<meta name="description" content="MyComputer で学ぶ 第 1 章：Editor に x を 1 回打った 1 回を、キーから画素まで追い、機械・カーネル・OS・SDK・アプリの層と、それを作る道具を、本物のコードと記録した数で見る。">
+<style>
+/* include: _course/course.css */
+
+/* ---- this chapter's figures. Whose code it is, in cool colours: one token per layer, light and dark ---- */
+:root {
+  --ly-app: #dcc6f3; --ly-sdk: #9fe6d2; --ly-std: #b4e6f1; --ly-os: #93cbf2; --ly-kernel: #b6baf4; --ly-fw: #dbe3ec; --ly-machine: #c4d3e0; --ly-host: #d5e5f1;
+  --ly-ink: #0e2a3f; --ov-paper: #ffffff; --ov-shade: rgba(14, 42, 63, 0.10);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ly-app: #6f4d93; --ly-sdk: #22806d; --ly-std: #2b7488; --ly-os: #2c6a9b; --ly-kernel: #474c99; --ly-fw: #2b3a4d; --ly-machine: #34495e; --ly-host: #22415c;
+    --ly-ink: #eaf4fc; --ov-paper: #0f1d30; --ov-shade: rgba(0, 0, 0, 0.35);
+  }
+}
+#fig-view text { font-family: var(--font-sans); fill: var(--fig-ink); }
+#fig-view .h { font-weight: 650; }
+#fig-view .small, #fig-view .dim, #fig-view .ov-k, #fig-view .ov-axis-t, #fig-view .ov-note { fill: var(--fig-dim); }
+#fig-view .mono, #fig-view .ov-reg-v, #fig-view .ov-word-v, #fig-view .ov-addr, #fig-view .ov-fn { font-family: var(--font-mono); }
+#fig-view .callout { font-weight: 700; fill: var(--c-blue); }
+#fig-view .big { font-weight: 750; }
+/* layers: whose code */
+#fig-view .ly-app { fill: var(--ly-app); } #fig-view .ly-sdk { fill: var(--ly-sdk); } #fig-view .ly-std { fill: var(--ly-std); } #fig-view .ly-os { fill: var(--ly-os); }
+#fig-view .ly-kernel { fill: var(--ly-kernel); } #fig-view .ly-fw { fill: var(--ly-fw); } #fig-view .ly-machine { fill: var(--ly-machine); } #fig-view .ly-host { fill: var(--ly-host); }
+#fig-view .ly-idle { fill: var(--fig-soft); }
+#fig-view .ly-t { font-weight: 650; fill: var(--ly-ink); }
+/* the screen pictures */
+#fig-view .ov-frame { fill: var(--ov-paper); stroke: var(--fig-line); }
+#fig-view .ov-ring { fill: none; stroke: var(--c-blue); stroke-width: 2.5; }
+#fig-view .ov-ring.soft { stroke-dasharray: 4 4; stroke-width: 1.5; opacity: 0.8; }
+#fig-view .ov-axis { stroke: var(--fig-line); stroke-width: 2; }
+#fig-view .ov-tick { stroke: var(--fig-dim); stroke-width: 1.2; }
+#fig-view .ov-mark { fill: var(--c-blue); }
+#fig-view .ov-mark.done { fill: var(--c-teal); }
+#fig-view .ov-run { fill: color-mix(in srgb, var(--c-sky) 45%, transparent); }
+/* the strata */
+#fig-view .ov-stratum { stroke: var(--fig-line); }
+#fig-view .ov-stratum.dim { opacity: 0.45; }
+#fig-view .ov-box { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .ov-box.on { stroke: var(--c-blue); stroke-width: 2.2; }
+#fig-view .ov-wall { stroke: var(--fig-ink); stroke-width: 1.4; stroke-dasharray: 6 4; opacity: 0.6; }
+#fig-view .ov-wall-t { font-weight: 650; fill: var(--fig-dim); }
+#fig-view .ov-chip { fill: var(--fig-card); stroke: var(--fig-dim); stroke-width: 1.2; }
+#fig-view .ov-chip.on { stroke: var(--c-blue); stroke-width: 2.4; }
+#fig-view .ov-pin { stroke: var(--fig-dim); stroke-width: 1.2; }
+#fig-view .ov-flow { fill: none; stroke: var(--c-blue); stroke-width: 2.2; }
+#fig-view .ov-flow.head { fill: var(--c-blue); stroke: none; }
+#fig-view .ov-flow.dim { stroke: var(--fig-dim); } #fig-view .ov-flow.dim.head { fill: var(--fig-dim); stroke: none; }
+#fig-view .ov-dot { fill: var(--c-blue); }
+#fig-view .ov-dot.teal { fill: var(--c-teal); }
+#fig-view .ov-badge { fill: color-mix(in srgb, var(--c-sky) 55%, var(--fig-card)); stroke: var(--c-blue); stroke-width: 1.5; }
+/* registers, words, rings */
+#fig-view .ov-reg { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .ov-reg.hot { stroke: var(--c-blue); stroke-width: 2.2; fill: color-mix(in srgb, var(--c-sky) 18%, var(--fig-card)); }
+#fig-view .ov-reg-v { font-weight: 650; }
+#fig-view .ov-bit { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .ov-bit.on { fill: var(--c-blue); stroke: var(--c-blue); }
+#fig-view .ov-bit.on + .ov-bit-t { fill: var(--on-fill); font-weight: 700; }
+#fig-view .ov-bit-t { fill: var(--fig-dim); }
+#fig-view .ov-slot { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .ov-slot.full { fill: color-mix(in srgb, var(--c-sky) 38%, var(--fig-card)); stroke: color-mix(in srgb, var(--c-blue) 55%, var(--fig-line)); }
+#fig-view .ov-slot.new { fill: var(--c-blue); stroke: var(--c-blue); }
+#fig-view .ov-ptr { fill: var(--c-teal); }
+#fig-view .ov-ptr-t { fill: var(--c-teal); font-weight: 700; }
+#fig-view .ov-word { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .ov-word.on { fill: color-mix(in srgb, var(--c-sky) 30%, var(--fig-card)); stroke: color-mix(in srgb, var(--c-blue) 50%, var(--fig-line)); }
+#fig-view .ov-word.set { fill: color-mix(in srgb, var(--c-mint) 30%, var(--fig-card)); stroke: color-mix(in srgb, var(--c-teal) 60%, var(--fig-line)); }
+#fig-view .ov-word.gone { fill: none; stroke-dasharray: 3 3; }
+#fig-view .ov-word-v { font-weight: 650; }
+#fig-view .ov-cell { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .ov-cell.on { fill: color-mix(in srgb, var(--c-mint) 35%, var(--fig-card)); stroke: var(--c-teal); stroke-width: 2; }
+#fig-view .ov-caret { stroke: var(--c-blue); stroke-width: 2.5; }
+/* the DOM tree */
+#fig-view .ov-node { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .ov-node.focus { stroke: var(--c-teal); stroke-width: 2.4; }
+#fig-view .ov-node.hot { stroke: var(--c-blue); stroke-width: 2.4; fill: color-mix(in srgb, var(--c-sky) 16%, var(--fig-card)); }
+#fig-view .ov-edge { stroke: var(--fig-line); stroke-width: 1.5; fill: none; }
+#fig-view .ov-id { font-family: var(--font-mono); fill: var(--fig-dim); }
+/* time, to scale */
+#fig-view .ov-lane { fill: var(--fig-soft); }
+#fig-view .ov-own { fill: color-mix(in srgb, var(--c-sky) 50%, var(--fig-card)); }
+#fig-view .ov-own.ed { fill: color-mix(in srgb, var(--ly-app) 85%, var(--fig-card)); }
+#fig-view .ov-own.paint { fill: color-mix(in srgb, var(--ly-os) 70%, var(--fig-card)); }
+#fig-view .ov-msg { stroke: var(--c-blue); stroke-width: 2; fill: none; }
+#fig-view .ov-msg.head { fill: var(--c-blue); stroke: none; }
+#fig-view .ov-msg.back { stroke: var(--c-teal); } #fig-view .ov-msg.back.head { fill: var(--c-teal); stroke: none; }
+#fig-view .ov-wait { stroke: var(--c-coral); stroke-width: 2; stroke-dasharray: 3 3; }
+#fig-view .ov-wait-t { fill: var(--c-coral); font-weight: 650; }
+/* the screen buffer */
+#fig-view .ov-vram { fill: var(--ov-paper); stroke: var(--fig-line); }
+#fig-view .ov-win { fill: var(--fig-soft); stroke: var(--fig-line); }
+#fig-view .ov-dmg { fill: color-mix(in srgb, var(--c-sky) 26%, transparent); stroke: var(--c-blue); stroke-width: 1.6; stroke-dasharray: 5 3; }
+#fig-view .ov-px { fill: var(--c-coral); }
+#fig-view .ov-px-t { fill: var(--c-coral); font-weight: 700; }
+#fig-view .ov-bar-bg { fill: var(--fig-soft); }
+#fig-view .ov-bar { fill: var(--c-blue); }
+#fig-view .ov-bar.teal { fill: var(--c-teal); }
+#fig-view .ov-lens { fill: none; stroke: var(--fig-ink); stroke-width: 1.2; }
+</style>
+</head>
+<body data-ch="1">
+<!-- include: _course/bar.html -->
+
+<main class="chapter">
+<article class="text" id="text">
+  <p class="kicker">MyComputer で学ぶ コンピュータのしくみ　第 1 章　全体像</p>
+  <h1>キーを 1 つ押すと何が起きるか</h1>
+  <p class="lead">Editor に x を 1 回打つと、画面の 4 か所が変わる。そのあいだに CPU は <b data-n="end"></b> 命令を実行し、機械・カーネル・OS・SDK・アプリのあいだを何度も行き来した。この章は、記録したその 1 回をキーから画素まで追って、MyComputer がどんな層でできているかを見る。</p>
+  <ol class="points" aria-label="この章でわかること">
+    <li><b>層</b>：MyComputer は、機械（Rust で書いたエミュレータ）、ファームウェア、カーネル、OS、アプリの SDK、アプリでできている。どれもこのリポジトリのコードで、道具（コンパイラ・アセンブラ・リンカ）が全部を組み立てる。</li>
+    <li><b>1 回の流れ</b>：キーは割り込みになる。OS が DOM（画面の部品の木）に x を書き、Editor は「変わった」と知らされて、題を変える要求を返す。OS がそれを実行し、描いて、画面に出す。</li>
+    <li><b>内訳</b>：100 万命令の <span data-n="paintPct"></span> は描くことに使われた。Editor 自身のコードは <span data-n="lyApp"></span> 命令だけだった。</li>
+  </ol>
+  <p class="prereq">前提：プログラムを書いたことがあれば読める。関数の呼び出し、メモリの番地、プロセスという言葉を知っていれば十分。どの段落にも、くわしく扱う章の番号を書いた。右の図は、いま読んでいる段落に合わせて動く。図の下の ▶ で次の段落へ進める。</p>
+
+  <section class="sec" data-fig="screen" data-title="画面の 4 か所が変わる" id="s1">
+    <h2><span class="no">1</span>画面の 4 か所が変わる</h2>
+    <div class="step" data-hl="drive::os.get_by_test_id('editor-text').click()||os._request('input.key.type', {'text': TYPED})">
+      <p>打つ前の Editor の窓。題は「Untitled - Editor」、本文は空、下の行は「Ln 1, Col 1」。図の絵は、エミュレータが画面に出した画素をそのまま切り抜いたもの。</p>
+      <p>記録は自動操作で取った。本文をクリックしてから x を 1 回打ち、CPU が実行した命令を 1 つずつ数えた。ここからの「何命令目」は、x を入れた時から数える。</p>
+      <figure class="code" data-code="drive"></figure>
+    </div>
+    <div class="step">
+      <p><b data-n="swap0"></b> 命令目に、1 枚目の絵が画面に出た。本文に x が入り、縦棒のカーソルが右へ動いた。色が変わった画素は <span data-n="px0"></span> 個。題と下の行は、まだ前のまま。</p>
+    </div>
+    <div class="step">
+      <p><b data-n="swap1"></b> 命令目に、2 枚目の絵が出た。題の頭に * が付き、下の行が「Ln 1, Col 2」になった。タスクバーのボタンも窓の題を映しているので、同じく * が付いた。これで 4 か所。</p>
+      <p>CPU はこのあと少しで仕事を終え、<b data-n="end"></b> 命令目に WFI（割り込みが来るまで止まる命令）で眠った。この章は、この 100 万命令あまりを追う。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="layers" data-title="MyComputer は層でできている" id="s2">
+    <h2><span class="no">2</span>MyComputer は層でできている</h2>
+    <div class="step" data-hl="emu.map::RAM_SIZE||VRAM_BASE||IO_BASE">
+      <p>いちばん下は機械。CPU、<span data-n="ramMB"></span> MB の RAM、キーボード、タイマー、<span data-n="dispW"></span>×<span data-n="dispH"></span> 画素の画面、<span data-n="ssdGB"></span> GB の SSD。部品は本物ではなく、Rust で書いたエミュレータ <code>myemu</code> が真似ている。命令を 1 つずつ読んで実行し、装置は <span class="mono" data-x="io"></span> からの番地（I/O レジスタ）に見せる。同じ CPU を Verilog で書いた <code>cpu.v</code> もある（2 章）。</p>
+      <figure class="code" data-code="emu.map"></figure>
+    </div>
+    <div class="step" data-hl="fw.load::KERNEL_BASE||KERNEL_BLOCK;;os.boot::spawn_kernel_thread(shell.run||app.launch_named(&quot;Editor&quot;)||compositor.run();">
+      <p>電源を入れると、番地 0 のファームウェア（<span data-n="fwBytes"></span> バイト）が SSD からカーネルのイメージ <code>kernel_linked.mbin</code>（<span data-n="kernelBytes"></span> バイト）を <span class="mono" data-x="kernelBase"></span> に読み込み、そこへ飛ぶ（3 章）。このイメージに、カーネル（MyKernel）と OS（MyOS）と標準ライブラリ（MyStdLib）が一緒に入っている。</p>
+      <p>OS の仕事は、カーネルのスレッドとしてカーネルモードで動く。起動の流れは最後に <code>compositor.run()</code> を呼び、そのままコンポジタ（画面と入力を受け持つ OS のスレッド）になる。OS とカーネルは同じ番地の空間にいて、ふつうの関数呼び出しで呼び合う。</p>
+      <figure class="code" data-code="fw.load"></figure>
+      <figure class="code" data-code="os.boot"></figure>
+    </div>
+    <div class="step" data-hl="sdk.run::Step step = runtime.next();||runtime.idle();||state.__view_update();">
+      <p>Editor は別のファイル <code>editor.mbin</code>（<span data-n="editorBytes"></span> バイト）で、プロセスとして動く。自分のページ表（番地を引く表）を持ち、ユーザーモード（特権の命令が使えず、メモリは自分の表を通してしか見えないモード）で走る。中身は Editor のコードと、アプリの SDK（MyAppFramework）と標準ライブラリ。</p>
+      <p>SDK の <code>app.run</code> が、出来事を待っては処理するループを回す。OS に頼むときは、OS_CALL という 1 つのシステムコールを使う（7・8 章）。</p>
+      <figure class="code" data-code="sdk.run"></figure>
+    </div>
+    <div class="step" data-hl="build.tools::MLC||MYAS||MLLINKER;;build.kernel::--base||mkfs.py">
+      <p>これを全部作るのが道具で、ホスト（Linux）で動く。<code>mlc</code>（C）が MyLang をアセンブリに、<code>myas</code>（C）がそれを機械語に、<code>mllinker</code>（C++）が .mbin にまとめる。<code>mkfs.py</code> が全部を <code>disk.img</code> に詰め、カーネルは <span data-n="kernelBlock"></span> 番目のブロックに置く（11・12 章）。</p>
+      <p>キーを打つあいだ、道具とファームウェアは 1 命令も動かない。動くのは、カーネルのイメージと Editor のプロセスの中のコードだけ。</p>
+      <figure class="code" data-code="build.tools"></figure>
+      <figure class="code" data-code="build.kernel"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="irq" data-title="キーは割り込みになる" id="s3">
+    <h2><span class="no">3</span>キーは割り込みになる</h2>
+    <div class="step" data-hl="emu.key::push_key_event(KBD_EVT_CHAR, ch as u32, 0);;emu.push::.push(super::keyboard::KeyEvent||raise_irq(crate::constants::IRQ_CAUSE_KEYBOARD)">
+      <p>自動操作の <code>input.key.type</code> は、エミュレータのキーボードの列（<span data-n="kbdDepth"></span> 個まで）に出来事を 1 つ入れる。種類は CHAR（<span data-n="kbdChar"></span>）、コードは x の 0x78、修飾キー（Shift など）は 0。人が窓でキーを押したときも同じ列に入り、そのときは押す（DOWN）・文字（CHAR）・離す（UP）の 3 つになる。</p>
+      <p>入れると同時に、割り込みの理由の語（<span class="mono" data-x="cause"></span>）のキーボードのビット（<span data-n="causeKbd"></span>）を立てる。</p>
+      <figure class="code" data-code="emu.key"></figure>
+      <figure class="code" data-code="emu.push"></figure>
+    </div>
+    <div class="step" data-hl="k.dispatch::i32 cause = mem.read_word(IRQ_CAUSE_ADDR)||mem.write_word(IRQ_CAUSE_ADDR, cause)">
+      <p>このとき CPU は誰のスレッドも動かしていなかった（idle：WFI で止まっていた）。割り込みが来たので、CPU は PC と SR をスタックに積み、カーネルの入口 <code>irq_dispatch.entry</code>（<span class="mono" data-x="entry"></span>）へ飛ぶ。ここが 0 命令目。</p>
+      <p><span data-n="dispatchAt"></span> 命令目からの <code>dispatch</code> が理由の語を読み、同じ値を書き戻して「受け取った」と知らせる（4・5 章）。</p>
+      <figure class="code" data-code="k.dispatch"></figure>
+    </div>
+    <div class="step" data-hl="k.drain::i32 t = mem.read_word(KBD_EVT_TYPE_ADDR)||i32 c = mem.read_word(KBD_EVT_CODE_ADDR)||i32 m = mem.read_word(KBD_EVT_MODS_ADDR)||mem.write_word(KBD_EVT_POP_ADDR, 1)||queue[q_tail] = KeyEvent;;k.dispatch::keyboard.drain_hw();||thread.notify_all(KernelSignal::INPUT);">
+      <p>キーボードの印があるので <code>keyboard.drain_hw</code> を呼ぶ（<span data-n="drainA"></span>〜<span data-n="drainB"></span> 命令目）。キーボードのレジスタから種類・コード・修飾を読み、POP に 1 を書いて装置の列から消し、カーネルのキーの列（<span data-n="keyQueue"></span> 枠の輪）に移す。</p>
+      <p>続く <code>notify_all(INPUT)</code> が、入力を待って眠っていたコンポジタを起こす。スケジューラが CPU を渡し、<span data-n="compAt"></span> 命令目からコンポジタが走る（4・5 章）。</p>
+      <figure class="code" data-code="k.drain"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="dom" data-title="OS が DOM に x を書く" id="s4">
+    <h2><span class="no">4</span>OS が DOM に x を書く</h2>
+    <div class="step" data-hl="os.keys::while (keyboard.has_event())||dom_widgets.dispatch_key_event(t, c, m);">
+      <p>コンポジタのループは、キーの列から出来事を 1 つずつ取り出し、<span data-n="dkeAt"></span> 命令目に <code>dom_widgets.dispatch_key_event</code> へ渡す。</p>
+      <p>DOM（画面の部品の木：窓、メニュー、本文、ラベル）は、アプリではなく OS が持っている。キーはフォーカスのある部品へ行く。今は Editor の本文、ノード 16 の TextArea（複数行の入力欄）。</p>
+      <figure class="code" data-code="os.keys"></figure>
+    </div>
+    <div class="step" data-hl="os.insert::buf.put(cur, (char)c);||n.len = (u16)(len + 1);||n.cursor = (u16)(cur + 1);">
+      <p><code>input_insert</code> が、本文の文字の列のカーソルの位置に x を入れ、長さを 0 から 1 に、カーソルを 0 から 1 に進める（<span data-n="insertA"></span>〜<span data-n="insertB"></span> 命令目）。</p>
+      <p>文字はここで DOM に入った。Editor はまだ 1 命令も動いていない。</p>
+      <figure class="code" data-code="os.insert"></figure>
+    </div>
+    <div class="step" data-hl="os.edited::EditResult::Changed -&gt; ({||dom.fire_change(&amp;n);;os.push::w[1] = id;||w[2] = kind;||if (!ipc.send(ch, &amp;w[0]))||scheduler.notify_pid(owner, TransportSignal::EVENT);">
+      <p>本文が変わったので、<code>edited</code> が描き直す所（傷）に印を付け、持ち主の Editor に CHANGE（<span data-n="evChange"></span>）を送る。<code>app_events.push</code> は <span data-n="msgWords"></span> 語の出来事を Editor の受け取り口（channel：カーネルの中の輪）に入れ、<code>notify_pid</code> で Editor を起こす（<span data-n="pushAt"></span> 命令目から）。</p>
+      <p>続けて、カーソルの位置を CARET（<span data-n="evCaret"></span>）で送る。中身は 1 行 2 列（8 章）。</p>
+      <figure class="code" data-code="os.edited"></figure>
+      <figure class="code" data-code="os.push"></figure>
+    </div>
+    <div class="step" data-hl="os.pass::if (dom.has_damage())||present_frame();">
+      <p>出来事を送ったあとも、コンポジタのループは続く。DOM に傷があるので、<code>present_frame</code> が <span data-n="pfAt"></span> 命令目から描き始める。</p>
+      <p>描いている途中の <span data-n="tick1"></span> 命令目にタイマーが鳴り、スケジューラは CPU を Editor に渡す。描きかけの絵は、コンポジタのスタックに残る（4・5 章）。</p>
+      <figure class="code" data-code="os.pass"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="editor" data-title="Editor は「変わった」と聞いて題を変える" id="s5">
+    <h2><span class="no">5</span>Editor は「変わった」と聞いて題を変える</h2>
+    <div class="step" data-hl="sdk.next::if (!app_transport.poll(&amp;ev))||i32 row = find_handler(key, ev.kind);">
+      <p><span data-n="edAt"></span> 命令目、Editor に CPU が来る。眠っていた所から戻った SDK の <code>runtime.next</code> が、<span data-n="pollAt"></span> 命令目の OS_CALL(POLL) で出来事を 1 つもらう。CHANGE、ノード 16。</p>
+      <figure class="code" data-code="sdk.next"></figure>
+    </div>
+    <div class="step" data-hl="sdk.next::call_handler(row, &amp;ev);;app.edited::if (e.dirty) { return; }||e.dirty = true;||e.retitle();||e.title.append(&quot;*&quot;);">
+      <p><code>next</code> は出来事に結びついたハンドラを探して呼ぶ。本文の onEdit に書いた <code>Editor.edited</code> で、<span data-n="editedA"></span>〜<span data-n="editedB"></span> 命令目。<code>edited</code> は dirty を true にし、<code>retitle</code> で題を「*Untitled - Editor」に作り直す。</p>
+      <p>打った文字は受け取らない。本文は OS の DOM にあり、Editor が読むのは保存するときだけ。</p>
+      <figure class="code" data-code="app.edited"></figure>
+    </div>
+    <div class="step" data-hl="sdk.title::if (runtime.text_changed(slot, value)) { send_text(runtime.bound(slot), value); }||Request request = runtime.ui_request(UiOp::SET_TEXT);;app.view::title={e.title}||text={&quot;Ln %d, Col %d&quot;">
+      <p>ハンドラが戻ると、<code>app.run</code> は画面に結んだ値を見直す（<code>__view_update</code>）。窓の title は前に送った「Untitled - Editor」と違うので、<span data-n="titleAt"></span> 命令目からの <code>Window_title</code> が <code>send_text</code> を呼び、SET_TEXT の要求を作る。</p>
+      <p>下の行の Label も見直すが、まだ「Ln 1, Col 1」のままなので送らない。</p>
+      <figure class="code" data-code="sdk.title"></figure>
+      <figure class="code" data-code="app.view"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="request" data-title="要求が境界を越える" id="s6">
+    <h2><span class="no">6</span>要求が境界を越える</h2>
+    <div class="step" data-hl="c.request::RequestDomain domain;||i32 op;||i32 owner;||i32 a0;||char *s0;||i32 s0_len;;sdk.send::request.domain = RequestDomain::UI;||request.op = op;||request.owner = current_owner;">
+      <p>要求（Request）は <span data-n="reqFields"></span> 語の構造体。<code>ui_request</code> が DOMAIN に UI（<span data-n="domUI"></span>）、OP に SET_TEXT（<span data-n="opSetText"></span>）を入れ、<code>send_text</code> が A0 に窓のノード 10、S0 と S0_LEN に題の文字列の番地と長さ <span data-n="titleLen"></span> を入れる。<code>runtime.send</code> は OWNER に、Editor の状態の番地を入れる。</p>
+      <figure class="code" data-code="c.request"></figure>
+      <figure class="code" data-code="sdk.send"></figure>
+    </div>
+    <div class="step" data-hl="sdk.request::while (service_value(OsService::REQUEST, (i32)&amp;m) == 0);;std.os_call::movi r1, 10||syscall">
+      <p><code>app_transport.request</code> は OS_CALL(REQUEST) を呼ぶ。<code>os_call</code> は r1 に <span data-n="osCall"></span>（OS_CALL の番号）を入れて SYSCALL 命令を実行する。r5 にはサービスの番号 1（REQUEST）、r6 には要求の番地が入っている。</p>
+      <p><span data-n="reqAt"></span> 命令目。CPU はカーネルモードに切り替わり、割り込みと同じ入口へ飛ぶ（7 章）。</p>
+      <figure class="code" data-code="sdk.request"></figure>
+      <figure class="code" data-code="std.os_call"></figure>
+    </div>
+    <div class="step" data-hl="k.oscall::g_os_handler(pid, arg1, UserAddress(arg2));;os.gateway::if (!read_user_request(pid, user_request, &amp;request))||request.owner = (i32)pid;||copy_request_strings(pid, i, &amp;request)">
+      <p>カーネルは OS_CALL を、起動のときに OS が登録した関数（<code>os_call_router.handle</code>）に渡し、REQUEST は受付の <code>request_gateway.request</code> へ行く。受付は Editor のページ表を通して <span data-n="reqFields"></span> 語をカーネルの側へ写し（<span data-n="readLen"></span> 命令）、題の <span data-n="titleLen"></span> バイトも写す（<span data-n="copyLen"></span> 命令）。</p>
+      <p>OWNER は pid（プロセスの番号）で上書きする。アプリが何を入れても、OS には本当の送り主が伝わる（8 章）。</p>
+      <figure class="code" data-code="k.oscall"></figure>
+      <figure class="code" data-code="os.gateway"></figure>
+    </div>
+    <div class="step" data-hl="os.submit::encode_request_words(request, reply_channel, &amp;words[0]);||ipc.send(g_requests, &amp;words[0])||scheduler.notify_armed(KernelSignal::SERVICE);;sdk.request::while (service_value(OsService::REPLY, (i32)(&amp;r[0])) == 0)||wait_for(TransportSignal::REPLY);">
+      <p>写した要求に返事の channel の番号を足して <span data-n="msgWords"></span> 語にし、要求の channel（<span data-n="slots"></span> 枠の輪）に入れて、SERVICE の通知でコンポジタを起こす。</p>
+      <p>Editor はすぐ OS_CALL(REPLY) で返事を探す（<span data-n="replyTry"></span> 命令目）が、まだ無い。WAIT_NOTIFICATION で眠り、<span data-n="backAt"></span> 命令目に CPU はコンポジタへ戻る（8 章）。</p>
+      <figure class="code" data-code="os.submit"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="ladder" data-title="OS が要求を実行して返事をする" id="s7">
+    <h2><span class="no">7</span>OS が要求を実行して返事をする</h2>
+    <div class="step" data-hl="os.serve::while (ipc.recv(g_requests, &amp;w[0]))||r[0] = ui_protocol.handle(&amp;m);;os.set_text::n.text = replaced_text(n.text, text);||damage_taskbar();">
+      <p>コンポジタは描きかけの 1 枚目を仕上げ、<span data-n="swap0"></span> 命令目に画面へ出す。それから要求の輪を見る。<code>serve</code> が要求を取り出し、<code>ui_protocol</code> を通して <code>dom.set_text</code> が窓のノード 10 の題を書き換える（<span data-n="setTextA"></span>〜<span data-n="setTextB"></span> 命令目）。</p>
+      <p>窓の題が変わると、タスクバーにも傷の印が付く。タスクバーのボタンが題を映しているから（9 章）。</p>
+      <figure class="code" data-code="os.serve"></figure>
+      <figure class="code" data-code="os.set_text"></figure>
+    </div>
+    <div class="step" data-hl="os.serve::ipc.send(reply_channel, &amp;r[0])||scheduler.notify_pid(Pid(m.owner), TransportSignal::REPLY);;os.reply::if (!ipc.recv(gateway_slots[i].reply_ch, &amp;r[0]))">
+      <p>答え（OK）を Editor の返事の channel に入れ、<code>notify_pid</code> で Editor を動ける状態にする（<span data-n="notifyEdB"></span> 命令目まで）。でも CPU はすぐには移らない。コンポジタが仕事を終えて眠り、次のタイマー（<span data-n="tick2"></span> 命令目）が鳴って、<span data-n="switch2"></span> 命令目にやっと Editor に渡る（4・5 章）。</p>
+      <p>Editor は <span data-n="replyAt"></span> 命令目の OS_CALL(REPLY) で答えを受け取り、<code>send_text</code> から戻る。</p>
+      <figure class="code" data-code="os.reply"></figure>
+    </div>
+    <div class="step" data-hl="app.moved::e.line = line;||e.column = column;">
+      <p>同じことがもう 1 回起きる。次の出来事 CARET で <code>Editor.moved</code> が行と列を 1 と 2 にし、下の行の Label が「Ln 1, Col 2」に変わるので、<span data-n="req2At"></span> 命令目に 2 通目の SET_TEXT が出る。</p>
+      <p>2 通の要求のために、Editor は SYSCALL を <span data-n="syscalls"></span> 回使った。POLL が <span data-n="sysPoll"></span> 回、REQUEST が <span data-n="sysReq"></span> 回、REPLY が <span data-n="sysReply"></span> 回、WAIT_NOTIFICATION が <span data-n="sysWait"></span> 回。</p>
+      <figure class="code" data-code="app.moved"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="paint" data-title="描いて、画面に出す" id="s8">
+    <h2><span class="no">8</span>描いて、画面に出す</h2>
+    <div class="step" data-hl="os.render::while (i &lt; count)||graphics.set_clip(||paint_desktop();;os.fill::dma_dest(g_cl_x||dma_color(color);||dma_run(DMA2D_CMD_FILL);||*c = cmd;">
+      <p>描くのも OS。<code>render_scene</code> は傷の四角ごとに、その中だけを描くように切り抜き（clip）を決め、デスクトップの木をたどって描く。四角や文字の画素は 2D の装置（DMA2D）が塗る。CPU はそのレジスタに「どこへ・何色で」を書き、最後に命令の番号を書いて頼む。細い線などは、CPU が VRAM に直接書く。</p>
+      <p>1 枚目の傷は本文の四角 1 つ。2D の命令は <span data-n="dma0"></span> 個で、描くのに <span data-n="paint0"></span> 命令かかった（9 章）。</p>
+      <figure class="code" data-code="os.render"></figure>
+      <figure class="code" data-code="os.fill"></figure>
+    </div>
+    <div class="step" data-hl="os.damage::if (rects_touch(rect, g_damage[i]))||damage_union_into(&amp;g_damage[i], rect);||if (n.kind == NodeKind::WINDOW)||w = w + 2 * size;">
+      <p>2 枚目は題と下の行のため。窓の題を変えると窓全体（影を含む）が傷になり、タスクバーも傷になる。下の行の傷は窓の四角に重なるので、1 つにまとめられる。傷は <span data-n="rects1"></span> つ。</p>
+      <p>2D の命令は <span data-n="dma1"></span> 個、描くのに <span data-n="paint1"></span> 命令。画面で色が変わった画素は <span data-n="px1"></span> 個だけだった。</p>
+      <figure class="code" data-code="os.damage"></figure>
+    </div>
+    <div class="step" data-hl="os.present::*swap = 1;;emu.swap::self.devices.display.swap();;emu.front::self.front.copy_from_slice(&amp;self.vram);">
+      <p>描く先は VRAM（<span class="mono" data-x="vram"></span> から、<span data-n="dispW"></span>×<span data-n="dispH"></span> 画素）で、これは裏の画面。描き終えると <code>graphics.present</code> が <span class="mono" data-x="swapAddr"></span> に 1 を書く。</p>
+      <p>エミュレータは裏の画面を表の画面へまるごと写し、窓に出す。<span data-n="swap1"></span> 命令目。ここで題の * が目に見えた。</p>
+      <figure class="code" data-code="os.present"></figure>
+      <figure class="code" data-code="emu.swap"></figure>
+      <figure class="code" data-code="emu.front"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="ledger" data-title="100 万命令の内訳" id="s9">
+    <h2><span class="no">9</span>100 万命令の内訳</h2>
+    <div class="step">
+      <p><b data-n="end"></b> 命令を 3 通りに分けてみる。数は、同じキーを同じように打ち直し、プロファイラ（実行した命令をその番地ごとに数える道具）で数えた。命令の総数もスレッドごとの数も、1 節からの記録と同じだった。まず、誰が CPU を持っていたか。コンポジタ <span data-n="thComp"></span>、Editor <span data-n="thEd"></span>、誰も動いていない時（idle）<span data-n="thIdle"></span>。</p>
+    </div>
+    <div class="step">
+      <p>次に、どこのコードか。カーネルのイメージのコード（カーネルモード）が <span data-n="spKernel"></span>、Editor のプロセスのコード（ユーザーモード）は <span data-n="spEd"></span> だけ。</p>
+      <p>Editor が CPU を持っていた <span data-n="thEd"></span> 命令のうち <span data-n="edKernel"></span> 命令は、SYSCALL の先や切り替えの戻り道で、カーネルのイメージのコードが走っていた。</p>
+    </div>
+    <div class="step">
+      <p>最後に、誰が書いたコードか。OS <span data-n="lyOs"></span>、カーネル <span data-n="lyKernel"></span>、標準ライブラリ <span data-n="lyStd"></span>、SDK <span data-n="lySdk"></span>、Editor 自身 <span data-n="lyApp"></span>。</p>
+      <p>描くこと（2 回の <code>present_frame</code> の中、割り込みを除く）だけで <span data-n="paint"></span> 命令、全体の <span data-n="paintPct"></span>。Editor のコードは <span data-n="appPct"></span> だった。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="routes" data-title="なぜこう作ったか" id="s10">
+    <h2><span class="no">10</span>なぜこう作ったか</h2>
+    <div class="step">
+      <p><b>文字は OS の DOM に置く。</b>キーを受け取るのも、本文を書き換えるのも OS。x は <span data-n="insertB"></span> 命令目に DOM に入り、Editor が初めて動いたのは <span data-n="edAt"></span> 命令目だった。アプリは「変わった」とだけ知らされる。だから Editor のコードは小さく、OS はアプリを待たずに描き始められる（1 枚目は <span data-n="pfAt"></span> 命令目から）。</p>
+      <p><b>アプリは要求を送る。</b>アプリが画面を変えるには、SET_TEXT のような要求を OS_CALL で送り、返事を待つ。境界を越えるたびに、カーネルが中身を写し、pid を付ける。アプリは自分のページ表の外に触れない。</p>
+      <p><b>OS はカーネルの中で動く。</b>コンポジタも受付もカーネルのスレッドなので、OS とカーネルは関数呼び出しで呼び合える。代わりに、OS の誤りはカーネルを巻き込む。守りの線は、ユーザーモードとカーネルモードのあいだの 1 本だけ。</p>
+      <p><b>弱いところ。</b>描くことが重い。2 枚目は、色が変わった画素が <span data-n="px1"></span> 個なのに、窓全体とタスクバーを描き直して <span data-n="paint1"></span> 命令かかった。また、返事が用意できても、Editor は次のタイマーまで CPU を受け取れない（<span data-n="notifyEdB"></span> 命令目に用意、<span data-n="switch2"></span> 命令目に受け取り）。</p>
+      <h3>ほかの OS と比べると</h3>
+      <div class="cmp-wrap"><table class="cmp">
+        <thead><tr><th></th><th>MyComputer</th><th>xv6（RISC-V）</th><th>Linux（Wayland）</th></tr></thead>
+        <tbody>
+          <tr><td>キーの割り込み</td><td>カーネルの <code>dispatch</code> → <code>keyboard.drain_hw</code></td><td><code>devintr()</code> → <code>uartintr()</code>（UART の 1 文字）</td><td>キーボードのドライバ → 入力のしくみ（evdev）</td></tr>
+          <tr><td>文字を受け取る</td><td>OS のコンポジタ（カーネルのスレッド）が DOM に書く</td><td><code>consoleintr()</code> がカーネルの <code>cons.buf</code> に入れ、端末に返す（エコー）</td><td>コンポジタ（ユーザーのプロセス）が <code>/dev/input</code> から読み、ソケットでアプリへ送る</td></tr>
+          <tr><td>アプリに届くもの</td><td>「変わった」（CHANGE）。文字は届かない</td><td><code>read()</code> で 1 行の文字</td><td>キーの番号（<code>wl_keyboard.key</code>）。文字にするのはアプリ</td></tr>
+          <tr><td>文字のありか</td><td>OS の DOM</td><td><code>read()</code> で受け取ったプロセスのバッファ</td><td>アプリのメモリ（ウィジェットの木）</td></tr>
+          <tr><td>描く人</td><td>OS（DOM から）</td><td>無し（文字は UART から端末へ）</td><td>アプリが自分の絵を描き、コンポジタが重ねる</td></tr>
+          <tr><td>画面に出す</td><td>裏の画面を表へ写す（DISPLAY_SWAP）</td><td>―</td><td>KMS で表示する絵を替える（page flip）</td></tr>
+        </tbody>
+      </table></div>
+      <p>xv6 には画面も窓もない。Linux は、文字も絵もアプリが持つ。MyComputer は、ブラウザの DOM のように画面の木を OS が持ち、アプリは要求でそれを変える。</p>
+    </div>
+  </section>
+
+  <section class="sec" id="s11">
+    <h2><span class="no">11</span>やってみる</h2>
+    <div class="task">
+      <h3>1. 機械を自分で起動して、層ごとの行を見る</h3>
+      <p>エミュレータは画面を出さずに（<code>--headless</code>）走らせられる。<code>--step</code> は、その数の命令か、CPU が初めて WFI で眠るまで走らせて止める。ディスクはいつも写しを使う。OS がファイルを書くと、エミュレータはそれをディスクのファイルにそのまま書くから。<code>make build</code> のあとで、1 秒ほど。</p>
+      <pre class="sh">cp --sparse=always build/disk.img /tmp/disk.img
+runtime/MyEmulator/target/release/myemu -i build/firmware_linked.mbin --disk /tmp/disk.img --headless --step 200000000</pre>
+      <p>手元で取った出力（途中を … で省いた）：</p>
+      <pre class="out">firmware: booting system...
+firmware: loading OS from SSD...
+firmware: OS loaded. Jumping to Kernel...
+kernel: boot
+kernel: arch init
+kernel: heap ready
+mmu: paging enabled
+kernel: dom ready
+kernel: fs ready
+app: installed Editor (apps/editor)
+…
+kernel: spawning shell task
+Starting OS shell...
+MyOS&gt; loader: loading MBIN v2 (entry=0x40000000, text_sz=139988, data_sz=7248, bss_sz=0)
+loader: loading MBIN v2 (entry=0x40000000, text_sz=114844, data_sz=6864, bss_sz=0)
+ui: click the button (window must have focus)
+loader: loading MBIN v2 (entry=0x40000000, text_sz=46924, data_sz=1756, bss_sz=0)
+[STEP] CPU idle (WFI) after 26608534 instruction(s)
+…
+PC: 0x00177D9C</pre>
+      <p>ファームウェアの 3 行のあと、カーネルのイメージが動き出す。<code>kernel:</code> と <code>mmu:</code> の行は起動の処理、dom・fs・app の行は OS の準備。<code>loader</code> の 3 行は Editor・Terminal・sh の .mbin を読んだ所で、1 行目の <code>text_sz=139988</code> は <code>editor.mbin</code> のコードのバイト数と同じ。最後の PC は <code>wfi_cpu</code> の中（<code>build/kernel_linked.mbin.map</code> の <code>0x00177D98 wfi_cpu</code> の 4 バイトあと）。</p>
+    </div>
+    <div class="task">
+      <h3>2. 数を 1 つ変えて、CPU がどの層にいるかを見る</h3>
+      <p><code>--step</code> の数だけを変えて、同じ起動を早く止める。</p>
+      <pre class="sh">runtime/MyEmulator/target/release/myemu -i build/firmware_linked.mbin --disk /tmp/disk.img --headless --step 2000
+runtime/MyEmulator/target/release/myemu -i build/firmware_linked.mbin --disk /tmp/disk.img --headless --step 3000000</pre>
+      <p>手元で取った出力（レジスタの行を一部省いた）：</p>
+      <pre class="out">firmware: booting system...
+firmware: loading [STEP] paused after 2000 instruction(s)
+…
+PC: 0x00000070
+…
+firmware: OS loaded. Jumping to Kernel...
+kernel: boot
+kernel: arch init
+kernel: heap ready
+[STEP] paused after 3000000 instruction(s)
+…
+PC: 0x0012FE34</pre>
+      <p>2,000 命令目の PC は <code>0x00000070</code>。<code>build/firmware_linked.mbin.map</code> では <code>0x00000008 print_str</code> と <code>0x000000F0 load_block</code> のあいだで、ファームウェアが 2 行目を書いている途中。300 万命令目の PC はカーネルのイメージの中にある。</p>
+      <pre class="sh">grep "^0x0012F" build/kernel_linked.mbin.map</pre>
+      <pre class="out">0x0012F130 mmu_read_user_word
+0x0012F468 mmu_write_user_word
+0x0012F6BC mmu_map_range
+0x0012FAF8 map_identity_tables</pre>
+      <p><code>0x0012FE34</code> より前で一番近いのは <code>map_identity_tables</code>。カーネルがページ表を作っている所で、次に「mmu: paging enabled」が出る。止める数を変えると、止まる層が変わる。試したら <code>rm /tmp/disk.img</code> で写しを消す。</p>
+    </div>
+    <div class="task">
+      <h3>3. x を 1 回打って記録し、この章の段落を見つける</h3>
+      <p>MyProfiler の trace は、システムを起動して Editor に x を打ち、主な関数の呼び出しと割り込みと切り替えを記録する（15 秒ほど）。</p>
+      <pre class="sh">python3 tools/MyProfiler/myprofiler.py trace --out /tmp/trace.json</pre>
+      <p>出力は呼ばれた関数の列。行頭の <code>t0</code> はコンポジタ、<code>t3</code> は Editor、<code>t-1</code> は誰もいない時の席。手元で取った出力の始まり：</p>
+      <pre class="out">wrote /tmp/trace.json (569 events)
+  t-1  kernel   scheduler.resume_after_interrupt
+  t-1  irq      IRQ keyboard
+  t-1  kernel   irq_dispatch.dispatch
+  t-1  kernel   keyboard.drain_hw
+  t-1  kernel   scheduler.resume_after_interrupt
+  t-1  irq      IRQ timer
+  …
+  t0   kernel   dom_widgets.dispatch_key_event
+  t0   kernel   dom_text_edit.edit_key
+  t0   kernel   dom_text_edit.input_insert
+  t0   kernel   dom.fire_change
+  t0   kernel   app_events.forward_ui_event
+  t0   kernel   app_events.push
+  …
+  t3   editor   runtime.call_handler
+  t3   editor   Editor.edited
+  t3   editor   elements.Window_title
+  t3   editor   elements.send_text
+  t3   editor   runtime.send
+  t3   editor   app_transport.request
+  t3   editor   myos_service.call
+  t3   editor   os_call
+  t3   irq      IRQ syscall OS_CALL REQUEST
+  t3   kernel   irq_dispatch.dispatch
+  t3   kernel   syscall.dispatch
+  t3   kernel   os_call_router.handle
+  t3   kernel   request_gateway.request</pre>
+      <p>3〜6 節の段落が、この順に並んでいる。続きから <code>ui_protocol.set_text</code> と <code>compositor.present_frame</code> も探そう。タイマーはホストの時計で鳴るので、鳴る所は走らせるたびに変わる。この手元の例では、キーの割り込みのすぐあとにも鳴り、続きには <code>t4</code>（Terminal）も少し出てくる。</p>
+    </div>
+  </section>
+
+  <section class="sec" id="s12">
+    <h2><span class="no">12</span>確かめる</h2>
+    <details><summary>1. x が DOM に入ったのは何命令目か。そのとき Editor はもう動いていたか。</summary>
+      <div class="ans"><span data-n="insertB"></span> 命令目（<code>input_insert</code> の終わり）。Editor はまだ一度も動いていない。Editor が CPU を受け取るのは <span data-n="edAt"></span> 命令目（4・5 節）。</div></details>
+    <details><summary>2. Editor のハンドラ <code>edited</code> は、打たれた文字を受け取るか。</summary>
+      <div class="ans">受け取らない。CHANGE の出来事が運ぶのは、ノードと種類だけ。本文は OS の DOM にあり、Editor は保存するときに読む（5 節）。</div></details>
+    <details><summary>3. 受付が要求の OWNER を pid で上書きするのはなぜか。</summary>
+      <div class="ans">アプリが入れた値を信じると、ほかのプロセスの窓を書き換えられてしまう。OS は pid で持ち主を確かめてから、ノードを書き換える（6・7 節）。</div></details>
+    <details><summary>4. 2 枚目の絵には、なぜ 1 枚目より多くの命令がかかったのか。</summary>
+      <div class="ans">窓の題を変えると、窓全体とタスクバーが傷になる。傷の四角ごとにデスクトップの木をたどって描き直すので、変わった画素は少なくても、描く量は多い（8 節）。</div></details>
+    <details><summary>5. Editor が CPU を持っていたあいだ、いちばん多く走ったのは誰のコードか。</summary>
+      <div class="ans">カーネルのイメージのコード。<span data-n="thEd"></span> 命令のうち <span data-n="edKernel"></span> 命令で、SYSCALL の先で OS とカーネルが Editor の頼みを片付けていた。Editor のプロセスのコードは <span data-n="spEd"></span> 命令（9 節）。</div></details>
+    <h3>この先の章</h3>
+    <p>この章で通った所を、1 つずつ深く読む。どの章も、同じ x の 1 回か、同じ機械の本物の記録を追う。</p>
+    <div class="next">
+      <a href="learn-cpu.html"><span>2　CPU</span>CPU は 1 命令をどう実行するか</a>
+      <a href="learn-boot.html"><span>3　起動</span>電源から最初のアプリが動くまで</a>
+      <a href="learn-interrupts.html"><span>4・5　割り込みとスレッド</span>1 つの CPU で、何本ものスレッドが動くしくみ</a>
+      <a href="learn-memory.html"><span>6　メモリ</span>番地は誰のものか</a>
+      <a href="learn-syscalls.html"><span>7　システムコール</span>アプリはどう OS に頼むか</a>
+      <a href="learn-requests.html"><span>8　要求と返事</span>プロセスどうしのやりとり</a>
+      <a href="learn-screen.html"><span>9　画面</span>DOM から画素まで</a>
+      <a href="learn-files.html"><span>10　ファイル</span>ディスクの上のファイル</a>
+      <a href="learn-compiler.html"><span>11　コンパイラ</span>コードが機械語になるまで</a>
+      <a href="learn-build.html"><span>12　組み立てと読み込み</span>.mbin ができて動き出すまで</a>
+    </div>
+    <h3>地図と映画</h3>
+    <div class="next">
+      <a href="whole.html"><span>地図で見る</span>全体の地図：MyComputer の 19 の場所</a>
+      <a href="whole.html#at=MyKernel&amp;film=0"><span>映画で見る</span>タイマー割り込み 1 回（Editor に CPU が渡る所）</a>
+      <a href="whole.html#at=MyOS/受付&amp;film=0"><span>映画で見る</span>要求 1 通（題の * が画面に出るまで）</a>
+      <a href="learn-cpu.html"><span>次の章</span>2　CPU は 1 命令をどう実行するか</a>
+    </div>
+  </section>
+</article>
+
+<!-- include: _course/fig.html -->
+</main>
+
+<footer>
+  <h2>記録と、このページの作り方</h2>
+  <ul id="sources"></ul>
+</footer>
+
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>

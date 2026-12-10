@@ -261,6 +261,7 @@ def facts(repos):
 PAGES = [
     ('page/learn-interrupts', 'learn-interrupts.html', ['system/MyKernel/src/kernel/scheduler.unsafe.mln', 'system/MyKernel/src/kernel/irq_dispatch.unsafe.mln',
                                                        'system/MyKernel/src/kernel/thread.unsafe.mln', 'system/MyKernel/src/arch']),
+    ('page/learn-overview', 'learn-overview.html', ['.']),
     ('page/learn-cpu', 'learn-cpu.html', ['runtime/MyEmulator/src/machine/cpu_exec.rs', 'runtime/MyEmulator/src/machine/run_loop.rs',
                                          'runtime/MyEmulator/src/instruction.rs']),
     ('page/learn-memory', 'learn-memory.html', ['system/MyKernel/src/mm', 'runtime/MyEmulator/src/machine/mmu.rs']),
@@ -879,7 +880,9 @@ def main():
             continue
         pages.append({'key': key, 'title': titles[key][0], 'desc': titles[key][1], 'href': href})
         for p in paths:
-            target = by_path.get(p) or next((n for n in all_nodes(root) if n.get('base') == p), None) or part_at(root, p) or dir_node(root, p)
+            # '.' is MyComputer as a whole: the map's first place
+            target = root if p == '.' else (by_path.get(p) or next((n for n in all_nodes(root) if n.get('base') == p), None)
+                                           or part_at(root, p) or dir_node(root, p))
             if target is None:
                 print(f'  page {key}: {p} is not in the map', file=sys.stderr)
                 continue
