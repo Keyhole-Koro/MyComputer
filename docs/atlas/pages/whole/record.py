@@ -272,6 +272,7 @@ PAGES = [
                                                    'system/MyAppFramework/src/runtime']),
     ('page/learn-screen', 'learn-screen.html', ['system/MyOS/src/ui/dom/dom_render.mln', 'system/MyOS/src/ui/graphics.unsafe.mln',
                                                'runtime/MyEmulator/src/machine/dma2d.rs']),
+    ('page/learn-files', 'learn-files.html', ['system/MyOS/src/fs', 'runtime/MyEmulator/src/machine/ssd.rs', 'tools/mkfs.py']),
     ('page/compiler', 'compiler.html', ['toolchain/MyLangCompiler', 'toolchain/MyAssembler']),
     ('page/boot', 'boot.html', ['system/MyFirmware', 'system/MyOS/src/boot']),
     ('page/kernel', 'kernel.html', ['system/MyKernel', 'system/MyOS']),

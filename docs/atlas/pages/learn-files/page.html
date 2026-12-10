@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 10 章 ファイル</title>
+<meta name="description" content="MyComputer で学ぶ 第 10 章：ディスクの上のファイルは何か。Terminal で cat readme.txt と打った 1 回を、パスを引くところから、SSD がブロックを RAM に運び、バイトがプログラムに届くまで、本物のコードと記録で追う。Editor が x を保存した 1 回で、書く側も見る。">
+<style>
+/* include: _course/course.css */
+
+/* ---- this chapter's figures: what a block holds, and the parts that move it ---- */
+:root { --fl-meta: #9aa1f0; --fl-dir: #c3c7f7; --fl-file: #8fcff5; --fl-hit: #4fc7b5; --fl-free: #eef4f9; --fl-ker: #b9c7d6; --fl-busy: #b9bef6; }
+@media (prefers-color-scheme: dark) { :root { --fl-meta: #5960b8; --fl-dir: #3e4585; --fl-file: #2f7fb3; --fl-hit: #23a08f; --fl-free: #142538; --fl-ker: #3a4a5c; --fl-busy: #4b529e; } }
+#fig-view .fl-dim, #fig-view .fl-lbl, #fig-view .fl-addr, #fig-view .fl-axis { fill: var(--fig-dim); }
+#fig-view .fl-addr, #fig-view .fl-hex, #fig-view .fl-mono, #fig-view .fl-ch, #fig-view .fl-num { font-family: var(--font-mono); }
+#fig-view .fl-hex { font-weight: 600; } #fig-view .fl-hex.on { fill: var(--c-blue); font-weight: 700; }
+#fig-view .fl-num { font-weight: 650; }
+#fig-view .fl-bold { font-weight: 700; }
+#fig-view .fl-cell { fill: var(--fl-free); stroke: var(--fig-line); }
+#fig-view .fl-meta { fill: var(--fl-meta); } #fig-view .fl-dirb { fill: var(--fl-dir); } #fig-view .fl-file { fill: var(--fl-file); } #fig-view .fl-ker { fill: var(--fl-ker); }
+#fig-view .fl-hitb { fill: var(--fl-hit); } #fig-view .fl-busy { fill: var(--fl-busy); }
+#fig-view .fl-ink { fill: var(--on-fill); font-weight: 650; }
+#fig-view .fl-ring { fill: none; stroke: var(--c-blue); stroke-width: 2.5; }
+#fig-view .fl-ring.teal { stroke: var(--c-teal); } #fig-view .fl-ring.thin { stroke-width: 1.6; }
+#fig-view .fl-card { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .fl-card.on { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .fl-card.teal { stroke: var(--c-teal); stroke-width: 2; }
+#fig-view .fl-byte { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .fl-byte.f0 { fill: color-mix(in srgb, var(--c-sky) 30%, var(--fig-card)); } #fig-view .fl-byte.f1 { fill: color-mix(in srgb, var(--c-indigo) 26%, var(--fig-card)); }
+#fig-view .fl-byte.f2 { fill: color-mix(in srgb, var(--c-teal) 26%, var(--fig-card)); } #fig-view .fl-byte.f3 { fill: color-mix(in srgb, var(--c-lilac) 55%, var(--fig-card)); }
+#fig-view .fl-byte.f4 { fill: color-mix(in srgb, var(--c-cyan) 24%, var(--fig-card)); }
+#fig-view .fl-byte.hot { stroke: var(--c-blue); stroke-width: 2; } #fig-view .fl-byte.new { fill: color-mix(in srgb, var(--c-teal) 40%, var(--fig-card)); stroke: var(--c-teal); }
+#fig-view .fl-brace { fill: none; stroke: var(--fig-dim); stroke-width: 1.2; }
+#fig-view .fl-row { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .fl-row.alt { fill: var(--fig-soft); }
+#fig-view .fl-row.skip { opacity: 0.45; } #fig-view .fl-row.hit { fill: color-mix(in srgb, var(--c-teal) 22%, var(--fig-card)); stroke: var(--c-teal); stroke-width: 1.8; }
+#fig-view .fl-row.look { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .fl-cursor { fill: var(--c-blue); }
+#fig-view .fl-link { fill: none; stroke: var(--c-blue); stroke-width: 2; } #fig-view .fl-link.head { fill: var(--c-blue); stroke: none; }
+#fig-view .fl-link.dim { stroke: var(--fig-dim); stroke-width: 1.3; } #fig-view .fl-link.dim.head { fill: var(--fig-dim); stroke: none; }
+#fig-view .fl-link.teal { stroke: var(--c-teal); } #fig-view .fl-link.teal.head { fill: var(--c-teal); stroke: none; }
+#fig-view .fl-fill { fill: var(--fl-file); } #fig-view .fl-fill.hit { fill: var(--fl-hit); }
+#fig-view .fl-empty { fill: var(--fig-soft); stroke: var(--fig-line); }
+#fig-view .fl-reg { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .fl-reg.hot { stroke: var(--c-blue); stroke-width: 2.2; }
+#fig-view .fl-reg.busy { fill: color-mix(in srgb, var(--fl-busy) 45%, var(--fig-card)); stroke: var(--fl-busy); stroke-width: 2; }
+#fig-view .fl-reg.done { fill: color-mix(in srgb, var(--c-teal) 24%, var(--fig-card)); stroke: var(--c-teal); stroke-width: 2; }
+#fig-view .fl-tick { stroke: var(--fig-dim); stroke-width: 1.4; } #fig-view .fl-tick.busy { stroke: var(--fl-busy); stroke-width: 2.4; } #fig-view .fl-tick.done { stroke: var(--c-teal); stroke-width: 3; }
+#fig-view .fl-tick.cmd { stroke: var(--c-blue); stroke-width: 3; }
+#fig-view .fl-svc { stroke: var(--c-indigo); stroke-width: 2; stroke-dasharray: 5 3; } #fig-view .fl-svc-t { fill: var(--c-indigo); font-weight: 650; }
+#fig-view .fl-base { stroke: var(--fig-line); stroke-width: 2; }
+#fig-view .fl-bar { fill: var(--fl-file); } #fig-view .fl-bar.hit { fill: var(--fl-hit); } #fig-view .fl-bar.meta { fill: var(--fl-meta); } #fig-view .fl-bar.big { fill: var(--c-sky); }
+#fig-view .fl-bar.zero { fill: var(--fl-busy); } #fig-view .fl-bar.scan { fill: var(--c-cyan); } #fig-view .fl-bar.rest { fill: var(--fig-line); }
+#fig-view .fl-chip { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .fl-chip.r { fill: color-mix(in srgb, var(--c-sky) 26%, var(--fig-card)); stroke: color-mix(in srgb, var(--c-sky) 80%, var(--fig-line)); }
+#fig-view .fl-chip.w { fill: color-mix(in srgb, var(--c-teal) 30%, var(--fig-card)); stroke: var(--c-teal); }
+#fig-view .fl-chip.now { stroke: var(--c-blue); stroke-width: 2.6; } #fig-view .fl-chip.fut { opacity: 0.3; }
+#fig-view .fl-bit { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .fl-bit.one { fill: var(--c-blue); stroke: var(--c-blue); }
+#fig-view .fl-bit.new { fill: var(--c-teal); stroke: var(--c-teal); }
+#fig-view .fl-bitt { font-family: var(--font-mono); font-weight: 650; } #fig-view .fl-bitt.one { fill: var(--on-strong); }
+#fig-view .fl-chbox { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .fl-chbox.r1 { fill: color-mix(in srgb, var(--c-sky) 34%, var(--fig-card)); }
+#fig-view .fl-chbox.r2 { fill: color-mix(in srgb, var(--c-teal) 32%, var(--fig-card)); } #fig-view .fl-chbox.old { fill: color-mix(in srgb, var(--c-sky) 14%, var(--fig-card)); stroke-dasharray: 2 2; }
+#fig-view .fl-ch { font-weight: 600; }
+#fig-view .fl-caret { stroke: var(--c-blue); stroke-width: 3; } #fig-view .fl-caret-t { fill: var(--c-blue); font-weight: 700; }
+#fig-view .fl-ok { fill: var(--c-teal); font-weight: 800; } #fig-view .fl-no { fill: var(--c-coral); font-weight: 800; }
+#fig-view .fl-warn { fill: var(--c-coral); font-weight: 700; }
+#fig-view .fl-zoom { fill: color-mix(in srgb, var(--c-blue) 6%, transparent); stroke: color-mix(in srgb, var(--c-blue) 30%, transparent); }
+#fig-view .fl-band { fill: var(--fig-soft); } #fig-view .fl-band.sys { fill: color-mix(in srgb, var(--c-indigo) 16%, var(--fig-card)); }
+#fig-view .fl-band.irq { fill: color-mix(in srgb, var(--c-coral) 22%, var(--fig-card)); } #fig-view .fl-band.user { fill: color-mix(in srgb, var(--c-teal) 18%, var(--fig-card)); }
+#fig-view .fl-copy { fill: none; stroke: var(--c-teal); stroke-width: 2.4; } #fig-view .fl-copy.head { fill: var(--c-teal); stroke: none; }
+#fig-view .fl-pkt { fill: var(--c-teal); }
+</style>
+</head>
+<body data-ch="10">
+<!-- include: _course/bar.html -->
+
+<main class="chapter">
+<article class="text" id="text">
+  <p class="kicker">MyComputer で学ぶ コンピュータのしくみ　第 10 章</p>
+  <h1>ファイル</h1>
+  <p class="lead">ディスクの上のファイルは、何でできているのか。MyComputer のディスクは 64 KiB のブロックの列で、ファイルは 32 バイトの記録 1 行と、先頭の 4 バイトでつながるブロックの鎖でできている。Terminal に <code>cat readme.txt</code> と打った 1 回を、パスを引くところから、SSD がブロックを RAM に運び、バイトが cat に届くまで、本物のコードと記録で追う。最後に、Editor が <code>x</code> を保存した 1 回で、書く側も見る。</p>
+  <ol class="points" aria-label="この章でわかること">
+    <li><b>ファイルの形</b>：ブロック 1 の表に、32 バイトの記録（名前・最初のブロック・大きさ・印・親）がある。中身は、先頭 4 バイトで次を指すブロックの鎖に入っている。</li>
+    <li><b>読むしくみ</b>：パスを 1 段ずつ表で引き、SSD の番地にブロックの番号と写し先を書いて、終わるまで STATUS を読み続ける。キャッシュは無く、毎回ディスクから 64 KiB を読む。</li>
+    <li><b>ファイル記述子</b>：open は記述子の表の 1 行に、最初のブロック・大きさ・offset を写す。read は offset から読んで進める。write は offset を見ず、いつも末尾に足す。</li>
+  </ol>
+  <p class="prereq">前提：割り込み（4・5 章）と、アプリが OS を呼ぶ syscall（7 章）がだいたいわかっていれば読める。番地とページ表は 6 章。右の図は、いま読んでいる段落に合わせて動く。図の下の ▶ で次の段落へ進める。</p>
+
+  <section class="sec" data-fig="disk" data-title="ディスクは 64 KiB のブロックの列" id="s1">
+    <h2><span class="no">1</span>ディスクは 64 KiB のブロックの列</h2>
+    <div class="step" data-hl="fs.config::BLOCK_SIZE   = 65536||BLOCK_COUNT  = 16384;;mkfs.write::f.truncate(DISK_SIZE)||f.seek(block * BLOCK_SIZE)" data-dur="1800">
+      <p>MyComputer のディスク（SSD）は、エミュレータが 1 つのファイル <code>build/disk.img</code> として持つ。<b data-n="blockCount"></b> 個のブロックに分かれ、1 ブロックは <b data-n="blockBytes"></b> バイト（<span data-n="blockKiB"></span> KiB）。全部で <span data-n="diskGiB"></span> GiB。読むのも書くのも、いつもブロック 1 つ丸ごとだ。</p>
+      <p>使っているのは、先頭のブロック 0〜<span data-n="usedLast" data-raw></span> と、カーネルの置き場 <span data-n="kernelFirst" data-raw></span>〜<span data-n="kernelLast" data-raw></span> だけ。イメージを作る <code>tools/mkfs.py</code> は、ファイルを <span data-n="diskGiB"></span> GiB に伸ばしてから、使うブロックだけを書く。書かなかった所はホストのディスクで場所を取らないので、<span data-n="diskGiB"></span> GiB のイメージが、ホストでは <span data-n="hostMB"></span> MiB しかない。</p>
+      <figure class="code" data-code="fs.config"></figure>
+      <figure class="code" data-code="mkfs.write"></figure>
+    </div>
+    <div class="step" data-hl="mkfs.write::struct.pack_into(&quot;&gt;III&quot;, sb, 0, MAGIC, VERSION, MAX_FILES);;fs.init::case ssd.read_block(fs_config.SB_BLOCK, g_buf) of {||if (buf_word(0) != fs_config.MAGIC) {||format();" data-dur="1600">
+      <p>ブロック 0 はスーパーブロック。先頭の <span data-n="sbBytes"></span> バイトに、<code>'MFS1'</code>（<span class="mono" data-x="magic"></span>）、版 <span data-n="version"></span>、ファイルの数の上限 <span data-n="maxFiles"></span> の 3 語が入る。数はどれもビッグエンディアン（上の桁のバイトが先）。残りは 0。</p>
+      <p>起動の <code>fs.init</code> はブロック 0 を読み、最初の語が <code>'MFS1'</code> でなければディスクを作り直す（<code>format</code>）。確かめるのはこの 1 語だけで、版と上限は OS のどこからも読まれない。</p>
+      <figure class="code" data-code="fs.init"></figure>
+    </div>
+    <div class="step" data-hl="mkfs.bitmap::self.bitmap[block &gt;&gt; 3] |= 1 &lt;&lt; (block &amp; 7)||self.mark(KERNEL_BLOCK + i)||KERNEL_BLOCK = 16000" data-dur="2200">
+      <p>ブロック 2 はビットマップ。ブロック 1 つにビット 1 つで、使っていれば 1。バイトの下のビットから、ブロック 0、1、2…と並ぶ。今のディスクでは先頭の 4 バイトが <span class="mono" data-x="bm0"></span> で、ブロック 0〜<span data-n="usedLast" data-raw></span> の <span data-n="usedBlocks"></span> 個に 1 が立っている。<span data-n="blockCount"></span> 個のブロックの分は、<span data-n="bitmapBytes"></span> バイトで足りる。</p>
+      <p>カーネルの <span data-n="kernelBlocks"></span> ブロックにもビットを立て（<span data-n="kernelByte0" data-raw></span>〜<span data-n="kernelByte1" data-raw></span> 番のバイト）、ファイルの置き場として配られないようにしてある。カーネルはファイルではない。ファームウェアがブロック <span data-n="kernelFirst" data-raw></span> から順に読む（3 章）。</p>
+      <figure class="code" data-code="mkfs.bitmap"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="record" data-title="ファイルは 32 バイトの記録と、ブロックの鎖" id="s2">
+    <h2><span class="no">2</span>ファイルは 32 バイトの記録と、ブロックの鎖</h2>
+    <div class="step" data-hl="mkfs.table::table[off : off + NAME_MAX] = name.encode().ljust(NAME_MAX, b&quot;\0&quot;)||struct.pack_into(&quot;&gt;IIII&quot;, table, off + NAME_MAX, first, size, flags, parent_code)" data-dur="2400">
+      <p>ブロック 1 は記録の表。32 バイトの行が <span data-n="maxFiles"></span> 行あり、1 行が 1 つのファイルかディレクトリ。<code>readme.txt</code> は <span data-n="rIdx" data-raw></span> 番の行で、ブロック 1 の先頭から <span data-n="rOff" data-raw></span> バイトの所（<span data-n="rIdx" data-raw></span> × 32）にある。行の番号は 0 から数える。</p>
+      <p>先頭 16 バイトが名前（<span data-n="nameChars"></span> 字までと、終わりの 0）。続く 4 語が、最初のブロック <span data-n="rFirst" data-raw></span>、大きさ <span data-n="rSize"></span> バイト、印 0、親 0。最初のブロックが 0 の行は空き。使っているかどうかの印を、別には持たない。</p>
+      <figure class="code" data-code="mkfs.table"></figure>
+    </div>
+    <div class="step" data-hl="fs.dirs::flags` bit 0 marks a directory||parent's entry index + 1||export const i32 FLAG_DIR = 1;" data-dur="2200">
+      <p>ディレクトリも同じ表の 1 行で、印のビット 0 が 1 になっている。中にあるものは、親の欄に「ディレクトリの行の番号 + 1」を持つ。<code>/bin</code> は 0 番の行なので、<code>/bin/cat</code> の行（<span data-n="catIdx" data-raw></span> 番）の親は <span data-n="catParent" data-raw></span>。ルートにあるものは親が 0。</p>
+      <p>木は、平らな表 1 枚の中の、行から行への番号でできている。今のディスクで使っている <span data-n="records"></span> 行のうち、ディレクトリが <span data-n="dirs"></span>（<code>/bin</code> と <code>/apps</code>）、ファイルが <span data-n="files"></span>。</p>
+      <figure class="code" data-code="fs.dirs"></figure>
+    </div>
+    <div class="step" data-hl="mkfs.add::chunks = [data[i : i + PAYLOAD]||struct.pack_into(&quot;&gt;I&quot;, buf, 0, nxt)||buf[4 : 4 + len(chunk)] = chunk" data-dur="2600">
+      <p>中身はデータブロックに入る。どのブロックも、先頭 4 バイトが次のブロックの番号で、0 なら終わり。残りの <span data-n="payload"></span> バイトに中身が入る。<code>readme.txt</code> はブロック <span data-n="rFirst" data-raw></span> の 1 つだけ。つなぎは 0、続く <span data-n="rSize"></span> バイトが本文で、あとの <span data-n="rZeros"></span> バイトは 0。</p>
+      <p>大きいファイルはつながる。<code>/apps/editor</code>（<span data-n="edSize"></span> バイト）は <span data-x="edChain"></span>。最後のブロックには <span data-n="edLast"></span> バイトしか入っていない。</p>
+      <figure class="code" data-code="mkfs.add"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="lookup" data-title="パスから記録を引く" id="s3">
+    <h2><span class="no">3</span>パスから記録を引く</h2>
+    <div class="step" data-hl="console.open_exec::bool has_slash = case path.find(&quot;/&quot;)||spawn_path.append(&quot;bin/&quot;);||spawn_path.append(&quot;apps/&quot;);||Option&lt;i32&gt; direct = try_open(path)?;" data-dur="1600">
+      <p>Enter を押すと、sh は行を <code>cat</code> と <code>readme.txt</code> に分け、OS_CALL の PROC_SPAWN（プロセスを作る呼び出し）で、<code>cat</code> を起こすよう OS に頼む。Enter から <b data-n="spawnAt"></b> 命令目。</p>
+      <p>カーネルの <code>open_executable</code> は、名前に <code>/</code> が無いので、<code>bin/cat</code>、<code>apps/cat</code>、<code>cat</code> の順に開いてみる。最初の <code>bin/cat</code> で見つかる。</p>
+      <figure class="code" data-code="console.open_exec"></figure>
+    </div>
+    <div class="step" data-hl="fs.split_path::while (i &lt; path.length &amp;&amp; path.byte(i) != '/') {||i32 dir = case find_entry_in(parent_code, out_name.as_str()) of {||parent_code = dir + 1;;;fs.find_entry_in::ssd.read_block(fs_config.ENTRY_BLOCK, g_buf).ok()?;||if (buf_word(off + 16) != 0) {||if (buf_word(off + 28) == parent_code) {||if (name_match(off, name)) {" data-dur="2200">
+      <p><code>fs.open</code> の中の <code>split_path</code> が、パスを <code>/</code> で区切って前から 1 段ずつ引く。まず <code>bin</code> を、ルート（親 0）の中から。</p>
+      <p><code>find_entry_in</code> は、ブロック 1 を丸ごと <code>g_buf</code>（FS の 64 KiB の作業場）に読み、0 番の行から順に「使っていて、親が合い、名前が合う」行を探す。0 番の <code>bin</code> がすぐに当たる。印がディレクトリなので、次の段の親は 0 + 1 = 1。</p>
+      <figure class="code" data-code="fs.split_path"></figure>
+      <figure class="code" data-code="fs.find_entry_in"></figure>
+    </div>
+    <div class="step" data-hl="fs.find_entry_in::ssd.read_block(fs_config.ENTRY_BLOCK, g_buf).ok()?;||if (buf_word(off + 28) == parent_code) {||return Some(idx);" data-dur="2200">
+      <p>次に <code>cat</code> を、親 1 の中から。<code>find_entry_in</code> はブロック 1 をもう一度読む。さっき読んだばかりでも、覚えていないからだ。0 番と 1 番の行は親が 0 なので、名前を見ずに飛ばす。<span data-n="catIdx" data-raw></span> 番の <code>cat</code> で止まる。</p>
+    </div>
+    <div class="step" data-hl="fs.open::bool is_directory = is_dir(idx)?;||i32 fd = case find_free_fd() of {||i32 off = load_entry(idx)?;||offset: 0,||first_block: buf_word(off + 16),||file_size: buf_word(off + 20),;;fs.load_entry::ssd.read_block(entry_block(idx), g_buf)?;" data-dur="2400">
+      <p><code>open</code> は続けて、<code>is_dir</code> でディレクトリでないことを確かめ、空いている記述子の行を選び、<code>load_entry</code> で記録を読んで、最初のブロック <span data-n="cFirst" data-raw></span> と大きさ <span data-n="cSize"></span> を写す。offset は 0。</p>
+      <p><code>is_dir</code> も <code>load_entry</code> も、そのたびにブロック 1 を読む。1 つのファイルを開くのに、同じ 64 KiB を <b data-n="spawnR1"></b> 回読んだ。<code>open</code> 全体で <span data-n="exeOpenLen"></span> 命令。</p>
+      <figure class="code" data-code="fs.open"></figure>
+      <figure class="code" data-code="fs.load_entry"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="ssd" data-title="SSD がブロックを運ぶ" id="s4">
+    <h2><span class="no">4</span>SSD がブロックを運ぶ</h2>
+    <div class="step" data-hl="console.spawn_file::fs.seek(file.fd, 0, SeekWhence::End)||heap.alloc(size)||fs.read(file.fd, image.addr, size);;ssd.regs::mem.write_word(SSD_BLOCK_ADDR, block_num);||mem.write_word(SSD_ADDR_ADDR, buf_addr);||mem.write_word(SSD_CMD_ADDR, SSD_CMD_READ);;;emu.ssd_begin::self.block = value;||self.buf_addr = value;||self.status = SSD_STATUS_BUSY;||self.pending_cmd = Some(" data-dur="2600">
+      <p>中身を読む。<code>spawn_file</code> は seek で大きさ <span data-n="cSize"></span> を知り、ヒープに同じだけ取って、<code>fs.read</code> で丸ごと読む。<code>fs.read</code> は最初のブロック <span data-n="cFirst" data-raw></span> から始める。</p>
+      <p><code>ssd.read_block</code> は、まず SSD の番地に 3 語書く。BLOCK（<span class="mono" data-x="regBlock"></span>）に <span data-n="cFirst" data-raw></span>、ADDR（<span class="mono" data-x="regAddr"></span>）に写し先の <code>g_buf</code>（<span class="mono" data-x="gbuf"></span>）、CMD（<span class="mono" data-x="regCmd"></span>）に 1（読め）。エミュレータの SSD は、CMD を受けるとブロックと写し先を覚え、STATUS を BUSY（1）にする。まだ何も写さない。</p>
+      <figure class="code" data-code="console.spawn_file"></figure>
+      <figure class="code" data-code="ssd.regs"></figure>
+      <figure class="code" data-code="emu.ssd_begin"></figure>
+    </div>
+    <div class="step" data-hl="ssd.wait::bool was_enabled = irq.save_disable();||i32 status = mem.read_word(SSD_STATUS_ADDR);||while (status == SsdStatus::BUSY) {||wfi_cpu();;;emu.wfi::if self.cpu.interrupt_enable {" data-dur="2800">
+      <p>カーネルは割り込みを止めたまま、STATUS（<span class="mono" data-x="regStatus"></span>）を読み続けて待つ（ポーリング）。ループの中の <code>wfi_cpu</code> は WFI（割り込みが来るまで休む命令）を実行するが、割り込みが止まっているときの WFI は何もしない、とエミュレータに書いてある。だから CPU は休まず、1 回り <span data-n="pollGap"></span> 命令で STATUS を読み直す。</p>
+      <p>今回は、CMD を書いてから <b data-n="fPolls"></b> 回目に読んだ STATUS が DONE だった。そこまで <b data-n="fWait"></b> 命令。</p>
+      <figure class="code" data-code="ssd.wait"></figure>
+      <figure class="code" data-code="emu.wfi"></figure>
+    </div>
+    <div class="step" data-hl="emu.poll::if self.execution.service_ticks == 0||self.poll_devices();||% 1000;;emu.ssd_service::file.seek(SeekFrom::Start(offset))||file.read_exact(&amp;mut buf)||assert!(ram.write(addr, &amp;data)||self.interrupts.raise_irq(IRQ_CAUSE_SSD);" data-dur="2600">
+      <p>写すのはエミュレータの実行ループで、命令を <span data-n="pollEvery"></span> 回実行するごとに装置を見回るときだけ。見回りで SSD は、ホストの <code>disk.img</code> のブロック <span data-n="cFirst" data-raw></span> の場所から <span data-n="blockBytes"></span> バイトを読み、RAM の <span class="mono" data-x="gbuf"></span> からに書き、STATUS を DONE（2）にして、割り込みの理由 <span data-n="causeSsd"></span>（SSD）を立てる。</p>
+      <p>CPU から見ると、64 KiB が命令と命令のあいだに一度に現れる。CPU が 1 語ずつ運ぶのではない。待つ長さは、CMD を書いた時に次の見回りまでどれだけ残っていたかで決まる。<code>cat readme.txt</code> の <span data-n="catOps"></span> 回の読み込みでは <span data-n="waitMin"></span>〜<span data-n="waitMax"></span> 命令だった。</p>
+      <figure class="code" data-code="emu.poll"></figure>
+      <figure class="code" data-code="emu.ssd_service"></figure>
+    </div>
+    <div class="step" data-hl="fs.read_words::if (((buf + read_total) &amp; 3) == 0 &amp;&amp; (in_block &amp; 3) == 0) {||mem.copy_words(buf + read_total, g_buf + 4 + in_block, words);" data-dur="2000">
+      <p>ブロックは <code>g_buf</code> に入っただけで、まだ写し先のヒープには無い。<code>fs.read</code> は、つなぎの 4 バイトの後ろから <span data-n="cSize"></span> バイトを、<span data-n="copyWords"></span> 語、<code>mem.copy_words</code> でヒープへ写した（<span data-n="copyLen"></span> 命令）。運ぶのは SSD が 1 回、写すのは CPU が <span data-n="copyWords"></span> 回。</p>
+      <p>このあと <code>loader</code> が、cat のページを用意して、ヒープの中身をもう一度そこへ写す（<span data-n="loaderLen"></span> 命令、12 章）。ヒープの写しは捨てられる。</p>
+      <figure class="code" data-code="fs.read_words"></figure>
+    </div>
+    <div class="step" data-hl="k.dispatch::i32 IRQ_CAUSE_SSD    = 8;||i32 cause = mem.read_word(IRQ_CAUSE_ADDR);||mem.write_word(IRQ_CAUSE_ADDR, cause);||sp = scheduler.resume_after_interrupt(sp);" data-dur="2400">
+      <p>SSD が立てた割り込みの印は、だれにも使われない。syscall の中は割り込みが止まっているので、印は syscall から戻った直後に入る。いくつ読み込んでも、印は 1 つにまとまる。</p>
+      <p>カーネルの <code>dispatch</code> は、理由の語を読んで書き戻す（受け取った合図）が、SSD（<span data-n="causeSsd"></span>）を見る <code>if</code> が無い。何もせずに戻るだけで <span data-n="ssdCost"></span> 命令。この 1 回で SSD の印のある割り込みは <b data-n="ssdIrqs"></b> 回入り、<span data-n="ssdMix"></span>だった。</p>
+      <figure class="code" data-code="k.dispatch"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="fd" data-title="open：記述子の表の 1 行" id="s5">
+    <h2><span class="no">5</span>open：記述子の表の 1 行</h2>
+    <div class="step" data-hl="cat.main::i32 fd = case fs.open(path) of {;;fss.open::|| !copy_in_path(caller, open.path, open.path_length)) { return Ok(_); }||r = fs.open(g_path.as_str());||keep(r, caller);||reply&lt;Result&lt;i32, FsError&gt;&gt;(caller, open.result_out, &amp;r);" data-dur="1800">
+      <p>cat が動き出す（<span data-n="mainAt"></span> 命令目）。cat は <code>readme.txt</code> を <code>fs.open</code> で開く。アプリの側の <code>fs.open</code>（MyStdLib）は、パスの番地と長さを記録に詰めて、OS_CALL の FS_OPEN で渡す。</p>
+      <p>カーネルは、パスを自分の <code>g_path</code>（<span data-n="pathMax"></span> バイト）に写してから、3 節と同じ <code>fs.open</code> を呼ぶ。cat のメモリを直接は使わない。</p>
+      <figure class="code" data-code="cat.main"></figure>
+      <figure class="code" data-code="fss.open"></figure>
+    </div>
+    <div class="step" data-dur="2400">
+      <p><code>readme.txt</code> には <code>/</code> が無いので、ルート（親 0）の中から 1 回で引く。<code>find_entry_in</code> は 0 番の行から見て、親が 0 の行（<code>bin</code>、<code>apps</code>、<code>readme.txt</code>）でだけ名前を比べ、<span data-n="rIdx" data-raw></span> 番で止まる。名前を比べたのは <span data-n="nameMatches"></span> 回。</p>
+      <p>ここでも <code>is_dir</code> と <code>load_entry</code> を合わせて、ブロック 1 を <b data-n="openR1"></b> 回読んだ。FS_OPEN の syscall 全体で <span data-n="openLen"></span> 命令。</p>
+    </div>
+    <div class="step" data-hl="fs.fd::i32 entry_idx;||i32 offset;||i32 first_block;||i32 file_size;||Option&lt;Pid&gt; owner;||OpenFile g_fd_table[8];;;fs.give::f.owner = Some(owner);||return !file || holds_file(fd, caller);" data-dur="2200">
+      <p>記述子の表は、システム全体で 1 つ、<span data-n="fdMax"></span> 行。0〜2 はシリアルの入出力に取ってあり、ファイルは 3 から。空いていた 3 番の行に、記録の番号 <span data-n="rIdx" data-raw></span>、offset 0、最初のブロック <span data-n="rFirst" data-raw></span>、大きさ <span data-n="rSize"></span> が入る。cat が受け取る「記述子」は、この行の番号 3 にすぎない。</p>
+      <p><code>give_to</code> が持ち主を cat（pid <span data-n="catPid"></span>）にする。ほかのプロセスが 3 番を使おうとすると、<code>usable_by</code> が断る。</p>
+      <figure class="code" data-code="fs.fd"></figure>
+      <figure class="code" data-code="fs.give"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="read" data-title="read：offset から読む" id="s6">
+    <h2><span class="no">6</span>read：offset から読む</h2>
+    <div class="step" data-hl="std.read::buffer: chunk.text.as_ptr(), size: 127, result_out: &amp;result||bytes[got] = (char)0;;;fss.read_user::if (want &gt; 512) { want = 512; }||Result&lt;i32, FsError&gt; r = fs.read(fd, (i32)(&amp;g_io[0]), want);||user_memory.copy_out(caller, user_buf.plus(total), &amp;g_io[0], got);" data-dur="1800">
+      <p>cat は <code>fs.read(fd)</code> を繰り返す。1 回に頼むのは <span data-n="chunk"></span> バイト。答えを入れる <code>Text&lt;128&gt;</code> に、終わりの 0 を 1 つ足せるように。</p>
+      <p>カーネルの <code>read_user</code> は、<span data-n="ioChunk"></span> バイトの <code>g_io</code> を通して <code>fs.read</code> を呼び、読めた分を cat のメモリへ写す。</p>
+      <figure class="code" data-code="std.read"></figure>
+      <figure class="code" data-code="fss.read_user"></figure>
+    </div>
+    <div class="step" data-hl="fs.read_head::i32 remaining = f.file_size - f.offset;||i32 skip = f.offset / fs_config.PAYLOAD;||i32 in_block = f.offset % fs_config.PAYLOAD;;;fs.read_copy::ssd.read_block(block, g_buf)?;||mem.copy_words(buf + read_total, g_buf + 4 + in_block, words);||set_ram_byte(buf + read_total, c);||f.offset = f.offset + read_total;" data-dur="2600">
+      <p><code>fs.read</code> は、残り <span data-n="rSize"></span> − 0 バイトから <span data-n="chunk"></span> を読む。offset 0 は最初のブロックの中なので、飛ばすブロックは無い。ブロック <span data-n="rFirst" data-raw></span> を丸ごと <code>g_buf</code> に読み（4 節と同じ手順）、どちらの番地も 4 の倍数なので、<span data-n="r1Words"></span> 語（<span data-n="r1WordBytes"></span> バイト）を語で、残りの <span data-n="r1Bytes"></span> バイトを 1 バイトずつ写す。</p>
+      <p>そして offset を <span data-n="chunk"></span> に進め、表の行に書き戻す。<code>fs.read</code> 全体で <span data-n="r1Len"></span> 命令。</p>
+      <figure class="code" data-code="fs.read_head"></figure>
+      <figure class="code" data-code="fs.read_copy"></figure>
+    </div>
+    <div class="step" data-hl="fss.read_user::user_memory.copy_out(caller, user_buf.plus(total), &amp;g_io[0], got);" data-dur="2200">
+      <p><code>read_user</code> が <code>g_io</code> の <span data-n="chunk"></span> バイトを cat のメモリへ写す。範囲を cat のページ表で確かめてから 1 バイトずつ写すので、<span data-n="copyOutLen"></span> 命令（6 章）。FS_READ の syscall 全体は <span data-n="r1Sys"></span> 命令で、<code>fs.read</code> はその <span data-n="r1Share"></span> だった。</p>
+      <p>cat はそれを端末に書く。WRITE の syscall は <span data-n="printLen"></span> 命令かかった。文字を Terminal の DOM に足す仕事で、9 章の話になる。</p>
+    </div>
+    <div class="step" data-hl="fs.read_copy::if (((buf + read_total) &amp; 3) == 0 &amp;&amp; (in_block &amp; 3) == 0) {||i32 c = buf_byte(4 + in_block);||set_ram_byte(buf + read_total, c);" data-dur="2400">
+      <p>2 回目。offset は <span data-n="r2Off" data-raw></span>。<code>fs.read</code> はブロック <span data-n="rFirst" data-raw></span> をまた丸ごと読み直す。<span data-n="r2Off" data-raw></span> は 4 の倍数でないので語では写せず、残りの <span data-n="r2Bytes"></span> バイトを 1 バイトずつ写した。<code>fs.read</code> は <span data-n="r2Len"></span> 命令で、1 回目の <span data-n="r1Len"></span> 命令より長い。offset は <span data-n="rSize"></span> になる。</p>
+    </div>
+    <div class="step" data-hl="fs.read_head::if (remaining &lt;= 0) {;;fs.close::g_fd_table[fd] = OpenFile::Unused;" data-dur="2400">
+      <p>3 回目は残りが 0 なので、ディスクを読まずに 0 を返す（<span data-n="r3Len"></span> 命令）。cat は 0 を受け取ってファイルを閉じ、<span data-n="endAt"></span> 命令目に終わる。</p>
+      <p><code>close</code> は行の種類を <code>Unused</code> に替えるだけで、数は消さない。終わったあとのメモリでも、3 番の行には <span data-n="rIdx" data-raw></span>、<span data-n="fdOffset"></span>、<span data-n="rFirst" data-raw></span>、<span data-n="rSize"></span> と cat の pid <span data-n="catPid"></span> が残っていた。<code>g_io</code> にも、2 回目の <span data-n="r2Bytes"></span> バイトの後ろに、1 回目の <span data-n="left1"></span> バイトがそのまま残っていた。</p>
+      <figure class="code" data-code="fs.close"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="write" data-title="書く：いつも末尾に足す" id="s7">
+    <h2><span class="no">7</span>書く：いつも末尾に足す</h2>
+    <div class="step" data-hl="editor.write_to::MFS writes are append-only, so Save removes||fs.remove(name.as_str());||i32 fd = case fs.create(name.as_str()) of {||case fs.write(fd, body) of {||fs.close(fd);" data-dur="2000">
+      <p>Editor に <code>x</code> と打ち、Ctrl+S で <code>memo.txt</code> と名前をつけて保存する。Editor の <code>write_to</code> は、まず <code>fs.remove</code> で同じ名前を消す。MFS の write は末尾に足すことしかできないので、保存は「消して作り直す」になる、とコメントにある。</p>
+      <p><code>memo.txt</code> はまだ無い。<code>find_entry_in</code> は <span data-n="maxFiles"></span> 行をすべて見て、無いと答えるまでに <span data-n="removeScan"></span> 命令かかった。</p>
+      <figure class="code" data-code="editor.write_to"></figure>
+    </div>
+    <div class="step" data-hl="fs.make_entry::case find_entry_in(parent_code, clean_name.as_str()) of {||i32 idx = case find_free_entry() of {||i32 first = case alloc_block() of {;;fs.alloc_block::ssd.read_block(fs_config.BITMAP_BLOCK, g_buf).ok()?;||bitset.find_clear(bits, fs_config.BLOCK_COUNT, fs_config.DATA_START)||bitset.set(bits, b);||ssd.write_block(fs_config.BITMAP_BLOCK, g_buf).ok()?;" data-dur="2400">
+      <p>次は <code>fs.create</code> の <code>make_entry</code>。同じ名前が無いことをもう一度確かめ（また <span data-n="maxFiles"></span> 行で <span data-n="createScan"></span> 命令）、空いている行を探す（<span data-n="freeRow" data-raw></span> 番）。</p>
+      <p><code>alloc_block</code> は、ビットマップのブロック 2 を読み、ブロック 3 から先で 0 のビットを探す。最初の 0 はブロック <span data-n="newBlock" data-raw></span>。そのビットを立てて、ブロック 2 を書き戻す。<span data-n="bmByte" data-raw></span> 番のバイトが <span class="mono" data-x="bmBefore"></span> から <span class="mono" data-x="bmAfter"></span> になる。</p>
+      <figure class="code" data-code="fs.make_entry"></figure>
+      <figure class="code" data-code="fs.alloc_block"></figure>
+    </div>
+    <div class="step" data-hl="fs.alloc_block::set_buf_word(i, 0);;;fs.make_entry::zero_buf();||ssd.write_block(first, g_buf)?;||i32 off = load_entry(idx)?;||set_buf_word(off + 16, first);||ssd.write_block(entry_block(idx), g_buf)?;" data-dur="2600">
+      <p>新しいブロックを 0 にする。<code>zero_buf</code> は <code>g_buf</code> の <span data-n="zeroWords"></span> 語に、0 を 1 語ずつ書く。1 語ごとに関数を 2 つ呼ぶので、<b data-n="zeroLen"></b> 命令（1 語 <span data-n="zeroPerWord"></span> 命令）。保存（<code>write_to</code>）の命令の <span data-n="zeroPct"></span> がここだった。</p>
+      <p>それをブロック <span data-n="newBlock" data-raw></span> に書く。次にブロック 1 を読み、<span data-n="freeRow" data-raw></span> 番の行に名前と <span data-n="newBlock" data-raw></span>、大きさ 0、印 0、親 0 を入れて、ブロック 1 を書く。</p>
+    </div>
+    <div class="step" data-hl="fs.write::i32 file_size = f.file_size;||ssd.read_block(block, g_buf)?;||i32 in_block = file_size % fs_config.PAYLOAD;||set_buf_byte(4 + in_block, c);||ssd.write_block(block, g_buf)?;;;fs.finish_write::i32 off = load_entry(idx)?;||set_buf_word(off + 20, new_size);||ssd.write_block(entry_block(idx), g_buf)?;" data-dur="2800">
+      <p><code>create</code> は続けて <code>open</code> する（ブロック 1 を 3 回）。そして FS_WRITE で <code>x</code> の 1 バイトを渡す。<code>fs.write</code> は offset を見ない。最初のブロックから鎖をたどって最後のブロックを探し（ブロック <span data-n="newBlock" data-raw></span> を読む）、大きさ 0 を <span data-n="payload"></span> で割った余り 0 の所に書く。もう一度ブロック <span data-n="newBlock" data-raw></span> を読み、先頭から 4 バイトの所（つなぎの後ろ）に <code>x</code> を入れて書く。<code>finish_write</code> がブロック 1 を読み、<span data-n="freeRow" data-raw></span> 番の行の大きさを 1 にして書く。</p>
+      <p>保存のあとのメモリでは、Editor の記述子の行は、大きさが 1 になり、offset は <span data-n="edOffset"></span> のままだった。write は offset を読みも進めもしない。seek してから書いても、いつも末尾に足される。</p>
+      <figure class="code" data-code="fs.write"></figure>
+      <figure class="code" data-code="fs.finish_write"></figure>
+    </div>
+    <div class="step" data-dur="2600">
+      <p>イメージの写しを、保存の前と比べた。変わったのはブロック <span data-x="changed"></span> の <span data-n="changedCount"></span> つだけ。ブロック 1 の先頭から <span data-n="recAt" data-raw></span> バイトの所に <span data-n="freeRow" data-raw></span> 番の行、ブロック 2 の <span data-n="bmByte" data-raw></span> 番のバイトのビット 1 つ、ブロック <span data-n="newBlock" data-raw></span> の先頭から 4 バイトの所に <code>x</code>（<span class="mono" data-x="xHex"></span>）。</p>
+      <p>1 バイトを残すのに、SSD は <b data-n="saveOps"></b> 回（読む <span data-n="saveReads"></span>、書く <span data-n="saveWrites"></span>）、64 KiB ずつ、合わせて <span data-n="saveMiB"></span> MiB を運んだ。<code>write_to</code> 全体で <span data-n="writeToLen"></span> 命令。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="why" data-title="なぜこう作ったか" id="s8">
+    <h2><span class="no">8</span>なぜこう作ったか</h2>
+    <div class="step" data-dur="2400">
+      <p><b>形を小さくしてある。</b>ディスクの決まりは、記録の 32 バイト、つなぎの 4 バイト、ブロックごとのビット 1 つの 3 つだけ。<code>mkfs.py</code> は <span data-n="mkfsLines"></span> 行の Python で同じ形を作れ、FS のコードは 1 つのファイル（<span data-n="fsLines"></span> 行）に収まる。どの操作も、ブロックを 1 つ作業場に読み、直して、書き戻すだけ。</p>
+      <p><b>キャッシュが無い。</b>作業場は <code>g_buf</code> の 1 つで、前に読んだものを覚えていない。cat の 1 回で、カーネルはブロック 1 を <span data-n="catR1"></span> 回、ブロック <span data-n="rFirst" data-raw></span> を <span data-n="catR23"></span> 回読んだ。<span data-n="catNeed"></span> バイトのために運んだのは <span data-n="catMoved"></span> バイト（<span data-n="catRatio"></span> 倍）。保存では 1 バイトに <span data-n="saveMiB"></span> MiB。</p>
+      <p><b>落ちても守らない。</b>保存の書く順は、ビットマップ → 0 のブロック → 記録 → 中身 → 大きさ（7 節）。ビットマップを書いてから記録を書くまでに電源が切れると、ブロック <span data-n="newBlock" data-raw></span> は使用中のまま、どの記録からも指されない。中身を書いてから大きさを書くまでなら、<code>x</code> は大きさ 0 のファイルの中に隠れる。ログもジャーナルも無い。</p>
+      <p><b>ほかにも弱いところ。</b>名前は <span data-n="nameChars"></span> 字まで、行は全部で <span data-n="maxFiles"></span>、記述子はシステム全体で <span data-n="fdMax"></span> 個。無い名前を引くと、<span data-n="maxFiles"></span> 行をすべて見る（<span data-n="removeScan"></span> 命令）。ブロックが <span data-n="blockKiB"></span> KiB なので、<span data-n="todoSize"></span> バイトの <code>todo.txt</code> も 1 ブロックを使う。<span data-n="files"></span> 個のファイル（<span data-n="fileBytes"></span> バイト）が <span data-n="fileBlocks"></span> ブロックを使い、その <span data-n="slackPct"></span> が空いている。</p>
+      <h3>ほかの OS と比べると</h3>
+      <div class="cmp-wrap"><table class="cmp">
+        <thead><tr><th></th><th>MyComputer（MFS）</th><th>xv6（RISC-V）</th><th>Linux（ext4）</th></tr></thead>
+        <tbody>
+          <tr><td>ブロック</td><td>64 KiB</td><td>1 KiB（BSIZE）</td><td>ふつう 4 KiB</td></tr>
+          <tr><td>中身の場所</td><td>記録の最初のブロックと、ブロック先頭 4 バイトのつなぎ（鎖）</td><td>inode に直接のブロック番号 12 個と、間接ブロック 1 個</td><td>inode に extent（続いたブロックの範囲）</td></tr>
+          <tr><td>ディレクトリ</td><td>表 1 枚。行が親の行の番号を持つ</td><td>ディレクトリもファイル。中身は 16 バイトの dirent（名前 14 字と inode 番号）</td><td>ディレクトリもファイル。大きいものはハッシュの木（htree）で引く</td></tr>
+          <tr><td>キャッシュ</td><td>無い。64 KiB の作業場 1 つに毎回読む</td><td>バッファキャッシュ（ブロック 30 個、LRU）</td><td>ページキャッシュ、dentry と inode のキャッシュ</td></tr>
+          <tr><td>落ちたとき</td><td>守りは無い。書いた順のまま残る</td><td>ログ：変更をまとめてログに書き、確定してから本来の場所へ</td><td>ジャーナル（jbd2）。ふつうはメタデータを守る</td></tr>
+          <tr><td>記述子</td><td>システム全体で 8 行の表。行が offset を持つ</td><td>プロセスごとに 16 個 → 全体の表（file）→ inode</td><td>プロセスごとの表 → struct file（f_pos）→ inode</td></tr>
+          <tr><td>write と offset</td><td>offset を見ず、いつも末尾に足す</td><td>offset から書き、offset を進める</td><td>f_pos から書き、進める（O_APPEND なら末尾）</td></tr>
+          <tr><td>装置を待つ</td><td>割り込みを止めて STATUS を読み続ける</td><td>ディスクの割り込みで、眠っていたプロセスを起こす</td><td>割り込みで完了を知り、待っていたものを起こす</td></tr>
+        </tbody>
+      </table></div>
+      <p>xv6 と Linux は、ディスクを速く、壊れにくく使うために層を重ねる。MyComputer はその層を持たず、1 回の操作がディスクで何をするかが、そのまま見える。</p>
+    </div>
+  </section>
+
+  <section class="sec" id="s9">
+    <h2><span class="no">9</span>やってみる</h2>
+    <div class="task">
+      <h3>1. イメージの頭と表を、数行の Python で読む</h3>
+      <p>ディスクのイメージはただのファイルなので、OS を動かさなくても読める（読むだけで、書かない）。ブロック 0 の 3 語と、ブロック 1 の使っている行を出す。</p>
+      <pre class="sh" id="ex1-sh"></pre>
+      <pre class="out" id="ex1-out"></pre>
+      <p>行ごとに、行の番号、名前、最初のブロック、大きさ、印、親。親の欄で、どの行がどのディレクトリにあるかを確かめよう。</p>
+    </div>
+    <div class="task">
+      <h3>2. 鎖を手でたどる</h3>
+      <p><code>/apps/editor</code> の最初のブロックから、先頭 4 バイトを読んでは次へ進む。</p>
+      <pre class="sh" id="ex2-sh"></pre>
+      <pre class="out" id="ex2-out"></pre>
+      <p>最後のブロックで、つなぎが 0 になる。中身が何バイト入っているかを、大きさから計算してみよう。</p>
+    </div>
+    <div class="task">
+      <h3>3. 1 バイト増やして、ブロックが増えるのを見る</h3>
+      <p><code>mkfs.py</code> で、小さなイメージを 2 つ作る（作業用の場所に。ビルドのイメージは使わない）。ちょうど <span data-n="payload"></span> バイトのファイルと、1 バイト多いファイル。</p>
+      <pre class="sh" id="ex3-sh"></pre>
+      <pre class="out" id="ex3-out"></pre>
+      <p>1 バイトのために、<span data-n="blockKiB"></span> KiB のブロックがもう 1 つ要る。ビットマップの <code>01</code> が、どのブロックを指すかも確かめよう。</p>
+    </div>
+    <div class="task">
+      <h3>4. Terminal から書いて、イメージの中で見つける</h3>
+      <p>sh にはファイルを書くコマンドが無いので、書くプログラムを作る。<code>note.py</code> は、次の数行のプログラムをビルドしてディスクの写しの /bin に入れ、その写しでシステムを起こして、Terminal で <code>note</code> と打つ（<code>make build</code> のあとで、10 秒ほど。ビルドのディスクは書き換えない）。</p>
+      <pre class="sh" id="ex5-src"></pre>
+      <pre class="sh" id="ex5-sh"></pre>
+      <pre class="out" id="ex5-out"></pre>
+      <p>offset を 0 に戻してから <code>XY</code> を書いたのに、<code>ab</code> は書き換わらず、<code>XY</code> は末尾に足された（7 節）。2 回目の seek のあとの read は、offset どおり先頭から読めている。記録は表の <span data-n="noteRow" data-raw></span> 番の行（ブロック 1 の先頭から <span data-n="noteAt" data-raw></span> バイト）、中身はブロック <span data-n="noteBlock" data-raw></span> の先頭から 4 バイトの所から。</p>
+    </div>
+    <div class="task">
+      <h3>5. 記録をもう一度取る</h3>
+      <p>この章の数は、次のコマンドで取り直せる（<code>make build</code> のあとで、1 分ほど）。ディスクの写しの上でシステムを起こし、<code>cat readme.txt</code> と Editor の保存を記録して、<code>data/chapter.json</code> を書く。ビルドのディスクは書き換えない。</p>
+      <pre class="sh">python3 docs/atlas/pages/learn-files/record.py</pre>
+      <pre class="out" id="ex4-out"></pre>
+      <p>取り直すと、待ちの長さや割り込みの位置は少し変わる。タイマーがホストの時計で鳴るからだ。ブロックの番号と回数は変わらない。</p>
+    </div>
+  </section>
+
+  <section class="sec" id="s10">
+    <h2><span class="no">10</span>確かめる</h2>
+    <details><summary>1. readme.txt の記録の 4 つの語は何か。ブロック 1 の先頭から何バイトの所にあるか。</summary>
+      <div class="ans">最初のブロック <span data-n="rFirst" data-raw></span>、大きさ <span data-n="rSize"></span>、印 0、親 0。<span data-n="rIdx" data-raw></span> 番の行なので <span data-n="rIdx" data-raw></span> × 32 = <span data-n="rOff" data-raw></span> バイトの所からの 32 バイトで、語は名前の 16 バイトの後ろ（2 節）。</div></details>
+    <details><summary>2. /bin/cat を開くのに、ブロック 1 を何回読んだか。なぜ 1 回で済まないのか。</summary>
+      <div class="ans"><span data-n="spawnR1"></span> 回。bin を引く、cat を引く、is_dir、load_entry のそれぞれが、g_buf にブロック 1 を読み直す。g_buf は作業場で、前に何を読んだかを覚えていない（3・8 節）。</div></details>
+    <details><summary>3. SSD のブロックが RAM に入るのはいつか。カーネルはどうやってそれを知るか。</summary>
+      <div class="ans">エミュレータが、命令を <span data-n="pollEvery"></span> 回実行するごとに装置を見回るとき。カーネルは割り込みを止めたまま STATUS を読み続けて、DONE を見て知る。SSD の割り込みは、だれも使っていない（4 節）。</div></details>
+    <details><summary>4. cat の 2 回目の read は、読む量が少ないのに 1 回目より長かった。なぜか。</summary>
+      <div class="ans">offset が <span data-n="r2Off" data-raw></span> で 4 の倍数でないため、語でまとめて写せず、<span data-n="r2Bytes"></span> バイトを 1 バイトずつ写したから。ブロックも丸ごと読み直している（6 節）。</div></details>
+    <details><summary>5. ファイルの途中を書き換えたくて、seek してから write すると、どうなるか。Editor はどうしているか。</summary>
+      <div class="ans">write は offset を見ないので、書いたバイトはファイルの末尾に足される。Editor は保存のたびに、ファイルを消して作り直す（7 節）。</div></details>
+    <details><summary>6. 保存の途中で電源が切れると、ディスクに何が残りうるか。</summary>
+      <div class="ans">ビットマップだけ書けていれば、だれも指さない使用中のブロック。中身まで書けて大きさがまだなら、大きさ 0 の記録と、x の入ったブロック。書き直す仕組み（ログ）が無いので、そのまま残る（7・8 節）。</div></details>
+    <div class="next">
+      <a href="whole.html#at=MyOS&amp;sel=r:MyOS/fs"><span>地図で見る</span>全体の地図の MyOS、ファイル係の部屋</a>
+      <a href="disk.html"><span>絵で見る</span>ディスクの中身（ブロックを 1 つずつ）</a>
+      <a href="learn-screen.html"><span>前の章</span>9　画面：DOM から画素まで</a>
+      <a href="learn-compiler.html"><span>次の章</span>11　コードが機械語になるまで</a>
+    </div>
+  </section>
+</article>
+
+<!-- include: _course/fig.html -->
+</main>
+
+<footer>
+  <h2>記録と、このページの作り方</h2>
+  <ul id="sources"></ul>
+</footer>
+
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>
