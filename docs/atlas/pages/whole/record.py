@@ -264,6 +264,7 @@ PAGES = [
     ('page/learn-overview', 'learn-overview.html', ['.']),
     ('page/learn-cpu', 'learn-cpu.html', ['runtime/MyEmulator/src/machine/cpu_exec.rs', 'runtime/MyEmulator/src/machine/run_loop.rs',
                                          'runtime/MyEmulator/src/instruction.rs']),
+    ('page/learn-boot', 'learn-boot.html', ['system/MyFirmware', 'system/MyOS/src/boot', 'system/MyKernel/src/kernel/loader.unsafe.mln']),
     ('page/learn-memory', 'learn-memory.html', ['system/MyKernel/src/mm', 'runtime/MyEmulator/src/machine/mmu.rs']),
     ('page/compiler', 'compiler.html', ['toolchain/MyLangCompiler', 'toolchain/MyAssembler']),
     ('page/boot', 'boot.html', ['system/MyFirmware', 'system/MyOS/src/boot']),

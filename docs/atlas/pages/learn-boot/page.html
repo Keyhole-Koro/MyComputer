@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 3 章 起動</title>
+<meta name="description" content="MyComputer で学ぶ 第 3 章：電源を入れてから最初のアプリが動くまで。0 番地のファームウェア、ディスクから読まれるカーネル、ページ表と割り込みとスレッドの用意、最初のアプリの読み込みを、1 回の起動の記録と本物のコードで追う。">
+<style>
+/* include: _course/course.css */
+
+/* ---- this chapter's figures (bt-): the places in memory, the parts of one page-table entry, the threads ---- */
+:root {
+  --bt-fw: color-mix(in srgb, var(--c-cyan) 34%, var(--fig-card)); --bt-text: color-mix(in srgb, var(--c-blue) 30%, var(--fig-card));
+  --bt-data: color-mix(in srgb, var(--c-sky) 42%, var(--fig-card)); --bt-heap: color-mix(in srgb, var(--c-teal) 30%, var(--fig-card));
+  --bt-frames: color-mix(in srgb, var(--c-lilac) 55%, var(--fig-card)); --bt-stack: color-mix(in srgb, var(--c-indigo) 34%, var(--fig-card));
+  --bt-io: color-mix(in srgb, var(--fig-dim) 26%, var(--fig-card)); --bt-vram: color-mix(in srgb, var(--c-mint) 45%, var(--fig-card));
+  --bt-screen: #111a2b; --bt-serial-ink: #d8f1ff; --bt-serial-dim: #8fa6bb;
+}
+@media (prefers-color-scheme: dark) { :root { --bt-screen: #05090f; --bt-serial-ink: #d8f1ff; --bt-serial-dim: #8fa6bb; } }
+#fig-view .small, #fig-view .addr, #fig-view .leg, #fig-view .axis-t, #fig-view .note { fill: var(--fig-dim); }
+#fig-view .addr, #fig-view .val, #fig-view .reg-v, #fig-view .ins, #fig-view .word-t, #fig-view .cnt { font-family: var(--font-mono); }
+#fig-view .val, #fig-view .reg-v, #fig-view .cnt { font-weight: 650; }
+#fig-view .reg-l { fill: var(--fig-dim); font-weight: 600; }
+#fig-view .reg { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .reg.hot { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .reg.new { fill: color-mix(in srgb, var(--c-sky) 22%, var(--fig-card)); }
+#fig-view .r-fw { fill: var(--bt-fw); } #fig-view .r-text { fill: var(--bt-text); } #fig-view .r-data { fill: var(--bt-data); }
+#fig-view .r-heap { fill: var(--bt-heap); } #fig-view .r-frames { fill: var(--bt-frames); } #fig-view .r-stack { fill: var(--bt-stack); }
+#fig-view .r-io { fill: var(--bt-io); } #fig-view .r-vram { fill: var(--bt-vram); } #fig-view .r-free { fill: var(--fig-soft); }
+#fig-view .r-rom { fill: none; stroke: var(--fig-dim); stroke-dasharray: 5 4; }
+#fig-view .r-edge { fill: none; stroke: var(--fig-line); }
+#fig-view .cell { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .cell.zero { fill: color-mix(in srgb, var(--c-indigo) 12%, var(--fig-card)); }
+#fig-view .cell.on { fill: color-mix(in srgb, var(--c-sky) 40%, var(--fig-card)); stroke: color-mix(in srgb, var(--c-blue) 50%, var(--fig-line)); }
+#fig-view .cell.hit { fill: var(--c-blue); stroke: var(--c-blue); }
+#fig-view .cell.wait { fill: color-mix(in srgb, var(--c-indigo) 18%, var(--fig-card)); stroke: color-mix(in srgb, var(--c-indigo) 50%, var(--fig-line)); stroke-dasharray: 3 2; }
+#fig-view .p-test { fill: color-mix(in srgb, var(--c-indigo) 40%, var(--fig-card)); } #fig-view .p-call { fill: color-mix(in srgb, var(--c-sky) 55%, var(--fig-card)); }
+#fig-view .p-write { fill: color-mix(in srgb, var(--c-cyan) 35%, var(--fig-card)); } #fig-view .p-store { fill: var(--c-blue); }
+#fig-view .p-entry { fill: color-mix(in srgb, var(--c-lilac) 80%, var(--fig-card)); } #fig-view .p-next { fill: color-mix(in srgb, var(--c-mint) 60%, var(--fig-card)); }
+#fig-view .p-off { fill: var(--fig-soft); }
+#fig-view .play { stroke: var(--c-blue); stroke-width: 2; } #fig-view .irq-t { stroke: var(--c-blue); stroke-width: 2; } #fig-view .play.head { fill: var(--c-blue); stroke: none; }
+#fig-view .tick { stroke: var(--fig-line); } #fig-view .tick.poll { stroke: color-mix(in srgb, var(--c-indigo) 60%, var(--fig-line)); }
+#fig-view .serial { fill: var(--bt-screen); }
+#fig-view .serial-t { font-family: var(--font-mono); fill: var(--bt-serial-ink); font-weight: 500; }
+#fig-view .serial-t.dim { fill: var(--bt-serial-dim); }
+#fig-view .screen { fill: var(--bt-screen); stroke: var(--fig-line); }
+#fig-view .node { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .node.on { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .node-t { font-weight: 650; } #fig-view .link { stroke: var(--fig-line); stroke-width: 1.6; fill: none; }
+#fig-view .lane-bg { fill: var(--fig-soft); }
+#fig-view .ln-fw { fill: var(--c-cyan); } #fig-view .ln-boot { fill: var(--c-blue); } #fig-view .ln-shell { fill: var(--c-indigo); }
+#fig-view .ln-automation { fill: var(--c-lilac); } #fig-view .ln-editor { fill: var(--c-teal); } #fig-view .ln-terminal { fill: var(--c-mint); } #fig-view .ln-sh { fill: var(--c-sky); }
+#fig-view .shade { fill: color-mix(in srgb, var(--c-blue) 8%, transparent); stroke: color-mix(in srgb, var(--c-blue) 35%, transparent); stroke-dasharray: 4 3; }
+#fig-view .thumb { stroke: var(--fig-line); fill: none; }
+#fig-view .seat { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .seat.on { stroke: var(--c-blue); stroke-width: 2; } #fig-view .seat.new { stroke: var(--c-teal); stroke-width: 2; }
+#fig-view .state { fill: var(--fig-soft); } #fig-view .state.run { fill: color-mix(in srgb, var(--c-blue) 20%, var(--fig-card)); stroke: var(--c-blue); }
+#fig-view .state.ok { fill: color-mix(in srgb, var(--c-teal) 20%, var(--fig-card)); stroke: var(--c-teal); }
+#fig-view .state-t { font-weight: 700; fill: var(--fig-dim); } #fig-view .state.run + .state-t { fill: var(--c-blue); } #fig-view .state.ok + .state-t { fill: var(--c-teal); }
+#fig-view .bit { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .bit.on { fill: color-mix(in srgb, var(--c-blue) 22%, var(--fig-card)); stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .bit-v { font-family: var(--font-mono); font-weight: 700; } #fig-view .bit.on + .bit-v { fill: var(--c-blue); }
+#fig-view .bit-l.on { fill: var(--c-blue); font-weight: 700; }
+#fig-view .g-text { fill: var(--c-blue); } #fig-view .g-frames { fill: color-mix(in srgb, var(--c-indigo) 70%, var(--fig-card)); }
+#fig-view .g-stack { fill: var(--c-teal); } #fig-view .g-io { fill: var(--fig-dim); } #fig-view .g-vram { fill: var(--c-cyan); }
+#fig-view .lamp { fill: var(--fig-soft); stroke: var(--fig-line); } #fig-view .lamp.on { fill: var(--c-teal); stroke: var(--c-teal); }
+#fig-view .flow { stroke: var(--c-teal); stroke-width: 2.2; fill: none; } #fig-view .flow.head { fill: var(--c-teal); stroke: none; }
+#fig-view .bar-bg { fill: var(--fig-soft); }
+#fig-view .ph-fw { fill: var(--c-cyan); } #fig-view .ph-paging { fill: var(--c-blue); } #fig-view .ph-os { fill: var(--c-sky); } #fig-view .ph-apps { fill: var(--c-teal); }
+#fig-view .ph-run { fill: var(--c-mint); } #fig-view .ph-other { fill: var(--c-lilac); }
+#fig-view .big.on { fill: var(--c-blue); }
+#fig-view .ok { fill: var(--c-teal); font-weight: 700; } #fig-view .no { fill: var(--c-coral); font-weight: 700; }
+</style>
+</head>
+<body data-ch="3">
+<!-- include: _course/bar.html -->
+
+<main class="chapter">
+<article class="text" id="text">
+  <p class="kicker">MyComputer で学ぶ コンピュータのしくみ　第 3 章</p>
+  <h1>起動</h1>
+  <p class="lead">電源を入れた直後のメモリには、OS もアプリも無い。CPU は 0 番地から命令を読み始め、小さなファームウェアがディスクからカーネルを読み、カーネルがメモリと割り込みとスレッドを用意して、最初のアプリを読み込む。リセットからデスクトップができるまでの <b data-n="end"></b> 命令を、1 回の起動の記録と本物のコードで追う。</p>
+  <ol class="points" aria-label="この章でわかること">
+    <li><b>ファームウェア</b>：CPU が最初に実行する小さなプログラム。ディスクの決まった場所からカーネルを 64 KB ずつメモリへ写し、そこへ飛ぶ。</li>
+    <li><b>カーネルの準備</b>：ほかの何かが動く前に、ヒープ、ページ表、画面と DOM、スレッドの表、割り込みの飛び先を、この順に用意する。</li>
+    <li><b>最初のアプリ</b>：ディスクの実行ファイルを読み、新しいページ表に写し、割り込みから戻る形の枠を作って、スレッドの表に置く。CPU が回ってくるのは、タイマーが鳴ったときか、ほかのスレッドが待ちに入ったとき。</li>
+  </ol>
+  <p class="prereq">前提：CPU が命令を 1 つずつ読んで実行すること（2 章）がわかっていれば読める。割り込みとスレッドの切り替えは 4・5 章、ページ表のしくみは 6 章でくわしく読む。右の図は、いま読んでいる段落に合わせて動く。図の下の ▶ で次の段落へ進める。</p>
+
+  <section class="sec" data-fig="reset" data-title="電源を入れた瞬間" id="s1">
+    <h2><span class="no">1</span>電源を入れた瞬間</h2>
+    <div class="step" data-hl="emu.load::const LOAD_ADDRESS||machine.load_program(&binary, LOAD_ADDRESS);||machine.set_instruction_pointer(LOAD_ADDRESS);" data-dur="1800">
+      <p>MyComputer の CPU は、エミュレータ myemu（Rust）が演じる。myemu は起動するとき firmware_linked.mbin（<b data-n="fwBytes"></b> バイト）を読み、4 バイトずつの語にして、メモリの 0 番地から順に書く。これがファームウェア（電源を入れて最初に動くプログラム）。</p>
+      <figure class="code" data-code="emu.load"></figure>
+      <p>置き場所は RAM（読み書きできるメモリ）。番地の地図には ROM（書き換えられないメモリ、<span class="mono" data-x="romStart"></span> から）の範囲もあるが、myemu はそこへ何も入れない。ROM に読み込む関数には「まだつながっていない」とある。MyFirmware の README は「ROM から動く」と書いているが、コードではそうなっていない。</p>
+      <figure class="code" data-code="emu.rom"></figure>
+    </div>
+    <div class="step" data-hl="emu.reset::stack_pointer: crate::constants::RAM_END_EXCLUSIVE||program_counter: crate::constants::RAM_START||status_register: 0||interrupt_enable: false;;emu.map::pub const RAM_SIZE">
+      <p>レジスタの最初の値は <code>Cpu::new</code> が決める。PC（次に実行する番地）は 0、SP（スタックの先頭）は RAM の終わりの <span class="mono" data-x="ramTop"></span>、SR（状態のレジスタ）は 0。SR が 0 なので、CPU はカーネルモードで、割り込みは止まっている。</p>
+      <figure class="code" data-code="emu.reset"></figure>
+      <figure class="code" data-code="emu.map"></figure>
+    </div>
+    <div class="step" data-hl="fw.start::call main_fw_main" data-dur="3200">
+      <p>最初の命令は、0 番地の語 <span class="mono" data-x="word0"></span>。stub.masm の <code>__START__</code> が <code>main_fw_main</code>（<span class="mono" data-x="fwMain"></span>）を呼ぶ CALL だ。呼ばれた関数は、戻り先の lr と bp をスタックに積むので、SP は <span class="mono" data-x="ramTop"></span> から 4 バイトずつ下がる。右の図は、記録した最初の <b data-n="resetSteps"></b> 命令と、そのたびのレジスタ。</p>
+      <figure class="code" data-code="fw.start"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="fwload" data-title="ファームウェアがカーネルを読む" id="s2">
+    <h2><span class="no">2</span>ファームウェアがカーネルを読む</h2>
+    <div class="step" data-hl="fw.print::*tx = s.data[i];||SERIAL_TX_ADDR = 0x24000000;;fw.main::print_str(&quot;firmware: booting system...\n&quot;);||print_str(&quot;firmware: loading OS from SSD...\n&quot;);">
+      <p><code>fw_main</code> はまず「firmware: booting system...」をシリアル（文字を 1 つずつ送り出す装置）に書く。<code>print_str</code> は、送信の番地 <span class="mono" data-x="serialTx"></span> へ 1 字ずつ書くだけ。始まりは <b data-n="print1At"></b> 命令目。</p>
+      <figure class="code" data-code="fw.print"></figure>
+    </div>
+    <div class="step" data-hl="fw.load_block::*p_block = block;||*p_addr = addr;||*p_cmd = SSD_CMD_READ;||while (*p_status == SSD_STATUS_BUSY) { }" data-dur="1800">
+      <p><code>load_block</code> は、SSD（ディスク）の 3 つの番地に、ブロックの番号 <b data-n="kernelBlock"></b>、写し先 <span class="mono" data-x="kernelBase"></span>、「読め」の 1 を書く。SSD は STATUS を BUSY（1）にし、写し終わるまでそのまま。ファームウェアは割り込みを使わず、STATUS を読み続けて待つ（ポーリング）。</p>
+      <figure class="code" data-code="fw.load_block"></figure>
+    </div>
+    <div class="step" data-hl="emu.poll::service_ticks == 0||self.poll_devices();||% 1000;;emu.ssd::self.status = SSD_STATUS_BUSY;||self.interrupts.raise_irq(IRQ_CAUSE_SSD);" data-dur="1600">
+      <p>写すのはエミュレータで、命令を <span data-n="pollEvery"></span> 回実行するごとに装置を見回るときだけ。最初のブロックは <b data-n="landed1"></b> 命令を終えたところで RAM に入った（そこまで <span class="mono" data-x="kernelBase"></span> は 0 のまま、次の命令からは中身がある）。そのあいだにファームウェアは STATUS を <b data-n="firstPolls"></b> 回読んだ。写し終えると SSD は割り込みの印も立てるが、割り込みは止まっているので、この印はカーネルが割り込みを開くまで残る。</p>
+      <figure class="code" data-code="emu.poll"></figure>
+      <figure class="code" data-code="emu.ssd"></figure>
+    </div>
+    <div class="step" data-hl="fw.main::i32* image_end = (i32*)(KERNEL_BASE + 4);||i32 blocks = (*image_end - KERNEL_BASE + BLOCK_BYTES - 1) / BLOCK_BYTES;||if (blocks &lt; 1 || blocks &gt; MAX_KERNEL_BLOCKS) {">
+      <p>カーネルの長さは、カーネル自身に書いてある。イメージの 2 語目は、イメージの終わりの番地 <span class="mono" data-x="imageEnd"></span>。(<span class="mono" data-x="imageEnd"></span> − <span class="mono" data-x="kernelBase"></span> + <span data-n="blockBytesM1"></span>) ÷ <span data-n="blockBytes"></span> で <b data-n="blocks"></b> ブロック。<b data-n="maxBlocks"></b> ブロック（<span data-n="maxMB"></span> MB）を超えるイメージは読まずに止まる。</p>
+      <figure class="code" data-code="fw.main"></figure>
+    </div>
+    <div class="step" data-hl="fw.main::while (i &lt; blocks) {||if (!load_block(KERNEL_BLOCK + i, KERNEL_BASE + i * BLOCK_BYTES)) {" data-dur="2600">
+      <p>残りの <b data-n="restBlocks"></b> ブロックも同じように読む。1 ブロックごとに STATUS を <b data-n="restPolls"></b> 回ほど読み、<span data-n="pollEvery"></span> 命令に 1 ブロックずつ入る。ファームウェアの <b data-n="fwTotal"></b> 命令のうち <b data-n="pollInstr"></b> 命令（<span data-n="pollPct"></span>）は、STATUS を読んで BUSY と比べる <span data-n="pollLen"></span> 命令の繰り返しだった。</p>
+    </div>
+    <div class="step" data-hl="fw.main::print_str(&quot;firmware: OS loaded. Jumping to Kernel...\n&quot;);||jump_to_kernel();;fw.jump::movi r1, 0x00100000||mov pc, r1">
+      <p>「OS loaded. Jumping to Kernel...」を書き、<code>jump_to_kernel</code> が PC に <span class="mono" data-x="kernelBase"></span> を入れる。<b data-n="fwTotal"></b> 命令を終えたとき、PC はカーネルの最初の語を指している。SP は <span class="mono" data-x="spAtKernel"></span> のまま。カーネルは、ファームウェアが使っていたスタックの続きで動き出す。</p>
+      <figure class="code" data-code="fw.jump"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="entry" data-title="カーネルの最初の一歩" id="s3">
+    <h2><span class="no">3</span>カーネルの最初の一歩</h2>
+    <div class="step" data-hl="os.stub::jmp kernel_boot||.word _end||call kernel_main" data-dur="1600">
+      <p>カーネルのイメージの最初の 4 語は stub.masm。1 語目は 2 語目を飛び越す jmp、2 語目がファームウェアの読んだ終わりの番地、3 語目が <code>kernel_main</code> を呼ぶ CALL。<b data-n="kernelMainAt"></b> 命令目に <code>kernel_main</code>（<span class="mono" data-x="kernelMain"></span>）に入る。</p>
+      <figure class="code" data-code="os.stub"></figure>
+    </div>
+    <div class="step" data-hl="os.init::kernel_arch_init();||enable_kernel_paging();||desktop.init();||fs.init();||app.install();||compositor.paint_first_frame();||scheduler.init();||irq.set_handler();||irq.enable();||app.launch_named(&quot;Editor&quot;);||compositor.run();" data-dur="1800">
+      <p><code>kernel_main</code> は <code>kernel_init</code> を呼ぶだけ。<code>kernel_init</code> が起動の手順書で、メモリ（ヒープとページ表）、画面と DOM、ファイル、アプリの一覧、最初の絵、スケジューラ、割り込み、スレッド、最初のアプリの順に用意する。最後の <code>compositor.run</code> は戻らない。この手順書は MyKernel ではなく MyOS にある。ほとんどが OS の仕事だから、とコメントにある。右の図は、各行が何命令目から何命令目までかかったか。</p>
+      <figure class="code" data-code="os.init"></figure>
+    </div>
+    <div class="step" data-hl="k.heap::i32 base = heap_image_end();||set_size(base, kernel_config.HEAP_SIZE - HDR_SIZE);;k.frames::g_first = (heap.end() + FRAME_BYTES - 1) &amp; ~(FRAME_BYTES - 1);" data-dur="1800">
+      <p>最初に作るのはヒープ（カーネルが必要なときに取って返すメモリ）。<code>heap.init</code> は、イメージの終わり <span class="mono" data-x="heapBase"></span> から <b data-n="heapMiB"></b> MiB を、1 つの空きブロックにする。その先の <span class="mono" data-x="frame0"></span> からが物理ページ（4 KB ずつの枠）の置き場で、<span class="mono" data-x="poolEnd"></span> まで続く。<code>kernel_main</code> からここまで <b data-n="beforePaging"></b> 命令。</p>
+      <figure class="code" data-code="os.arch"></figure>
+      <figure class="code" data-code="k.heap"></figure>
+      <figure class="code" data-code="k.frames"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="paging" data-title="ページ表を 1 項ずつ書く" id="s4">
+    <h2><span class="no">4</span>ページ表を 1 項ずつ書く</h2>
+    <div class="step" data-hl="os.paging::mmu.create_page_directory()||mmu.setup_identity_kernel_mapping(kpd);||mmu.enable_paging(kpd);;k.alloc_page::mem.write_word(page + i, 0);" data-dur="1800">
+      <p>次はページ表（仮想の番地を物理の番地に引く表。くわしくは 6 章）。まず、表の表であるページディレクトリを 1 ページ取る。<code>alloc_page</code> は <span data-n="tableEntries"></span> 語に 0 を 1 語ずつ書く。最初の物理ページ <span class="mono" data-x="kpd"></span> が選ばれ、取って 0 にするまでに <b data-n="zeroPage"></b> 命令かかった。</p>
+      <figure class="code" data-code="os.paging"></figure>
+      <figure class="code" data-code="k.alloc_page"></figure>
+    </div>
+    <div class="step" data-hl="k.map_identity::i32 entry = addr | flags;||mem.write_word(pt + i * 4, entry);||entry = entry + PAGE_SIZE;||set_pde(" data-dur="2200">
+      <p><code>map_identity_tables</code> は、4 MB ごとに表を 1 ページ取り、<span data-n="tableEntries"></span> 個の項（PTE）を書く。項は「物理の番地 | 印」。最初の表 <span class="mono" data-x="table0"></span> には <span class="mono" data-x="pte0"></span>、<span class="mono" data-x="pte1"></span>、…、<span class="mono" data-x="pteLast"></span> と、4 KB ずつ増える値が入る。末尾の 7 は「有る・書ける・実行できる」の 3 つの印。仮想の番地と物理の番地が同じになる写し方なので、恒等写像という。書き終えると、ディレクトリの 0 番の項に、表の番地と印 3（有る・書ける）を書く（<span class="mono" data-x="pde0"></span>）。</p>
+      <figure class="code" data-code="k.map_identity"></figure>
+    </div>
+    <div class="step" data-hl="k.mem_write::*p = value;;k.map_identity::mem.write_word(pt + i * 4, entry);" data-dur="2600">
+      <p>1 つの項を書くのに <b data-n="perEntry"></b> 命令かかる。右の図は、記録した 1 回をそのまま並べたもの。項を書く ST は 1 命令だけで、残りは i の判定（<span data-n="partTest"></span>）、引数の計算と CALL（<span data-n="partCall"></span>）、<code>mem.write_word</code> の中（<span data-n="partWrite"></span>）、entry を増やす（<span data-n="partEntry"></span>）、i を増やして戻る（<span data-n="partNext"></span>）。MyLang の式は値をスタックに積んでは下ろすので、1 行が長くなる（11 章）。</p>
+      <figure class="code" data-code="k.mem_write"></figure>
+    </div>
+    <div class="step" data-hl="k.build_identity::map_identity_tables(pd_addr, KERNEL_RAM_BASE||map_identity_tables(pd_addr, KERNEL_RAM_SIZE||map_identity_tables(pd_addr, KERNEL_STACK_BASE||map_range(pd_addr, MMIO_BASE||map_identity_tables(pd_addr, VRAM_BASE" data-dur="2600">
+      <p>写す範囲は 5 つ。カーネルとヒープの <span data-n="mbKernel"></span> MB（実行できる）、物理ページの <span data-n="mbFrames"></span> MB、ブートのスタックの <span data-n="mbStack"></span> MB、装置の番地 <span data-n="kbMmio"></span> KB、画面の <span data-n="mbVram"></span> MB。表は <b data-n="tables"></b> 枚と装置用の 1 枚、項は <b data-n="entries"></b> 個。表 1 枚に <b data-n="perTable"></b> 命令かかる。手本のディレクトリを 0 にするところから写し終えるまで（<code>setup_identity_kernel_mapping</code>）で <b data-n="identity"></b> 命令。起動の全命令の <span data-n="identityPct"></span> がここに使われる。</p>
+      <figure class="code" data-code="k.build_identity"></figure>
+    </div>
+    <div class="step" data-hl="k.share::if (!g_shared_ready) {||if (pde &amp; PTE_VALID) { mem.write_word(pd_addr + pdi * 4, pde); };;k.enable_paging::mem.write_word(MMU_PDBR_ADDR, pd_addr);||mem.write_word(MMU_CTRL_ADDR, 1);" data-dur="1800">
+      <p>表は手本のディレクトリ <span class="mono" data-x="template"></span> の下に作り、有効な <b data-n="pdes"></b> 個の項だけを、カーネルのディレクトリ <span class="mono" data-x="kpd"></span> へ写す。あとで作るプロセスも、この写しだけで同じ表を共有する（Editor のときは <b data-n="copyAgain"></b> 命令）。最後に PDBR（ディレクトリの番地を持つレジスタ）にディレクトリの番地を、CTRL に 1 を書くと、番地の変換が始まる。<b data-n="pagingOnAt"></b> 命令目に「mmu: paging enabled」。</p>
+      <figure class="code" data-code="k.share"></figure>
+      <figure class="code" data-code="k.enable_paging"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="osinit" data-title="画面とファイルの用意" id="s5">
+    <h2><span class="no">5</span>画面とファイルの用意</h2>
+    <div class="step" data-hl="os.desktop::dom.create_node(NodeKind::ROOT, &quot;root&quot;)||dom.create_node(NodeKind::SYSTEM, &quot;system&quot;);;std.blob::while (i &lt; bytes) { clear[i] = (char)0; i++; }" data-dur="2000">
+      <p><code>desktop.init</code> は DOM（画面とシステムの部品の木。9 章）の根から desktop まで、<span data-n="desktopNodes"></span> つの節を作る。最初の <code>create_node</code> だけで <b data-n="firstNode"></b> 命令かかった（2 つ目からは <span data-n="otherNode"></span> 命令ほど）。名前の文字を入れる Blob の表（<b data-n="blobMax"></b> 行）を、初めて使うときに 1 バイトずつ 0 にするから。プロファイルでは、その関数だけで <b data-n="blobClear"></b> 命令だった。</p>
+      <figure class="code" data-code="os.desktop"></figure>
+      <figure class="code" data-code="std.blob"></figure>
+    </div>
+    <div class="step" data-hl="os.install::register_app(path, type, single, name, opens, icon);||debug.print(&quot;app: installed &quot;);||shell_install.each_app(install_app);" data-dur="1800">
+      <p><code>fs.init</code> がディスクの最初のブロックを読んでファイルシステムを確かめ（10 章）、<code>app.install</code> が /apps の実行ファイルを 1 つずつ丸ごと読む。ヘッダーにコンパイラが残した @app の行があれば、アプリとして登録する。Editor、Files、Tasks、Terminal の <b data-n="appsInstalled"></b> つで、<b data-n="installSpan"></b> 命令かかった。</p>
+      <figure class="code" data-code="os.install"></figure>
+    </div>
+    <div class="step" data-hl="os.first_paint::Paint the desktop once before interrupts are enabled.||compositor.paint_first_frame();;os.paint::dom_render.render_all();||graphics.present();" data-dur="1800">
+      <p>割り込みを開く前に、デスクトップを 1 回描く。描く途中でタイマーに割り込まれると、描きかけの部品が次に描くまで残るから、とコメントにある。<b data-n="firstSwap"></b> 命令目、画面が黒からデスクトップに変わった（右）。</p>
+      <figure class="code" data-code="os.first_paint"></figure>
+      <figure class="code" data-code="os.paint"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="threads" data-title="割り込みとスレッドの準備" id="s6">
+    <h2><span class="no">6</span>割り込みとスレッドの準備</h2>
+    <div class="step" data-hl="k.sched_init::thread.init();||mem.write_word(TIMER_ADDR, 0);||idle_sp = irq_frame.build_kernel(idle_main, idle_stack + idle_bytes);||thread.publish_boot(0);||thread.set_current_slot(0);;k.publish_boot::kernel_stack: KernelStack { base: 0, bytes: 0, owned: false },">
+      <p><code>scheduler.init</code> がスレッドの表（<b data-n="maxThreads"></b> 行）を空にし、ここまで走ってきた起動の流れを席 0 として登録する。席 0 には自分のスタックが無い（base 0）。ファームウェアが使い始めた RAM の上端のスタックを、そのまま使い続ける。何も動けないときに回る idle の流れも、ここで用意する。</p>
+      <p>タイマーの番地 <span class="mono" data-x="timerAddr"></span> には 0 を書く。これでタイマーは刻みごとに鳴る。装置はどれも電源を入れたときから動いていて、カーネルがすることは、番地を表に写すこと（4 節）と、こうした 1 語を書くことくらいしか無い。</p>
+      <figure class="code" data-code="k.sched_init"></figure>
+      <figure class="code" data-code="k.publish_boot"></figure>
+    </div>
+    <div class="step" data-hl="k.irq::mem.write_word(IRQ_VECTOR_ADDR, hw_irq_vector_target());||hw_irq_enable();;k.vector_target::  ei||movi r1, irq_dispatch_entry;;emu.vector0::if vector == 0" data-dur="1800">
+      <p><code>set_handler</code> が、割り込みの飛び先の語 <span class="mono" data-x="vectorAddr"></span> に <code>irq_dispatch.entry</code> の番地 <span class="mono" data-x="entry"></span> を書く。この語が 0 のうちは、エミュレータは割り込みを入れない。続けて <code>enable</code> が ei（割り込みを許す命令）を実行すると、<b data-n="irq1At"></b> 命令目に最初の割り込みが入った。理由の語は <b data-n="irq1Cause"></b>、つまりタイマー（1）と SSD（8）。割り込みを止めていたあいだに立った印が、ここで一度に届いた（4・5 章）。</p>
+      <figure class="code" data-code="k.irq"></figure>
+      <figure class="code" data-code="k.vector_target"></figure>
+      <figure class="code" data-code="emu.vector0"></figure>
+    </div>
+    <div class="step" data-hl="os.tasks::scheduler.spawn_kernel_thread(shell.run, TASK_STACK_BYTES)||scheduler.spawn_kernel_thread(automation_ui.run, TASK_STACK_BYTES);;k.build_frame::mem.write_word(sp + CPU_PC, pc);||mem.write_word(sp + CPU_SR, sr);||return build_frame(stack_top, (i32)entry, SR_IE, stack_top, 0, 0);" data-dur="1800">
+      <p>カーネルのスレッドを 2 本作る。シリアルのシェル（席 1）と、自動操作の窓口（席 2）。それぞれ <b data-n="taskKiB"></b> KiB のスタックの上端に、割り込みで止まったときと同じ 16 語の枠を書き、PC に入口、SR に IE（割り込み許可）を入れておく。一度も止まったことの無いスレッドでも、この枠から iret すれば入口から動き出す。</p>
+      <figure class="code" data-code="os.tasks"></figure>
+      <figure class="code" data-code="k.build_frame"></figure>
+    </div>
+    <div class="step" data-dur="2200">
+      <p>最初に CPU を渡したのはタイマー。<b data-n="tick1"></b> 命令目のタイマーで、席 1 のシェルが <b data-n="shellRuns"></b> 命令目から動き、「Starting OS shell...」と「MyOS> 」を書いて入力を待つ。タイマーは、命令を実行しているあいだは前に鳴ってから <b data-n="floor"></b> 命令たつまで鳴らない（4・5 章）。記録でも <span data-n="tickA"></span>、<span data-n="tickB"></span>、<span data-n="tickC"></span> と並んだ。CPU が WFI で休んでいるときは、この下限は使われない。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="loader" data-title="最初のアプリを読み込む" id="s7">
+    <h2><span class="no">7</span>最初のアプリを読み込む</h2>
+    <div class="step" data-hl="os.launch::app.launch_named(&quot;Editor&quot;);||app.launch_named(&quot;Terminal&quot;);;os.spawn_file::heap.alloc(size)||fs.read(file.fd, image.addr, size)||loader.spawn_from_buffer(parent, image.addr, size)" data-dur="1800">
+      <p><code>app.launch_named("Editor")</code> から <code>console.spawn_file</code> へ。apps/editor（<b data-n="edSize"></b> バイト）を、ヒープに丸ごと読む。ディスクのブロックは先頭の <span data-n="mfsLink"></span> バイトが次のブロックへのつなぎで、中身は <b data-n="mfsPayload"></b> バイトずつ。Editor は <b data-n="edBlocks"></b> ブロックにまたがる。割り込みが開いた今は、ブロックを読むたびに SSD の割り込みが入る（起動全体で <b data-n="ssdIrqs"></b> 回）。</p>
+      <figure class="code" data-code="os.launch"></figure>
+      <figure class="code" data-code="os.spawn_file"></figure>
+    </div>
+    <div class="step" data-hl="k.load_head::mmu.create_page_directory()||mmu.setup_identity_kernel_mapping(pd)?;||read_be32(code_ptr) != MBIN_MAGIC||i32 entry_point = read_be32(code_ptr + 8);||i32 text_size   = read_be32(code_ptr + 16);||i32 data_size   = read_be32(code_ptr + 24);" data-dur="1800">
+      <p><code>loader.spawn_from_buffer</code> は、まず新しいディレクトリを作ってカーネルの項を写す。次にヘッダーの先頭 8 語を読む。'MBIN'、版 2、入口 <span class="mono" data-x="edEntry"></span>、テキスト（命令）<b data-n="edText"></b> バイト、データ <b data-n="edData"></b> バイト。シリアルの「loader: loading MBIN v2 …」は <b data-n="loaderAt"></b> 命令目。</p>
+      <figure class="code" data-code="k.load_head"></figure>
+    </div>
+    <div class="step" data-hl="k.load_map::map_segment(pd, code_base, code_ptr + text_offset, text_size, PTE_USER_RX)?;||map_segment(pd, data_vaddr, code_ptr + data_offset, data_size, PTE_USER_RW)?;||map_segment(pd, USER_STACK_BASE, 0, USER_STACK_PAGES * 4096, PTE_USER_RW)?;" data-dur="2400">
+      <p>テキストを <span class="mono" data-x="edEntry"></span> から <b data-n="edTextPages"></b> ページ（読む・実行）、データをその後ろに <b data-n="edDataPages"></b> ページ（読む・書く）、スタックを <span class="mono" data-x="ustack"></span> から <b data-n="stackPages"></b> ページ。1 ページずつ物理ページを取り、テキストとデータは中身を写し、スタックは 0 にして、ユーザーの印をつけて表に書く。Editor のディレクトリは <span class="mono" data-x="edPd"></span>。表 2 枚とディレクトリを合わせて <b data-n="edFrames"></b> ページを使い、次に読む Terminal のディレクトリは <span class="mono" data-x="termPd"></span> になった。</p>
+      <figure class="code" data-code="k.load_map"></figure>
+    </div>
+    <div class="step" data-hl="k.load_publish::i32 sp = irq_frame.build_user(entry_point, 0, 0, kstack_top);||thread.publish_user(thread_slot, pid, sp, USER_STACK_TOP, kernel_stack, user_stack);;k.build_frame::return build_frame(stack_top, entry, SR_USER | SR_IE, 0, arg0, arg1);" data-dur="1800">
+      <p>最後に、カーネルのスタック <b data-n="kstackKiB"></b> KiB の上端に最初の枠を書く。PC は入口 <span class="mono" data-x="edEntry"></span>、SR はユーザーモードと IE。そして席 3 に Runnable で置く。Editor が初めて CPU を受け取ったのは <b data-n="edRuns"></b> 命令目、タイマーのあと。同じ手順で Terminal が席 4 に入り、Terminal が起こした sh が席 5 に入った。Terminal が初めて CPU を受け取ったのは <b data-n="termRuns"></b> 命令目で、タイマーではなく、Editor が要求の返事を待つ SYSCALL（<span data-n="termBy"></span> 命令目）で眠ったときだった。</p>
+      <figure class="code" data-code="k.load_publish"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="desktop" data-title="デスクトップができるまで" id="s8">
+    <h2><span class="no">8</span>デスクトップができるまで</h2>
+    <div class="step" data-hl="os.run::export void run() {||while (1) {||scheduler.arm_notification(WAKE_BITS);" data-dur="1800">
+      <p><code>kernel_init</code> の最後の <code>compositor.run</code> は戻らない。<b data-n="compAt"></b> 命令目から、席 0 はコンポジタ（画面を描く OS のスレッド）として、アプリの要求を待っては描くことを繰り返す。起動の流れが、そのまま UI のサーバーになる。</p>
+      <figure class="code" data-code="os.run"></figure>
+    </div>
+    <div class="step" data-dur="2000">
+      <p>アプリは view() で画面の部品を作り、要求としてコンポジタに送る（8 章）。Editor は <b data-n="edReq"></b> 回、Terminal は <b data-n="termReq"></b> 回。Terminal の窓は <b data-n="termWin"></b> 命令目に、Editor の窓は <b data-n="edWin"></b> 命令目にできた。起動したのは Editor が先でも、view() を終えたのは Terminal が先だった。前に出ているのは、窓ができるのが遅かった Editor。手順書のコメント「最後に起動したものが前面の窓になる」とは逆になった。</p>
+    </div>
+    <div class="step" data-dur="2000">
+      <p><b data-n="end"></b> 命令目、窓が 2 つそろい、どちらのアプリも次のイベントを待ち、sh は <b data-n="shWaits"></b> 命令目から 1 行の入力を待ち、コンポジタは最後の要求のあとを描き終えた。ここを起動の終わりとする。右の帯は、そのあいだ CPU を持っていたもの。起動の流れ（のちのコンポジタ）が <span data-n="bootShare"></span>、Editor が <span data-n="edShare"></span>、Terminal が <span data-n="termShare"></span>。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="budget" data-title="なぜこう作ったか" id="s9">
+    <h2><span class="no">9</span>なぜこう作ったか</h2>
+    <div class="step">
+      <p><b>エミュレータはファームウェアだけを置く。</b>myemu はカーネルのことを何も知らない。ファームウェアの <span data-n="fwBytes"></span> バイトを 0 番地に置き、PC を 0 にするだけ。カーネルがどこにあり、どれだけ長いかは、ディスクのブロック <span data-n="kernelBlock"></span> と、イメージ自身の 2 語目が決める。だからカーネルの長さが変わっても、エミュレータもファームウェアも変えずに済む。</p>
+      <p><b>起動の流れが、そのままスレッド 0 になる。</b><code>kernel_init</code> は戻らず、コンポジタになる。init のような最初のプロセスは無く、起動時に開くアプリ（Editor と Terminal）も <code>kernel_init</code> に書いてある。</p>
+      <p><b>弱いところ。</b>MyComputer の MMU には大きなページが無く、4 KB ごとに 1 項が要る。RAM 全体と画面を写すのに <span data-n="entries"></span> 項、1 項 <span data-n="perEntry"></span> 命令で、起動の <span data-n="identityPct"></span>。ファームウェアも、時間の <span data-n="pollPct"></span> を STATUS を読んで待つのに使う。Blob の表を 1 バイトずつ消すのにも <span data-n="blobClear"></span> 命令。どれも、1 語や 1 バイトを関数やループで 1 つずつ書く形が、命令の数にそのまま出ている。</p>
+      <h3>ほかの OS と比べると</h3>
+      <div class="cmp-wrap"><table class="cmp">
+        <thead><tr><th></th><th>MyComputer</th><th>xv6（RISC-V）</th><th>Linux</th></tr></thead>
+        <tbody>
+          <tr><td>最初に動くもの</td><td>RAM の 0 番地のファームウェア（myemu が置く）</td><td>QEMU のブート ROM（0x1000）が 0x80000000 へ飛ぶ</td><td>BIOS か UEFI のファームウェア</td></tr>
+          <tr><td>カーネルを読むもの</td><td>ファームウェア。ブロック <span data-n="kernelBlock"></span> から 64 KB ずつ</td><td>QEMU がカーネルを 0x80000000 に置いておく</td><td>ブートローダー（GRUB など）。カーネルはふつう圧縮されていて、自分で展開する</td></tr>
+          <tr><td>カーネルの入口</td><td>stub.masm → <code>kernel_main</code> → <code>kernel_init</code></td><td>entry.S（CPU ごとのスタック）→ <code>start()</code>（マシンモード）→ <code>main()</code></td><td><code>start_kernel()</code></td></tr>
+          <tr><td>用意の順</td><td>ヒープ、ページ表、DOM、ファイル、アプリ一覧、スケジューラ、割り込み、スレッド</td><td>kinit、kvminit、procinit、trapinit、plicinit、binit … userinit</td><td><code>setup_arch</code>、<code>sched_init</code>、<code>init_IRQ</code> … <code>rest_init</code></td></tr>
+          <tr><td>カーネルのページ表</td><td>4 KB の項だけ。RAM <span data-n="ramMB"></span> MB と画面などを 1 項ずつ</td><td>Sv39 の 3 段。RAM 128 MB と装置を 1 ページずつ（mappages）</td><td>大きなページ（x86-64 なら 2 MB や 1 GB）で物理メモリを写す</td></tr>
+          <tr><td>最初のユーザーのもの</td><td><code>kernel_init</code> が Editor と Terminal を読み込む</td><td>userinit が作るプロセスが /init を実行し、シェルを起こす</td><td>PID 1（/sbin/init など）がほかを起こす</td></tr>
+        </tbody>
+      </table></div>
+      <p>xv6 も、新しいプロセスを「最初の切り替えで forkret に入る」形で作る。MyComputer の 16 語の枠と同じ考えで、一度も止まっていない流れを、止まっていた流れと同じ道で走らせる。</p>
+    </div>
+  </section>
+
+  <section class="sec" id="s10">
+    <h2><span class="no">10</span>やってみる</h2>
+    <p>どれも <code>make build</code> の出力（build/）があれば、作り直さずに試せる。ディスクは必ず写しを使う。build/disk.img を書き換えないため。</p>
+    <div class="task">
+      <h3>1. 電源を入れてからの 12 命令</h3>
+      <pre class="sh">cp --sparse=always build/disk.img /tmp/boot.img
+E="runtime/MyEmulator/target/release/myemu -i build/firmware_linked.mbin --disk /tmp/boot.img --headless"
+$E --trace --step 12</pre>
+      <pre class="out">Loading binary from build/firmware_linked.mbin
+Mounted disk image /tmp/boot.img
+PC: 0x00000000, Instruction: 0x6C00026C, CALL r1=0x0 r2=0x0 imm=0x26C
+PC: 0x0000026C, Instruction: 0x51800000, PUSH r1=0xC r2=0x0 imm=0x0
+PC: 0x00000270, Instruction: 0x51400000, PUSH r1=0xA r2=0x0 imm=0x0
+PC: 0x00000274, Instruction: 0x05490000, MOV r1=0xA r2=0x9 imm=0x0
+PC: 0x00000278, Instruction: 0x653FFFF4, ADDIS r1=0x9 r2=0x1F imm=0x1FFFF4
+PC: 0x0000027C, Instruction: 0x94200000, LUI r1=0x1 r2=0x0 imm=0x0
+PC: 0x00000280, Instruction: 0x642006DC, ADDIS r1=0x1 r2=0x0 imm=0x6DC
+PC: 0x00000284, Instruction: 0x50200000, PUSH r1=0x1 r2=0x0 imm=0x0
+PC: 0x00000288, Instruction: 0x54A00000, POP r1=0x5 r2=0x0 imm=0x0
+PC: 0x0000028C, Instruction: 0x6FFFFD7C, CALL r1=0x1F r2=0x1F imm=0x3FFFD7C
+PC: 0x00000008, Instruction: 0x51800000, PUSH r1=0xC r2=0x0 imm=0x0
+PC: 0x0000000C, Instruction: 0x51400000, PUSH r1=0xA r2=0x0 imm=0x0
+[STEP] paused after 12 instruction(s)
+R0: 0x00000000
+R1: 0x000006DC
+R2: 0x00000000
+R3: 0x00000000
+R4: 0x00000000
+R5: 0x000006DC
+R6: 0x00000000
+R7: 0x00000000
+SP: 0x1FFFFFE4
+BP: 0x1FFFFFF8
+PC: 0x00000010
+SR: 0x00000000
+LR: 0x00000290
+FLAGS: C=false Z=false S=false O=false</pre>
+      <p>1 行が 1 命令。r1=0xC は lr、0xA は bp、0x9 は sp（レジスタの番号）。最初の CALL で 0x26C の <code>main_fw_main</code> へ、10 行目の CALL で 0x8 の <code>print_str</code> へ入り、どちらも入口で lr と bp を積む。r1 と r5 の 0x6DC は、最初に書く文字列（str）の番地（build/firmware_linked.mbin.map の sv_0）。1 節の図と同じ値になっているか見よう。</p>
+    </div>
+    <div class="task">
+      <h3>2. SSD がブロックを写す瞬間</h3>
+      <p><code>--step N</code> は N 命令で止め、<code>--mem 番地 長さ</code> はそのときの RAM を見せる。3,000 命令目と 3,001 命令目で、カーネルの最初の 16 バイトを比べる。</p>
+      <pre class="sh">$E --step 3000 --mem 0x100000 16 | tail -1
+$E --step 3001 --mem 0x100000 16 | tail -1</pre>
+      <pre class="out">0x00100000: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+0x00100000: 34 00 00 08 00 24 D2 DC 6C 00 05 7C FC 00 00 00</pre>
+      <p>あいだで 1 命令しか進んでいないのに、64 KB が入った。エミュレータが <span data-n="pollEvery"></span> 命令ごとに装置を見回り、そのとき写すから（2 節）。2 語目の 00 24 D2 DC が、ファームウェアが読む終わりの番地。</p>
+    </div>
+    <div class="task">
+      <h3>3. カーネルへ飛ぶところで止める</h3>
+      <pre class="sh">$E --step 24863 | grep -E "firmware|STEP|PC|SP"</pre>
+      <pre class="out">Loading binary from build/firmware_linked.mbin
+firmware: booting system...
+firmware: loading OS from SSD...
+firmware: OS loaded. Jumping to Kernel...
+[STEP] paused after 24863 instruction(s)
+SP: 0x1FFFFFEC
+PC: 0x00100000</pre>
+      <p>PC がカーネルの最初の語を指している。数を 24862 にすると、PC は <code>jump_to_kernel</code> の 2 命令目（0x6A8）になる。</p>
+    </div>
+    <div class="task">
+      <h3>4. ページ表を読み、1 項の命令を数える</h3>
+      <p><code>enable_kernel_paging</code> から戻った <span data-n="pagingEnd"></span> 命令目で、ディレクトリの最初の 4 項と、最初の表の最初の 4 項を読む。</p>
+      <pre class="sh">$E --step 11476871 --mem 0xA4E000 16 | tail -1
+$E --step 11476871 --mem 0xA50000 16 | tail -1</pre>
+      <pre class="out">0x00A4E000: 00 A5 00 03 00 A5 10 03 00 A5 20 03 00 A5 30 03
+0x00A50000: 00 00 00 07 00 00 10 07 00 00 20 07 00 00 30 07</pre>
+      <p>ディレクトリの項は表の番地と 3（有る・書ける）、表の項は物理の番地と 7。次に、命令を 1 つずつ書き出して、内側のループの先頭（<span class="mono" data-x="loopHead"></span>。build/kernel_linked.mbin.lines で mmu.unsafe.mln の <span data-n="testLine"></span> 行）に戻るまでの行数を数える。</p>
+      <pre class="sh">$E --trace --step 300000 | grep -o "PC: 0x[0-9A-F]*" | awk '$2=="0x0012FDF4" { if (p) print NR - p; p = NR }' | tail -3</pre>
+      <pre class="out">82
+82
+82</pre>
+      <p>1 項 <span data-n="perEntry"></span> 命令。これが <span data-n="entries"></span> 回で、起動の <span data-n="identityPct"></span>（4 節）。</p>
+    </div>
+    <div class="task">
+      <h3>5. 最初の絵を撮る</h3>
+      <p><code>make screenshot</code> はビルドからやり直し、build/disk.img も作り直すので、ここでは使わない。myemu に直接撮らせる。最初の絵は <span data-n="firstSwap"></span> 命令目に出るので、少しあとで止める。</p>
+      <pre class="sh">$E --step 14745000 --screenshot /tmp/first.png | tail -1</pre>
+      <pre class="out">Screenshot written to /tmp/first.png</pre>
+      <p>/tmp/first.png は <span data-n="displayW"></span>×<span data-n="displayH"></span> の、デスクトップとタスクバーだけの絵になる（5 節の図と同じ）。</p>
+      <p>割り込みが開く <span data-n="irq1At"></span> 命令目より先で止めようとすると、<code>--step</code> は CPU が WFI で休んだところで止まる。休むかどうかはタイマーが鳴った時刻しだいなので、止まる所が変わることがある。6 回試した。</p>
+      <pre class="sh">for i in 1 2 3 4 5 6; do $E --step 40000000 | grep STEP; done</pre>
+      <pre class="out">MyOS&gt; [STEP] CPU idle (WFI) after 15007301 instruction(s)
+[STEP] CPU idle (WFI) after 26608534 instruction(s)
+[STEP] CPU idle (WFI) after 26608534 instruction(s)
+[STEP] CPU idle (WFI) after 26608534 instruction(s)
+[STEP] CPU idle (WFI) after 26608534 instruction(s)
+[STEP] CPU idle (WFI) after 26608534 instruction(s)</pre>
+      <p>1 回目は、シェルが「MyOS&gt; 」を書いて入力を待ったところで止まった。残りの 5 回は、デスクトップができてすべてのスレッドが待ちに入った <span data-n="stopped"></span> 命令目（記録が終わった所と同じ）。命令の数で起動を比べるときは、この章のように記録を使う。</p>
+    </div>
+    <div class="task">
+      <h3>6. 1 語を書き換えて、ファームウェアに断らせる</h3>
+      <p>写しのディスクで、カーネルの 2 語目（終わりの番地）を 0x600000 に書き換える。カーネルは 0x100000 から 5 MB、80 ブロックあることになる。</p>
+      <pre class="sh">python3 -c "f = open('/tmp/boot.img', 'r+b'); f.seek(16000 * 65536 + 4); f.write((0x600000).to_bytes(4, 'big'))"
+$E --step 100000</pre>
+      <pre class="out">Loading binary from build/firmware_linked.mbin
+Mounted disk image /tmp/boot.img
+firmware: booting system...
+firmware: loading OS from SSD...
+firmware: the kernel image's size is out of range!</pre>
+      <details><summary>なぜ止まるのか</summary>
+        <div class="ans">(0x600000 − 0x100000 + <span data-n="blockBytesM1"></span>) ÷ <span data-n="blockBytes"></span> = 80 で、<span data-n="maxBlocks"></span> ブロックを超える。<code>fw_main</code> は読まずに戻り、<code>__START__</code> の halt で CPU が止まる。100,000 命令に届く前に止まるので、[STEP] の行も出ない。試したら <code>rm /tmp/boot.img</code> で写しを消す。</div>
+      </details>
+    </div>
+  </section>
+
+  <section class="sec" id="s11">
+    <h2><span class="no">11</span>確かめる</h2>
+    <details><summary>1. CPU が最初に実行する命令はどこにあり、誰がそこへ置いたか。</summary>
+      <div class="ans">RAM の 0 番地。myemu が firmware_linked.mbin を 0 番地から書き、PC を 0 にした。ROM の範囲は使われていない（1 節）。</div></details>
+    <details><summary>2. ファームウェアは、カーネルが何ブロックあるかをどうやって知るか。</summary>
+      <div class="ans">最初の 1 ブロックを読み、イメージの 2 語目（stub.masm の .word _end、終わりの番地）から割り算で出す。上限は <span data-n="maxBlocks"></span> ブロック（2 節）。</div></details>
+    <details><summary>3. ファームウェアの時間の半分以上は何に使われたか。1 ブロックがほぼ <span data-n="pollEvery"></span> 命令になるのはなぜか。</summary>
+      <div class="ans">STATUS を読んで BUSY と比べる繰り返し。エミュレータは <span data-n="pollEvery"></span> 命令ごとにしか SSD の写しを終えないので、命令を出してから次の見回りまで待つことになる（2 節）。</div></details>
+    <details><summary>4. 起動の命令の 4 割あまりは何をしていたか。1 項に <span data-n="perEntry"></span> 命令もかかるのはなぜか。</summary>
+      <div class="ans">カーネルの恒等写像の表に <span data-n="entries"></span> 個の項を書いていた（起動の <span data-n="identityPct"></span>）。1 項ごとに mem.write_word を呼び、値をスタックに積んでは下ろすので、項を書く ST 1 命令のまわりに <span data-n="perEntryM1"></span> 命令がつく（4 節）。</div></details>
+    <details><summary>5. 一度も止まったことの無いスレッドが、irq_resume で「戻る」ことができるのはなぜか。</summary>
+      <div class="ans">作るときに、割り込みで止まったときと同じ 16 語の枠をスタックに書いておくから。PC に入口、SR に IE（ユーザーならユーザーモードの印も）（6・7 節、くわしくは 4・5 章）。</div></details>
+    <details><summary>6. Editor を読み込むとき、カーネルのページ表を作り直さないのはなぜか。</summary>
+      <div class="ans">カーネルの表は手本のディレクトリの下にあり、有効な <span data-n="pdes"></span> 項を新しいディレクトリへ写すだけで共有できる。Editor 自身のページ（テキスト、データ、スタック）だけを、新しい表に書く（4・7 節）。</div></details>
+    <div class="next">
+      <a href="whole.html#at=MyFirmware"><span>地図で見る</span>全体の地図のファームウェア（絵コンテ）</a>
+      <a href="boot.html"><span>録画で見る</span>起動の録画：電源からデスクトップまで</a>
+      <a href="learn-cpu.html"><span>前の章</span>2　CPU は 1 命令をどう実行するか</a>
+      <a href="learn-interrupts.html"><span>次の章</span>4・5　割り込みとスレッド</a>
+    </div>
+  </section>
+</article>
+
+<!-- include: _course/fig.html -->
+</main>
+
+<footer>
+  <h2>記録と、このページの作り方</h2>
+  <ul id="sources"></ul>
+</footer>
+
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>
