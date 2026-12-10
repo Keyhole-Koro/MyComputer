@@ -73,7 +73,8 @@ with `<style>` starting `/* include: _course/course.css */` and then only this c
 - Plain, short sentences. One thing per step. A term is explained the first time it appears (in parentheses).
 - Say what happens and why, with the real value: 「CPU は … 命令目に …」, not 「〜できます」 or 「〜しましょう」.
 - Numbers in the text come from `V` (`<b data-n="name"></b>`), hex strings from `X` (`<span data-x="name">`),
-  never typed by hand: when the run is recorded again, the text follows.
+  never typed by hand: when the run is recorded again, the text follows. `data-raw` prints a number without the
+  thousands separator (an index such as 1023).
 - Code names in `<code>`. No metaphors unless they explain something the code cannot.
 - Every claim is checked against the code at the pinned commit, and every number against the run. If something
   cannot be recorded, the text says so (「記録には残らないので、コードから読んだ」).
@@ -93,6 +94,7 @@ see `kit()` in course.js), `g` the group to draw into, `step` the index of the s
   (coral only for "no", errors and what breaks), `--on-fill` for text on a coloured fill. A chapter that needs
   more colours defines tokens of its own in `:root` with dark values too. No other fixed colour.
 - Text in the figure is at least 11px, short, never cut off or overlapping; keep long explanations in the text.
+  `course({ minText: 11 })` floors every `k.text` at 11px (the phone's panel is only about 390×314).
 - Draw for both a wide panel (~700×800) and a phone's (390 wide, ~360 high): measure `k.w`/`k.h` and lay out
   for each, as learn-interrupts does (compact forms when the panel is short).
 - Shared classes for figures: `.h .dim .mono .big .callout .card .card.on .soft .ring .axis .arrow .f-* .s-*

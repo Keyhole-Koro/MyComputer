@@ -91,7 +91,7 @@ function kit(w, h) {
   k.text = (x, y, s, cls, o = {}) => {
     if (s == null || s === '') return null;
     let str = String(s);
-    const size = o.size || 13;
+    const size = Math.max(o.size || 13, k.minText || 0);   // course({ minText }) floors every figure's text
     if (o.max) { const mono = /mono|code|reg-v|off|wname/.test(cls || ''); while (str.length > 1 && k.width(str, size, mono, o.weight) > o.max) str = `${str.slice(0, -2)}…`; }
     return put('text', { x, y, class: cls, 'text-anchor': o.anchor || null, opacity: o.opacity, style: `font-size:${size.toFixed(1)}px` }, o.parent, str);
   };
@@ -121,12 +121,13 @@ function holdUnready() {
 // ---- the chapter: numbers into the text, code into its figures, and the figure following the step being read ----
 // opts: V (data-n numbers), X (data-x strings), FIGS ({ name: (k, g, step, u, secId) => … }; a figure may carry
 // .dur, the ms its motion takes, default 1100), map (the whole map's place for the bar's link), sources (lines for the
-// footer, after the line about the code).
+// footer, after the line about the code), minText (the smallest text size in px the figures may use, e.g. 11).
 function course(opts) {
-  const { V = {}, X = {}, FIGS = {}, map, sources = [] } = opts;
+  const { V = {}, X = {}, FIGS = {}, map, sources = [], minText = 0 } = opts;
   for (const e of document.querySelectorAll('[data-n]')) {
     const v = V[e.dataset.n];
-    e.textContent = typeof v === 'string' ? v : nf(v);
+    // data-raw: the number as it is (an index such as 1023), without the thousands separator
+    e.textContent = typeof v === 'string' ? v : e.hasAttribute('data-raw') && v != null ? String(v) : nf(v);
     if (v == null) console.warn(`章: 数 ${e.dataset.n} が無い`);
   }
   for (const e of document.querySelectorAll('[data-x]')) {
@@ -160,6 +161,7 @@ function course(opts) {
     view.replaceChildren();
     const u = REDUCED ? 1 : clamp((performance.now() - t0) / durOf(st), 0, 1);
     const k = kit(w, h);
+    k.minText = minText;
     FIGS[st.fig](k, k.g('fig'), st.k, u, st.sec.id);
     if (u < 1) raf = requestAnimationFrame(draw);
   }
