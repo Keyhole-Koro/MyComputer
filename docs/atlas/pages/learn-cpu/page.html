@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 2 章 CPU</title>
+<meta name="description" content="MyComputer で学ぶ 第 2 章：CPU が 1 命令をどう実行するかを、電源を入れてから最初の 1 文字 f が出るまでの 57 命令について、レジスタの値を 1 つずつ追って、エミュレータと cpu.v の本物のコードで読む。">
+<style>
+/* include: _course/course.css */
+
+/* ---- this chapter's figures: the fields of a word, then the parts of each picture ---- */
+:root {
+  --cp-op: color-mix(in srgb, var(--c-indigo) 30%, var(--fig-card)); --cp-r1: color-mix(in srgb, var(--c-blue) 22%, var(--fig-card));
+  --cp-r2: color-mix(in srgb, var(--c-teal) 24%, var(--fig-card)); --cp-imm: color-mix(in srgb, var(--c-sky) 34%, var(--fig-card));
+  --cp-new: color-mix(in srgb, var(--c-sky) 40%, var(--fig-card)); --cp-ext: color-mix(in srgb, var(--c-lilac) 55%, var(--fig-card));
+}
+#fig-view .cp-cell { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .cp-cell.op { fill: var(--cp-op); } #fig-view .cp-cell.r1 { fill: var(--cp-r1); } #fig-view .cp-cell.r2 { fill: var(--cp-r2); }
+#fig-view .cp-cell.imm { fill: var(--cp-imm); } #fig-view .cp-cell.ext { fill: var(--cp-ext); } #fig-view .cp-cell.x { fill: var(--fig-soft); }
+#fig-view .cp-cell.faded { opacity: 0.35; }
+#fig-view .cp-bit, #fig-view .cp-v, #fig-view .cp-addr, #fig-view .cp-hex, #fig-view .cp-code, #fig-view .cp-tty-t { font-family: var(--font-mono); }
+#fig-view .cp-bit { font-weight: 600; } #fig-view .cp-v { font-weight: 650; } #fig-view .cp-hex { font-weight: 700; }
+#fig-view .cp-lbl, #fig-view .cp-idx, #fig-view .cp-addr, #fig-view .cp-note { fill: var(--fig-dim); }
+#fig-view .cp-brk { fill: none; stroke: var(--fig-dim); stroke-width: 1.2; }
+#fig-view .cp-brk.op { stroke: var(--c-indigo); } #fig-view .cp-brk.r1 { stroke: var(--c-blue); } #fig-view .cp-brk.r2 { stroke: var(--c-teal); } #fig-view .cp-brk.imm { stroke: var(--c-cyan); }
+#fig-view .cp-fl.op { fill: var(--c-indigo); } #fig-view .cp-fl.r1 { fill: var(--c-blue); } #fig-view .cp-fl.r2 { fill: var(--c-teal); } #fig-view .cp-fl.imm { fill: var(--c-cyan); }
+#fig-view .cp-fl { font-weight: 650; }
+#fig-view .cp-reg { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .cp-reg.hot { stroke: var(--c-blue); stroke-width: 2; fill: color-mix(in srgb, var(--c-sky) 18%, var(--fig-card)); }
+#fig-view .cp-reg.faded { opacity: 0.45; }
+#fig-view .cp-num { fill: var(--fig-soft); } #fig-view .cp-num.on { fill: var(--c-blue); }
+#fig-view .cp-num-t { font-weight: 700; fill: var(--fig-dim); font-family: var(--font-mono); } #fig-view .cp-num.on + .cp-num-t { fill: var(--accent-text); }
+#fig-view .cp-name { font-weight: 700; font-family: var(--font-mono); }
+#fig-view .cp-op-cell { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .cp-op-cell.none { fill: var(--fig-soft); stroke: none; }
+#fig-view .cp-op-cell.on { fill: var(--c-blue); stroke: var(--c-blue); } #fig-view .cp-op-t { font-family: var(--font-mono); font-weight: 600; }
+#fig-view .cp-op-t.on { fill: var(--accent-text); } #fig-view .cp-op-t.none { fill: var(--fig-dim); opacity: 0.6; }
+#fig-view .cp-mem { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .cp-mem.m-text { fill: color-mix(in srgb, var(--c-blue) 16%, var(--fig-card)); stroke: color-mix(in srgb, var(--c-blue) 45%, var(--fig-line)); }
+#fig-view .cp-mem.m-data { fill: color-mix(in srgb, var(--c-teal) 18%, var(--fig-card)); stroke: color-mix(in srgb, var(--c-teal) 45%, var(--fig-line)); }
+#fig-view .cp-mem.m-io { fill: color-mix(in srgb, var(--c-indigo) 16%, var(--fig-card)); stroke: color-mix(in srgb, var(--c-indigo) 45%, var(--fig-line)); }
+#fig-view .cp-mem.m-stack { fill: color-mix(in srgb, var(--c-mint) 16%, var(--fig-card)); stroke: color-mix(in srgb, var(--c-teal) 40%, var(--fig-line)); }
+#fig-view .cp-mem.m-free { fill: var(--fig-soft); stroke: none; }
+#fig-view .cp-cut { fill: none; stroke: var(--fig-dim); stroke-width: 1.2; stroke-dasharray: 3 3; }
+#fig-view .cp-ptr { stroke: var(--c-blue); stroke-width: 2.2; } #fig-view .cp-ptr.head { fill: var(--c-blue); stroke: none; }
+#fig-view .cp-sp { stroke: var(--c-teal); stroke-width: 2.4; } #fig-view .cp-sp.head { fill: var(--c-teal); stroke: none; }
+#fig-view .cp-bp { stroke: var(--c-indigo); stroke-width: 2.4; } #fig-view .cp-bp.head { fill: var(--c-indigo); stroke: none; }
+#fig-view .cp-sp-t { fill: var(--c-teal); font-weight: 700; } #fig-view .cp-bp-t { fill: var(--c-indigo); font-weight: 700; }
+#fig-view .cp-word { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .cp-word.used { fill: color-mix(in srgb, var(--c-mint) 14%, var(--fig-card)); }
+#fig-view .cp-word.new { fill: var(--cp-new); stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .cp-word.out { fill: none; stroke-dasharray: 4 3; }
+#fig-view .cp-frame { fill: none; stroke: var(--c-indigo); stroke-width: 1.6; }
+#fig-view .cp-chain { fill: none; stroke: var(--c-indigo); stroke-width: 1.6; stroke-dasharray: 5 3; }
+#fig-view .cp-st { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .cp-st.on { stroke: var(--c-blue); stroke-width: 2.2; }
+#fig-view .cp-st.done { fill: color-mix(in srgb, var(--c-sky) 16%, var(--fig-card)); }
+#fig-view .cp-track { fill: none; stroke: var(--fig-line); stroke-width: 10; } #fig-view .cp-track.on { stroke: color-mix(in srgb, var(--c-sky) 60%, var(--fig-line)); }
+#fig-view .cp-token { fill: var(--c-blue); } #fig-view .cp-token-t { fill: var(--accent-text); font-family: var(--font-mono); font-weight: 700; }
+#fig-view .cp-clk { fill: none; stroke: var(--fig-ink); stroke-width: 1.5; }
+#fig-view .cp-state { stroke: var(--fig-bg); stroke-width: 1; } #fig-view .cp-state.F { fill: color-mix(in srgb, var(--c-sky) 45%, var(--fig-card)); }
+#fig-view .cp-state.E { fill: color-mix(in srgb, var(--c-blue) 32%, var(--fig-card)); } #fig-view .cp-state.W { fill: color-mix(in srgb, var(--c-teal) 38%, var(--fig-card)); }
+#fig-view .cp-state.R { fill: color-mix(in srgb, var(--c-mint) 45%, var(--fig-card)); }
+#fig-view .cp-head { stroke: var(--c-coral); stroke-width: 2; }
+#fig-view .cp-lamp { fill: var(--fig-soft); stroke: var(--fig-line); } #fig-view .cp-lamp.on { fill: var(--c-blue); stroke: var(--c-blue); }
+#fig-view .cp-lamp-t { font-weight: 800; fill: var(--fig-dim); font-family: var(--font-mono); } #fig-view .cp-lamp.on + .cp-lamp-t { fill: var(--accent-text); }
+#fig-view .cp-line { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .cp-line.pc { stroke: var(--c-blue); stroke-width: 2; fill: color-mix(in srgb, var(--c-sky) 20%, var(--fig-card)); }
+#fig-view .cp-line.past { fill: var(--fig-soft); } #fig-view .cp-line.skip { stroke-dasharray: 4 3; }
+#fig-view .cp-jump { fill: none; stroke: var(--c-blue); stroke-width: 2.2; } #fig-view .cp-jump.head { fill: var(--c-blue); stroke: none; }
+#fig-view .cp-jump.no { stroke: var(--c-coral); } #fig-view .cp-jump.no.head { fill: var(--c-coral); stroke: none; }
+#fig-view .cp-flow { fill: none; stroke: var(--c-blue); stroke-width: 2.4; } #fig-view .cp-flow.head { fill: var(--c-blue); stroke: none; }
+#fig-view .cp-ball { fill: var(--c-blue); } #fig-view .cp-ball-t { fill: var(--accent-text); font-family: var(--font-mono); font-weight: 700; }
+#fig-view .cp-tty { fill: var(--fig-card); stroke: var(--c-indigo); stroke-width: 1.6; } #fig-view .cp-tty-t { font-weight: 650; }
+#fig-view .cp-caret { fill: var(--c-blue); }
+#fig-view .cp-band { fill: color-mix(in srgb, var(--c-sky) 30%, var(--fig-card)); } #fig-view .cp-band.alt { fill: color-mix(in srgb, var(--c-teal) 22%, var(--fig-card)); }
+#fig-view .cp-band.fut { opacity: 0.25; }
+#fig-view .cp-sq { stroke: var(--fig-bg); stroke-width: 1.5; }
+#fig-view .k-call { fill: var(--c-indigo); } #fig-view .k-frame { fill: var(--c-lilac); } #fig-view .k-const { fill: var(--c-sky); } #fig-view .k-addr { fill: var(--c-cyan); }
+#fig-view .k-move { fill: color-mix(in srgb, var(--c-indigo) 45%, var(--fig-card)); } #fig-view .k-mem { fill: var(--c-blue); } #fig-view .k-shuffle { fill: var(--c-mint); } #fig-view .k-branch { fill: var(--c-teal); } #fig-view .k-calc { fill: color-mix(in srgb, var(--fig-dim) 55%, var(--fig-card)); }
+#fig-view .cp-sq.fut { opacity: 0.18; }
+#fig-view .cp-big { font-weight: 800; }
+</style>
+</head>
+<body data-ch="2">
+<!-- include: _course/bar.html -->
+
+<main class="chapter">
+<article class="text" id="text">
+  <p class="kicker">MyComputer で学ぶ コンピュータのしくみ　第 2 章</p>
+  <h1>CPU</h1>
+  <p class="lead">CPU は、メモリから 32 ビットの命令を 1 つ取り出し、解いて、実行する。それを止まるまでくり返す。電源を入れてから <b data-n="firstF"></b> 命令目で、ファームウェアは最初の 1 文字 f をシリアルに出す。その <span data-n="firstF"></span> 命令を、レジスタの値を 1 つずつ追って読む。</p>
+  <ol class="points" aria-label="この章でわかること">
+    <li><b>命令とレジスタ</b>：CPU の状態は 13 個のレジスタとフラグ。命令は 32 ビットの語で、上の 6 ビットが種類、残りがレジスタの番号と即値（命令に書きこんだ数）。</li>
+    <li><b>取り出して、実行する</b>：CPU は PC の番地から 1 語を読み、PC を 4 進めてから実行する。飛ぶのも呼ぶのも戻るのも、PC に番地を書くこと。</li>
+    <li><b>スタックとフラグ</b>：CALL は戻り先を LR に置き、呼ばれた関数がそれをスタックに積む。CMP はフラグを立て、条件分岐がそれを読む。</li>
+  </ol>
+  <p class="prereq">前提：2 進数と 16 進数、C や Rust の関数と変数がわかれば読める。1 章で全体を見ておくと、この章がどこの話かわかる。右の図は、いま読んでいる段落に合わせて動く。図の下の ▶ で次の段落へ進める。</p>
+
+  <section class="sec" data-fig="regs" data-title="電源を入れた直後" id="s1">
+    <h2><span class="no">1</span>電源を入れた直後</h2>
+    <div class="step" data-dur="1400" data-hl="emu.load::const LOAD_ADDRESS||machine.load_program(&amp;binary, LOAD_ADDRESS)||machine.set_instruction_pointer(LOAD_ADDRESS)">
+      <p>MyComputer の CPU は、エミュレータ myemu（Rust）の中にある。myemu は起動すると、ファームウェア（電源を入れて最初に動くプログラム）<code>build/firmware_linked.mbin</code> の <b data-n="fwSize"></b> バイトを、メモリの <span class="mono" data-x="loadAddr"></span> 番地から並べる。そして PC（次に実行する命令の番地）をそこに合わせる。</p>
+      <figure class="code" data-code="emu.load"></figure>
+      <p>前の <b data-n="textB"></b> バイトが命令、後ろの <b data-n="dataB"></b> バイトが文字列などのデータ。MyFirmware の README は「ROM から動く」と書くが、myemu が置くのは RAM の 0 番地で、ROM に読み込む関数 <code>load_rom</code> はまだ使われていない。</p>
+    </div>
+    <div class="step" data-dur="1400" data-hl="emu.cpu::pub registers: [u32; 8]||pub stack_pointer: u32||pub program_counter: u32||stack_pointer: crate::constants::RAM_END_EXCLUSIVE||program_counter: crate::constants::RAM_START">
+      <p>CPU の状態の中心は、レジスタ（CPU の中にある 32 ビットの入れ物）13 個と、4 つのフラグ。汎用の r0〜r7 と、PC、SP（スタックの先頭の番地）、BP（今の関数の区画の基準）、SR（状態）、LR（戻り先の番地）。電源を入れた直後は PC が 0、SP が <span class="mono" data-x="sp0"></span>、ほかはすべて 0。</p>
+      <figure class="code" data-code="emu.cpu"></figure>
+      <p>SP の値は RAM（<b data-n="ramMB"></b> MB）の終わりの番地。スタックはそこから番地の小さいほうへ伸びる。SR も 0 なので、割り込みの許可（IE）は切れている。</p>
+      <figure class="code" data-code="emu.ram"></figure>
+    </div>
+    <div class="step" data-dur="1400" data-hl="emu.regs::0x00..=0x07||0x08 =&gt; Ok(self.cpu.program_counter)||0x09||0x0A||0x0B||0x0C">
+      <p>命令はレジスタを 5 ビットの番号で指す。0〜7 が r0〜r7、8 が PC、9 が SP、10 が BP、11 が SR、12 が LR。5 ビットで書ける 32 通りのうち、使うのは 13 だけ。ほかの番号の命令を実行すると、myemu は誤りを出して止まる。</p>
+      <figure class="code" data-code="emu.regs"></figure>
+      <p>PC もほかのレジスタと同じ番号を持つ。だから「PC に書く」ふつうの命令が、そのまま「飛ぶ」命令になる。8 節で、関数から戻るのがこれだとわかる。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="word" data-title="命令は 32 ビットの語" id="s2">
+    <h2><span class="no">2</span>命令は 32 ビットの語</h2>
+    <div class="step" data-dur="1600" data-hl="emu.opcodes::Call = 0x1B">
+      <p>0 番地の語は <span class="mono" data-x="w1"></span>。上の 6 ビット 011011 が命令の種類（オペコード）で、0x1B は CALL。命令は <b data-n="nOps"></b> 種類あり、6 ビットで書ける 64 通りのうち、残りは使っていない。</p>
+      <figure class="code" data-code="emu.opcodes"></figure>
+      <p>表の最後の数は、下の何ビットを即値として切り出すか。CALL は 26 ビットで、ここでは <span class="mono" data-x="callImm"></span>。16 の命令は、実は即値を読まない。</p>
+    </div>
+    <div class="step" data-dur="1600" data-hl="emu.decode::reg1: ((machine_code &gt;&gt; 21) &amp; 0x1F) as u8||reg2: ((machine_code &gt;&gt; 16) &amp; 0x1F) as u8||imm: machine_code &amp; ((1 &lt;&lt; imm_bits) - 1)">
+      <p>残りの 26 ビットの使い方は、命令によっておもに 3 通り。<span data-n="movAt"></span> 命令目の MOV bp, sp（<span class="mono" data-x="w4"></span>）は、2 つのレジスタの番号を 25〜21 ビットと 20〜16 ビットに持つ。<span data-n="addisAt"></span> 命令目の ADDIS sp, −12（<span class="mono" data-x="w5"></span>）は、レジスタ 1 つと 21 ビットの即値。CALL は 26 ビットをすべて即値に使う。CAS だけは 3 つ目のレジスタを 15〜11 ビットに持つ。</p>
+      <figure class="code" data-code="emu.decode"></figure>
+    </div>
+    <div class="step" data-dur="1600" data-hl="emu.decode::((x &lt;&lt; 11) as i32) &gt;&gt; 11">
+      <p>即値は符号つき（2 の補数）で読むものもある。ADDIS の 21 ビット 0x1FFFF4 は、いちばん上のビットが 1 なので負の数。そのビットで上の 11 ビットを埋めると 0xFFFFFFF4、つまり −12 になる。<code>sign_extend_21</code> は、左へ 11 ずらしてから符号つきで右へ戻すだけ。</p>
+    </div>
+    <div class="step" data-dur="1600" data-hl="asm.encode::ENCODE(instr.reg1, 21) | ENCODE(instr.reg2, 16)||ENCODE(instr.imm21 &amp; 0x1FFFFF, 0)">
+      <p>解く（デコード）のは、シフトとマスクだけ。アセンブラは逆に、同じ位置へ数を詰めて語を作る。</p>
+      <figure class="code" data-code="asm.encode"></figure>
+      <p>myemu のトレースは、どの命令でも r1・r2・imm を同じやり方で切り出して見せる。だから ADDIS の行にも <code>r2=0x1F</code> と出る。これは即値の上の 5 ビットで、ADDIS は r2 を読まない。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="cycle" data-title="取り出す、解く、実行する" id="s3">
+    <h2><span class="no">3</span>取り出す、解く、実行する</h2>
+    <div class="step" data-dur="2400" data-hl="emu.step::self.try_dispatch_irq()?||let instruction = match self.fetch_instruction()||let inst = decode_instruction(instruction);;emu.fetch::if !pc.is_multiple_of(4)||Ok(self.bus_read_physical(addresses[0]))">
+      <p>myemu は 1 命令ごとに <code>step</code> を呼ぶ。まず割り込みが来ていないかを確かめる（<code>try_dispatch_irq</code>、くわしくは <a href="learn-interrupts.html">4・5 章</a>）。IE が 0 なので、ファームウェアのあいだは何も入らない。次に PC の番地から 1 語を読む。番地は 4 の倍数でなければならない。</p>
+      <figure class="code" data-code="emu.step"></figure>
+      <figure class="code" data-code="emu.fetch"></figure>
+      <p>1 命令目は PC = 0 で、読んだ語は <span class="mono" data-x="w1"></span>。それを <code>decode_instruction</code> で欄に分ける。</p>
+    </div>
+    <div class="step" data-dur="2400" data-hl="emu.step::self.cpu.program_counter = pc.wrapping_add(4);||match self.execute_instruction(&amp;inst)||self.cpu.instrs_retired = self.cpu.instrs_retired.wrapping_add(1);;emu.call::self.cpu.link_register = self.cpu.program_counter;||add_signed(self.cpu.program_counter, offset.wrapping_sub(4))">
+      <p>実行する前に、PC を 4 進める（PC = 4）。それから CALL を実行する。CALL は今の PC（4、次の命令 <code>halt</code> の番地）を LR に入れ、PC に距離 <span class="mono" data-x="callImm"></span> を足して 4 を引く。距離は CALL 自身の番地から数えるので、PC は <span class="mono" data-x="mainFw"></span>（<code>fw_main</code>）になる。最後に、終えた命令を 1 つ数える。</p>
+      <figure class="code" data-code="emu.call"></figure>
+      <figure class="code" data-code="fw.stub"></figure>
+      <p>ファームウェアの入口 <code>__START__</code> は、この CALL と <code>halt</code> の 2 語だけ。<code>fw_main</code> が戻ってくれば止まる。</p>
+    </div>
+    <div class="step" data-dur="2400" data-hl="v.cycle::mem_addr &lt;= r[8]; // PC||state &lt;= EXECUTE;||r[12] &lt;= pc_next||r[8] &lt;= r[8] + imm26_sext;||state &lt;= FETCH;;v.decode::wire [5:0] opcode = ir[31:26];||wire [4:0] reg1   = ir[25:21];||wire [4:0] reg2   = ir[20:16];">
+      <p>同じ命令を Verilog で書いた CPU、cpu.v では、これがクロック（回路を 1 歩進める合図）の段になる。FETCH の段で PC をメモリの番地線に出す。次の EXECUTE の段で、届いた語を解いて実行し、FETCH に戻る。</p>
+      <figure class="code" data-code="v.cycle"></figure>
+      <p>オペコードやレジスタの番号を切り出すのは、語のビットにつないだ線だけ。シフトもマスクもいらない。どの命令かで動きを選ぶのが <code>case (opcode)</code>。</p>
+      <figure class="code" data-code="v.decode"></figure>
+      <p>CALL や MOV は <b data-n="clkReg"></b> クロック。PUSH のようにメモリに書く命令は、MEM_WRITE_WAIT の段が加わって <b data-n="clkMem"></b> クロック。数は cpu.v の段から数えた。cpu.v はリセットで PC = <span class="mono" data-x="cpuvReset"></span> から始まる小さな模型で、このファームウェアをそのまま走らせた記録は無い。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="stack" data-title="呼び出しとスタック" id="s4">
+    <h2><span class="no">4</span>呼び出しとスタック</h2>
+    <div class="step" data-dur="2600" data-hl="masm.main::push lr;;emu.push::.checked_sub(4)||self.cpu.stack_pointer = sp;">
+      <p><span data-n="pushLr"></span> 命令目から <code>fw_main</code> の入口。まず <code>push lr</code>。PUSH は SP から 4 を引き、その番地に値を書く。SP は <span class="mono" data-x="sp0"></span> から <span class="mono" data-x="sp2"></span> になり、そこに LR の <span data-n="lr1"></span> が入る。</p>
+      <figure class="code" data-code="masm.main"></figure>
+      <figure class="code" data-code="emu.push"></figure>
+      <p>次に CALL をすれば LR は上書きされる。だからほかの関数を呼ぶ関数は、最初に LR を積んでおく。</p>
+    </div>
+    <div class="step" data-dur="2600" data-hl="masm.main::push bp||mov bp, sp">
+      <p>続けて今の BP を積み、<code>mov bp, sp</code> で BP を今の SP（<span class="mono" data-x="bp4"></span>）にする。ここが fw_main の枠（関数ごとのスタックの区画）の基準になる。局所変数は、BP から −4、−8、… の番地に置く。</p>
+    </div>
+    <div class="step" data-dur="2600" data-hl="masm.main::addis sp, -12;;mlc.prologue::push lr||push bp||addis sp, -%d">
+      <p><code>addis sp, -12</code> で SP を 12 下げ、局所変数 3 つ（image_end、blocks、i）の場所をあける。SP は <span class="mono" data-x="sp5"></span>。ここまでの 4 命令が、コンパイラがどの関数の頭にも書く入口（プロローグ）。</p>
+      <figure class="code" data-code="mlc.prologue"></figure>
+    </div>
+    <div class="step" data-dur="2600" data-hl="fw.main::print_str(&quot;firmware: booting system...\n&quot;);;masm.main::push r1||pop r5||call print_str">
+      <p>そして <code>print_str("firmware: booting system...\n")</code> を呼ぶ。引数（文字列の番地 <span class="mono" data-x="sv0"></span>）は r5 で渡す。コンパイラは r1 で作った値を、push と pop で r5 へ移す。<b data-n="callPs"></b> 命令目の CALL で、LR は <span class="mono" data-x="retTo"></span>（呼んだ次の命令）になり、PC は <code>print_str</code>（<span class="mono" data-x="psAddr"></span>）へ飛ぶ。</p>
+      <figure class="code" data-code="fw.main"></figure>
+    </div>
+    <div class="step" data-dur="2600" data-hl="masm.enter::push lr||push bp||mov bp, sp||addis sp, -12||store r3, r5">
+      <p>print_str も同じ入口を通る。LR の <span class="mono" data-x="retTo"></span> と、fw_main の BP（<span class="mono" data-x="bp4"></span>）を積み、BP を <span class="mono" data-x="bp13"></span> にする。そして <span data-n="stS"></span> 命令目までで、引数 s を BP−4 に書く。</p>
+      <figure class="code" data-code="masm.enter"></figure>
+      <p>積んだ BP は、1 つ前の枠の BP を指す。枠は鎖のようにつながっていて、たどればどの関数から呼ばれたかがわかる。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="const" data-title="32 ビットの番地を作る" id="s5">
+    <h2><span class="no">5</span>32 ビットの番地を作る</h2>
+    <div class="step" data-dur="2200" data-hl="emu.lui::let value = (inst.imm &amp; 0x1F_FFFF) &lt;&lt; 11;;emu.addis::let rhs = sign_extend_21(inst.imm &amp; 0x1F_FFFF) as u32;||let value = lhs.wrapping_add(rhs);">
+      <p>4 節で r5 に渡した番地 <span class="mono" data-x="sv0"></span> は、<span data-n="lui1"></span>・<span data-n="add1"></span> 命令目の 2 つで作った。<code>LUI r1, <span data-x="lui1Imm"></span></code> が r1 の上の 21 ビット（31〜11 ビット）を決め、<code>ADDIS r1, <span data-x="sv0s"></span></code> が下の 11 ビットを足す。</p>
+      <figure class="code" data-code="emu.lui"></figure>
+      <figure class="code" data-code="emu.addis"></figure>
+      <p>即値は 21 ビットまでしか書けない。32 ビットの番地は 1 命令には入らないので、2 命令に分ける。</p>
+    </div>
+    <div class="step" data-dur="2200" data-hl="asm.movi::AsmInstr *upper = instrRegLabel(opcode_from_mnemonic(&quot;lui&quot;), reg1, label);||upper-&gt;next = instrRegLabel(opcode_from_mnemonic(&quot;addis&quot;), reg1, label);;ld.patch::((target &gt;&gt; 11) &amp; 0x001FFFFFu)||(target &amp; 0x000007FFu)">
+      <p>コンパイラが書いたのは <code>movi r1, sv_0</code> の 1 行。番地を入れる movi を、アセンブラが LUI と ADDIS の 2 命令にする。</p>
+      <figure class="code" data-code="asm.movi"></figure>
+      <p>番地はリンクするまで決まらない。リンカが、LUI には番地の上 21 ビット（番地 &gt;&gt; 11）を、ADDIS には下 11 ビット（番地 &amp; 0x7FF）を書き込む。</p>
+      <figure class="code" data-code="ld.patch"></figure>
+      <p>下 11 ビットは 0x7FF 以下なので、21 ビットの即値としていつも正の数になる。ADDIS が引き算になることはなく、上の半分を直す必要もない。</p>
+    </div>
+    <div class="step" data-dur="2200" data-hl="os.banner::debug.println(&quot;kernel: boot&quot;);">
+      <p>ファームウェアは <b data-n="fwSize"></b> バイトしかないので、どの番地も上の 21 ビットは 0 だった。カーネルに飛んだあとの <b data-n="kLui"></b> 命令目、<code>LUI r1, <span data-x="kLuiImm"></span></code> は r1 を <span class="mono" data-x="kHi"></span> にし、次の <code>ADDIS r1, <span data-x="kAddImm"></span></code> で <span class="mono" data-x="kMade"></span> になる。カーネルが最初に出す文字列「<span data-x="kText"></span>」の番地。</p>
+      <figure class="code" data-code="os.banner"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="flags" data-title="比べて、分岐する" id="s6">
+    <h2><span class="no">6</span>比べて、分岐する</h2>
+    <div class="step" data-dur="1800" data-hl="fw.print_str::while (i &lt; s.length) {;;masm.cond::load r2, r3||addis r3, 4||load r3, r3">
+      <p>print_str の <code>while (i &lt; s.length)</code>。<b data-n="loadFrom"></b>〜<b data-n="loadTo"></b> 命令目で、BP−8 の i（0）を r2 に、s の長さ（<b data-n="len"></b>）を r3 に読む。s は 2 語の組（文字の番地と長さ）で、BP−4 にはその組の番地 <span class="mono" data-x="sv0"></span> が入っている。長さはその 4 バイト先にある。</p>
+      <figure class="code" data-code="fw.print_str"></figure>
+      <figure class="code" data-code="masm.cond"></figure>
+    </div>
+    <div class="step" data-dur="1800" data-hl="masm.cond::cmp r2, r3;;emu.cmp::self.cpu.carry_flag = lhs &lt; rhs;||self.cpu.zero_flag = result == 0;||self.cpu.sign_flag = (result as i32) &lt; 0;||self.cpu.overflow_flag">
+      <p><b data-n="cmpAt"></b> 命令目の <code>CMP r2, r3</code> は、引き算 0 − <span data-n="len"></span> をして答えを捨て、フラグだけを残す。C（符号なしで見て借りが出た）は <span data-x="fC"></span>、Z（答えが 0）は <span data-x="fZ"></span>、S（答えが負）は <span data-x="fS"></span>、O（符号つきで見てあふれた）は <span data-x="fO"></span>。SR は <span class="mono" data-x="sr32"></span> になる。</p>
+      <figure class="code" data-code="emu.cmp"></figure>
+    </div>
+    <div class="step" data-dur="1800" data-hl="masm.cond::jl b_L_while_body_1||jmp b_L_while_end_1;;emu.jumps::if self.cpu.sign_flag != self.cpu.overflow_flag">
+      <p><b data-n="jlAt"></b> 命令目の <code>JL</code>（符号つきで小さければ飛ぶ）は、S ≠ O かを見る。<span data-x="fS"></span> ≠ <span data-x="fO"></span> なので飛び、PC は <span class="mono" data-x="jlPc"></span> + <span data-n="jlImm"></span> = <span class="mono" data-x="body"></span>（ループの中身）になる。飛ばなければ、次の <code>jmp b_L_while_end_1</code> でループを出る。</p>
+      <figure class="code" data-code="emu.jumps"></figure>
+      <p>JMP も JL も CALL と同じく、自分の番地からの距離で飛ぶ。</p>
+    </div>
+    <div class="step" data-dur="1800" data-hl="emu.zero::self.cpu.zero_flag = value == 0;;emu.lui::self.update_zero_flag(value);">
+      <p>4 つのフラグをすべて決めるのは CMP と SUB だけ。MOV・LD・ADDIS・LUI などは Z だけを書き換え、PUSH・ST・分岐はフラグに触らない。<b data-n="luiTx"></b> 命令目の <code>LUI r3, <span data-x="luiTxImm"></span></code> は Z を 1 にし、次の ADDIS で 0 に戻る。C と S は CMP のときのまま。</p>
+      <figure class="code" data-code="emu.zero"></figure>
+      <p>だからフラグが確かなのは CMP の直後だけ。コンパイラは条件分岐を、いつも CMP のすぐ後に置く。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="mem" data-title="読んで、書いて、f を出す" id="s7">
+    <h2><span class="no">7</span>読んで、書いて、f を出す</h2>
+    <div class="step" data-dur="3000" data-hl="fw.serial::i32 SERIAL_TX_ADDR = 0x24000000;;masm.tx::SERIAL_TX_ADDR||load r1, r3||store r3, r1;;emu.ldst::let addr = self.get_register(inst.reg2)?;||self.set_register(inst.reg1, value)?;">
+      <p>ループの中身の最初は <code>char* tx = (char*)SERIAL_TX_ADDR</code>。SERIAL_TX_ADDR は大域変数で、ファームウェアのデータの <span class="mono" data-x="txVar"></span> 番地にある。</p>
+      <figure class="code" data-code="fw.serial"></figure>
+      <p><b data-n="luiTx"></b>・<b data-n="addTx"></b> 命令目でその番地を r3 に作り、<b data-n="ldTx"></b> 命令目の <code>LD r1, r3</code> が、その番地の語 <span class="mono" data-x="txVal"></span> を r1 に読む。LD は 2 つ目のレジスタを番地として読み、1 つ目に入れる。<b data-n="stTxFrom"></b>〜<b data-n="stTxTo"></b> 命令目で、それを BP−12 の tx に書く（ST は逆に、1 つ目が番地、2 つ目が値）。</p>
+      <figure class="code" data-code="masm.tx"></figure>
+      <figure class="code" data-code="emu.ldst"></figure>
+    </div>
+    <div class="step" data-dur="3000" data-hl="masm.byte::add r3, r1||loadb r1, r3;;emu.ldst::let value = self.load_byte(addr)? as u32;">
+      <p>次は <code>s.data[i]</code>。文字の番地 <span class="mono" data-x="s0"></span> に i（0）を足して、<b data-n="ldbAt"></b> 命令目の <code>LDB</code>（1 バイトを読む）で r1 = <span class="mono" data-x="fByte"></span>。これが f の文字コード。</p>
+      <figure class="code" data-code="masm.byte"></figure>
+      <p>メモリは、語の上位のバイトを小さい番地に置く（ビッグエンディアン）。<span class="mono" data-x="s0"></span> の語 <span class="mono" data-x="s0w"></span> の最初のバイトが f、次が i、r、m。</p>
+    </div>
+    <div class="step" data-dur="3000" data-hl="masm.byte::storeb r3, r1;;emu.serial::SERIAL_TX_ADDR =&gt; {||self.serial_tx((value &amp; 0xFF) as u8);">
+      <p><b data-n="backFrom"></b>〜<b data-n="backTo"></b> 命令目で tx の値 <span class="mono" data-x="txVal"></span> を r3 に戻し、<b data-n="firstF"></b> 命令目の <code>STB r3, r1</code> が 1 バイトを書く。この番地は RAM ではなく、シリアル装置のレジスタ。myemu は書かれた値を装置へ回し、装置は f を端末に出す。</p>
+      <figure class="code" data-code="emu.serial"></figure>
+      <p>装置への書き込みも、メモリへの書き込みと同じ命令でする。違うのは番地だけ。装置の番地は <span class="mono" data-x="ioBase"></span> から並ぶ。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="loop" data-title="くり返して、戻る" id="s8">
+    <h2><span class="no">8</span>くり返して、戻る</h2>
+    <div class="step" data-dur="3200" data-hl="masm.next::addis r1, 1||jmp b_L_while_cond_1">
+      <p><b data-n="incFrom"></b>〜<b data-n="incTo"></b> 命令目で i を 1 増やして BP−8 に書き戻し、<b data-n="jmpBack"></b> 命令目の JMP で、条件の頭（<span class="mono" data-x="cond"></span>）へ戻る。距離は <span class="mono" data-x="jmpOff"></span>。</p>
+      <figure class="code" data-code="masm.next"></figure>
+      <p><b data-n="second"></b> 命令目から 2 回目が始まり、<b data-n="secondChar"></b> 命令目に i を出す。1 文字に <b data-n="perChar"></b> 命令。</p>
+    </div>
+    <div class="step" data-dur="3200">
+      <p>これを <b data-n="iters"></b> 回くり返して、「<span data-x="lineText"></span>」と改行を出した。最後の改行は <b data-n="lastChar"></b> 命令目。どの回も同じ <span data-n="perChar"></span> 命令を通り、違うのは BP−8 の i と、読む 1 バイトだけ。</p>
+    </div>
+    <div class="step" data-dur="3200" data-hl="masm.next::mov sp, bp||pop  bp||pop  lr||mov  pc, lr">
+      <p><b data-n="lastCheck"></b> 命令目からの <span data-n="checks"></span> 回目の条件では、i も長さも <span data-n="len"></span>。<b data-n="lastCmp"></b> 命令目の CMP で Z = <span data-x="lastZ"></span>、S = <span data-x="lastS"></span> になり、JL は飛ばない。JMP で出口へ行き、<code>mov sp, bp</code>、<code>pop bp</code>、<code>pop lr</code> で入口と逆のことをする。</p>
+      <p>最後の <code>mov pc, lr</code>（<b data-n="ret"></b> 命令目）で、PC は LR の <span class="mono" data-x="retTo"></span>、fw_main の続き（<span data-n="retLine"></span> 行目）になる。戻るための命令は無い。LR を PC に移すだけ。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="why" data-title="なぜこう作ったか" id="s9">
+    <h2><span class="no">9</span>なぜこう作ったか</h2>
+    <div class="step" data-dur="1800">
+      <p><b>どの命令も 32 ビットの 1 語にする。</b>取り出しは 1 回の読み出しで済む。欄の位置が決まっているので、解くのはシフトとマスクだけで、cpu.v では欄を線で切り出すだけになる。代わりに即値は 21 ビットまでで、32 ビットの番地には LUI と ADDIS の 2 命令がいる。</p>
+      <p><b>命令は少なく、簡単にする。</b>命令は <span data-n="nOps"></span> 種類。掛け算と割り算の命令は無く、シフトは 1 ビットずつ。ファームウェアの 70 行目の割り算 1 回は、シフトと引き算のループで <b data-n="div"></b> 命令かかった（<span data-n="divFrom"></span> 命令目から）。そのうち <span data-n="divBranch"></span> 命令は、比べて飛ぶ命令。</p>
+      <figure class="code" data-code="fw.div"></figure>
+      <figure class="code" data-code="masm.div"></figure>
+      <p><b>弱いところ。</b>f の 1 文字に <span data-n="firstF"></span> 命令かかった。右の図は、その 1 つずつを種類で色分けしたもの。変数の番地を出す計算（BP からの距離や、組の中の位置を足す）が <b data-n="nAddr"></b>、積んですぐ戻す push と pop が <b data-n="nShuffle"></b> で、あわせて <span data-n="wastePct"></span>。コンパイラが、式の値を 1 つずつスタックに置く素直なコードを書くからで、CPU の命令が足りないからではない。</p>
+      <p>r0 も同じ。CPU は r0 を 0 に保たない。コンパイラが r0 に書かないことで、<code>cmp r1, 0</code>（本当は r0 と比べる）が成り立っている。</p>
+      <figure class="code" data-code="mlc.r0"></figure>
+      <h3>ほかの CPU と比べると</h3>
+      <div class="cmp-wrap"><table class="cmp">
+        <thead><tr><th></th><th>MyComputer</th><th>RISC-V（xv6）</th><th>x86-64（Linux）</th></tr></thead>
+        <tbody>
+          <tr><td>命令の長さ</td><td>32 ビット固定</td><td>基本は 32 ビット固定（C 拡張で 16 ビットも混じる）</td><td>1〜15 バイトの可変長</td></tr>
+          <tr><td>レジスタ</td><td>r0〜r7 と PC・SP・BP・SR・LR（番号 0〜12）</td><td>x0〜x31 の 32 本。PC は番号を持たない</td><td>汎用 16 本（rax〜r15）と RIP・RFLAGS</td></tr>
+          <tr><td>0 のレジスタ</td><td>無い。コンパイラが r0 を 0 のまま使う</td><td>x0 はいつも 0（書いても捨てる）</td><td>無い</td></tr>
+          <tr><td>比較と分岐</td><td>CMP が SR の C・Z・S・O を立て、JZ・JL などが読む</td><td>フラグが無い。beq・blt などが 2 つのレジスタを比べて飛ぶ</td><td>多くの演算が RFLAGS を立て、jcc が読む</td></tr>
+          <tr><td>呼び出し</td><td>CALL が戻り先を LR に置き、関数が LR を積む</td><td>jal が戻り先を ra（x1）に置く</td><td>call が戻り先をスタックに積む</td></tr>
+          <tr><td>32 ビットの定数</td><td>LUI（上 21 ビット）＋ ADDIS（下 11 ビット）</td><td>lui（上 20 ビット）＋ addi（下 12 ビット。符号つきなので上を 1 足すことがある）</td><td>mov に 32 ビットや 64 ビットの即値を書ける</td></tr>
+          <tr><td>掛け算と割り算</td><td>無い（シフトと引き算のループ）</td><td>M 拡張の mul・div</td><td>mul・imul・div・idiv</td></tr>
+        </tbody>
+      </table></div>
+      <p>MyComputer は RISC-V と同じく「固定長の語と、簡単な命令」の側にいる。違うのはフラグで、比べる命令と飛ぶ命令を分ける。戻り先をレジスタ（LR）に置くのは RISC-V の ra と同じで、x86-64 はスタックに積む。</p>
+      <p>本物の CPU は、1 命令を終える前に次の命令を取り出し始める（パイプライン）。よく使うメモリの写しも CPU の近くに持つ（キャッシュ）。myemu の <code>step</code> も cpu.v の段も、1 命令を終えてから次を取り出す。キャッシュも無い（myemu には、番地の変換を覚えておく TLB だけがある。6 章）。だからこの講座では、時間を命令の数で数える。</p>
+    </div>
+  </section>
+
+  <section class="sec" id="s10">
+    <h2><span class="no">10</span>やってみる</h2>
+    <div class="task">
+      <h3>1. 最初の命令を 1 つずつ見る</h3>
+      <p>この章の数は、myemu に命令を 1 つずつ書き出させて取った。<code>make build</code> のあとなら、同じものが見られる。ディスクのイメージは写しを使う（myemu が書き換えないように）。</p>
+      <pre class="sh">D=$(mktemp -d); cp --sparse=always build/disk.img $D/
+runtime/MyEmulator/target/release/myemu -i build/firmware_linked.mbin --disk $D/disk.img --headless --trace --step 8</pre>
+      <p>手元で取った出力：</p>
+      <pre class="out">Loading binary from build/firmware_linked.mbin
+Mounted disk image /tmp/tmp.cBNA8zuqKj/disk.img
+PC: 0x00000000, Instruction: 0x6C00026C, CALL r1=0x0 r2=0x0 imm=0x26C
+PC: 0x0000026C, Instruction: 0x51800000, PUSH r1=0xC r2=0x0 imm=0x0
+PC: 0x00000270, Instruction: 0x51400000, PUSH r1=0xA r2=0x0 imm=0x0
+PC: 0x00000274, Instruction: 0x05490000, MOV r1=0xA r2=0x9 imm=0x0
+PC: 0x00000278, Instruction: 0x653FFFF4, ADDIS r1=0x9 r2=0x1F imm=0x1FFFF4
+PC: 0x0000027C, Instruction: 0x94200000, LUI r1=0x1 r2=0x0 imm=0x0
+PC: 0x00000280, Instruction: 0x642006DC, ADDIS r1=0x1 r2=0x0 imm=0x6DC
+PC: 0x00000284, Instruction: 0x50200000, PUSH r1=0x1 r2=0x0 imm=0x0
+[STEP] paused after 8 instruction(s)
+R0: 0x00000000
+R1: 0x000006DC
+R2: 0x00000000
+R3: 0x00000000
+R4: 0x00000000
+R5: 0x00000000
+R6: 0x00000000
+R7: 0x00000000
+SP: 0x1FFFFFE8
+BP: 0x1FFFFFF8
+PC: 0x00000288
+SR: 0x00000000
+LR: 0x00000004
+FLAGS: C=false Z=false S=false O=false</pre>
+      <p>レジスタは 8 命令目を終えたところ。SP は push 3 回と局所変数 3 つの場所で 6 語（24 バイト）下がり、LR に 4、r1 に print_str へ渡す文字列の番地がある。<code>--step 57</code> にすると、最後の STB のすぐ後に f が出る（f は端末に出た 1 文字で、改行が無いので次の行の頭につく）。</p>
+      <pre class="sh">runtime/MyEmulator/target/release/myemu -i build/firmware_linked.mbin --disk $D/disk.img --headless --trace --step 57 | tail -n 16
+rm -r $D</pre>
+      <pre class="out">PC: 0x000000C4, Instruction: 0x74610000, STB r1=0x3 r2=0x1 imm=0x0
+f[STEP] paused after 57 instruction(s)
+R0: 0x00000000
+R1: 0x00000066
+R2: 0x00000000
+R3: 0x24000000
+R4: 0x00000000
+R5: 0x000006DC
+R6: 0x00000000
+R7: 0x00000000
+SP: 0x1FFFFFD8
+BP: 0x1FFFFFE4
+PC: 0x000000C8
+SR: 0x0000000A
+LR: 0x00000290
+FLAGS: C=true Z=false S=true O=false</pre>
+      <p>C と S が 1 のままなのは、<span data-n="cmpAt"></span> 命令目の CMP のなごり（6 節）。</p>
+    </div>
+    <div class="task">
+      <h3>2. 1 語を手で分ける</h3>
+      <p><span data-n="addisAt"></span> 命令目の語 <span class="mono" data-x="w5"></span> を、<code>decode_instruction</code> と同じシフトとマスクで分ける。最後の式は、21 ビットの符号つきの数として読む。</p>
+      <pre class="sh">python3 -c "w = 0x653FFFF4; i = w &amp; 0x1FFFFF; print(hex(w &gt;&gt; 26), (w &gt;&gt; 21) &amp; 31, hex(i), (i ^ 0x100000) - 0x100000)"</pre>
+      <pre class="out">0x19 9 0x1ffff4 -12</pre>
+      <p>0x19 は表の ADDIS、9 は SP。つまり <code>addis sp, -12</code>。<span data-n="movAt"></span> 命令目の <span class="mono" data-x="w4"></span> も同じように分けてみよう（<code>(w &gt;&gt; 16) &amp; 31</code> が 2 つ目のレジスタ）。<code>0x1 10 9</code> と出れば、<code>mov bp, sp</code>。</p>
+    </div>
+    <div class="task">
+      <h3>3. 自分の命令を組み立てて走らせる</h3>
+      <p>本物のアセンブラ myas で小さなプログラムを作り、myemu で走らせる。5 + 4 + 3 + 2 + 1 を r2 に足す。リポジトリは何も変えない。</p>
+      <pre class="sh">D=$(mktemp -d)
+cat &gt; $D/sum.masm &lt;&lt;'EOF'
+start:
+  movi r1, 5
+  movi r2, 0
+loop:
+  add r2, r1
+  addis r1, -1
+  jnz loop
+  halt
+EOF
+toolchain/MyAssembler/build/myas $D/sum.masm $D/sum.bin
+runtime/MyEmulator/target/release/myemu -i $D/sum.bin --headless --trace --regs | grep -E "JNZ|HALT|R1:|R2:|FLAGS"</pre>
+      <pre class="out">PC: 0x00000010, Instruction: 0x3FFFFFF8, JNZ r1=0x1F r2=0x1F imm=0x3FFFFF8
+PC: 0x00000010, Instruction: 0x3FFFFFF8, JNZ r1=0x1F r2=0x1F imm=0x3FFFFF8
+PC: 0x00000010, Instruction: 0x3FFFFFF8, JNZ r1=0x1F r2=0x1F imm=0x3FFFFF8
+PC: 0x00000010, Instruction: 0x3FFFFFF8, JNZ r1=0x1F r2=0x1F imm=0x3FFFFF8
+PC: 0x00000010, Instruction: 0x3FFFFFF8, JNZ r1=0x1F r2=0x1F imm=0x3FFFFF8
+PC: 0x00000014, Instruction: 0xFC000000, HALT r1=0x0 r2=0x0 imm=0x0
+R1: 0x00000000
+R2: 0x0000000F
+FLAGS: C=false Z=true S=false O=false</pre>
+      <p>JNZ は 5 回通り、4 回飛んだ。5 回目は <code>addis r1, -1</code> で r1 が 0 になり、Z が 1 なので飛ばない。r2 は 0xF（15）。JNZ の即値 0x3FFFFF8 は 26 ビットの −8 で、2 つ前の <code>add</code> へ戻る距離。</p>
+    </div>
+    <div class="task">
+      <h3>4. r0 に書いて、比較を狂わせる</h3>
+      <p><code>cmp r1, 0</code> の 0 は即値ではない。CMP の語では、そこは 2 つ目のレジスタの欄なので、0 は r0 を指す。確かめる。</p>
+      <pre class="sh">cat &gt; $D/zero.masm &lt;&lt;'EOF'
+start:
+  movi r1, 7
+  cmp r1, 0
+  jz same
+  movi r2, 1
+  halt
+same:
+  movi r2, 2
+  halt
+EOF
+toolchain/MyAssembler/build/myas $D/zero.masm $D/zero.bin
+runtime/MyEmulator/target/release/myemu -i $D/zero.bin --headless --trace --regs | grep -E "CMP|R0:|R2:"</pre>
+      <pre class="out">PC: 0x00000004, Instruction: 0x1C200000, CMP r1=0x1 r2=0x0 imm=0x0
+R0: 0x00000000
+R2: 0x00000001</pre>
+      <p>7 と 0 は違うので r2 = 1。ここで 1 行だけ変える。<code>start:</code> のすぐ後に <code>movi r0, 7</code> を足して、もう一度組み立てて走らせる。</p>
+      <pre class="sh">sed -i 's/^start:/start:\n  movi r0, 7/' $D/zero.masm
+toolchain/MyAssembler/build/myas $D/zero.masm $D/zero.bin
+runtime/MyEmulator/target/release/myemu -i $D/zero.bin --headless --trace --regs | grep -E "CMP|R0:|R2:"
+rm -r $D</pre>
+      <pre class="out">PC: 0x00000008, Instruction: 0x1C200000, CMP r1=0x1 r2=0x0 imm=0x0
+R0: 0x00000007
+R2: 0x00000002</pre>
+      <details><summary>なぜ r2 が 2 になるのか</summary>
+        <div class="ans">CMP の語 0x1C200000 は同じ。2 つ目のレジスタの欄は 0 で、CPU は r0 を読む。r0 が 7 なので 7 − 7 = 0、Z が 1 になって JZ が飛んだ。CPU は r0 を守らない。コンパイラの出すコードが正しく動くのは、コンパイラが r0 に書かないから（9 節）。<code>cmp r1, 5</code> と書いても、アセンブラは止めずに 5 を即値の欄に入れ、CPU はやはり r0 と比べる。</div>
+      </details>
+    </div>
+  </section>
+
+  <section class="sec" id="s11">
+    <h2><span class="no">11</span>確かめる</h2>
+    <details><summary>1. 電源を入れた直後、PC と SP はいくつか。最初の PUSH は、どの番地に書くか。</summary>
+      <div class="ans">PC は 0（myemu がファームウェアを 0 番地に置く）、SP は RAM の終わりの <span class="mono" data-x="sp0"></span>。PUSH は先に SP から 4 を引いて書くので、最初の語は <span class="mono" data-x="sp2"></span> に入る（1・4 節）。</div></details>
+    <details><summary>2. 語 <span class="mono" data-x="w5"></span> を欄に分けると、どの命令か。トレースの r2=0x1F は何か。</summary>
+      <div class="ans">上 6 ビットが 0x19 で ADDIS、次の 5 ビットが 9 で SP、下 21 ビットが 0x1FFFF4 で −12。<code>addis sp, -12</code>。r2=0x1F は即値の上の 5 ビットで、ADDIS は使わない（2 節）。</div></details>
+    <details><summary>3. 1 命令目の CALL のあと、LR が <span data-n="lr1"></span> なのはなぜか。fw_main が最初に push lr をするのはなぜか。</summary>
+      <div class="ans">step は実行の前に PC を 4 進めるので、CALL が LR に入れる PC は、次の命令 halt の番地 <span data-n="lr1"></span>。fw_main はこの後 print_str を CALL し、LR が上書きされるので、先にスタックへ積んでおく（3・4 節）。</div></details>
+    <details><summary>4. ADDIS の即値は符号つきなのに、LUI と ADDIS で作る番地に「上を 1 足す」直しがいらないのはなぜか。</summary>
+      <div class="ans">ADDIS に入るのは番地の下 11 ビットで、0x7FF 以下。21 ビットの符号つきの数としては、いつも正になる。だから ADDIS は足すだけで、LUI の値を直す必要がない（5 節）。</div></details>
+    <details><summary>5. f を出す STB は、ふつうのメモリへの書き込みと何が違うか。</summary>
+      <div class="ans">命令は同じ。違うのは番地だけで、<span class="mono" data-x="txVal"></span> は RAM ではなくシリアル装置のレジスタ。myemu が装置へ回し、装置が端末に 1 文字出す（7 節）。</div></details>
+    <details><summary>6. print_str はどの命令で戻り、どこへ戻るか。</summary>
+      <div class="ans"><span data-n="ret"></span> 命令目の <code>mov pc, lr</code>。直前の <code>pop lr</code> でスタックから戻した <span class="mono" data-x="retTo"></span> が PC に入り、fw_main の <span data-n="retLine"></span> 行目の続きへ戻る。戻るための専用の命令は無い（8 節）。</div></details>
+    <div class="next">
+      <a href="whole.html#at=機械"><span>地図で見る</span>全体の地図の「機械」</a>
+      <a href="whole.html#at=MyFirmware"><span>絵コンテで見る</span>電源からカーネルまで</a>
+      <a href="learn-overview.html"><span>前の章</span>1　全体像：キーを 1 つ押すと何が起きるか</a>
+      <a href="learn-boot.html"><span>次の章</span>3　起動：電源から最初のアプリが動くまで</a>
+    </div>
+  </section>
+</article>
+
+<!-- include: _course/fig.html -->
+</main>
+
+<footer>
+  <h2>記録と、このページの作り方</h2>
+  <ul id="sources"></ul>
+</footer>
+
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>

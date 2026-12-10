@@ -102,8 +102,10 @@ see `kit()` in course.js), `g` the group to draw into, `step` the index of the s
 
 `record.py` writes `data/chapter.json` with `code` (excerpts) and `sources` (commits) plus whatever the figures and
 the text need. Cut code with `excerpts.py` (this folder): from the commits the root pins, by markers, so the
-excerpts follow the code and the recorder stops when a marker no longer matches. Keep raw runs out of `data/`;
-keep only what the page shows (a few hundred KB at most).
+excerpts follow the code and the recorder stops when a marker no longer matches. Every file in `data/` is
+embedded in the page (JSON parsed, pictures as data: URLs), so keep raw runs out of it and keep only what the
+page shows (a few hundred KB at most). Helper scripts a chapter's exercises use (like learn-memory's peek.py) live
+in the chapter's folder; whatever they build goes under `build/`, never into the shared build's own files.
 
 Ways to get real numbers (run them yourself first):
 
