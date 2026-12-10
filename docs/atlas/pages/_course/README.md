@@ -66,7 +66,10 @@ __PAGE_SCRIPT__
 
 with `<style>` starting `/* include: _course/course.css */` and then only this chapter's figure classes, and
 `page.js` starting `// include: _course/course.js` and ending with
-`course({ V, X, FIGS, map: '<place of the whole map>', sources: [...] })` (see course.js for what it does).
+`course({ V, X, FIGS, map: '<place of the whole map>', sources: [...], minText: 11 })` (see course.js for what it
+does). course.js declares these names in the page's scope, so a chapter must not declare them again: D, C, SVGNS,
+fmt, nf, hex8, hex, bin, clamp, pct, REDUCED, el, LANGS, PARTS, renderCode, highlight, view, ctx2d, SANS, MONO,
+kit, READY, holdUnready, course.
 
 ## Writing (Japanese)
 
@@ -91,7 +94,8 @@ see `kit()` in course.js), `g` the group to draw into, `step` the index of the s
 
 - Colours only from the tokens (course.css): `--fig-bg`, `--fig-card`, `--fig-line`, `--fig-ink`, `--fig-dim`,
   `--fig-soft`, `--c-blue`, `--c-sky`, `--c-teal`, `--c-mint`, `--c-indigo`, `--c-lilac`, `--c-cyan`, `--c-coral`
-  (coral only for "no", errors and what breaks), `--on-fill` for text on a coloured fill. A chapter that needs
+  (coral only for "no", errors and what breaks), `--on-fill` for text on a pale fill and `--on-strong` on a
+  strong one (classes `.on-fill`, `.on-strong`). A chapter that needs
   more colours defines tokens of its own in `:root` with dark values too. No other fixed colour.
 - Text in the figure is at least 11px, short, never cut off or overlapping; keep long explanations in the text.
   `course({ minText: 11 })` floors every `k.text` at 11px (the phone's panel is only about 390×314).

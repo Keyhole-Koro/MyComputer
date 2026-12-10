@@ -15,7 +15,7 @@
   /* the figure: a pale, airy sheet; colours from the cool side only (coral is for "no" and for what breaks) */
   --fig-bg: #f3f8fc; --fig-card: #ffffff; --fig-line: #d6e2ee; --fig-ink: #1c2b39; --fig-dim: #6b7d90; --fig-soft: #e8f0f7;
   --c-blue: #0a7fd1; --c-sky: #7cc6f4; --c-teal: #14a89a; --c-mint: #5fd6c4; --c-indigo: #7b83eb; --c-lilac: #c3c7f7; --c-cyan: #22b8d6; --c-coral: #f0857a;
-  --on-fill: #0e2a3f;
+  --on-fill: #0e2a3f; --on-strong: #ffffff;   /* text on a pale fill, and on a strong one (--c-blue, --c-teal…) */
   --hl: #e8f5fe; --hl-edge: #3ba7ee; --step: #f2f9fe;
 }
 @media (prefers-color-scheme: dark) {
@@ -27,7 +27,7 @@
     --accent: #52b6f5; --accent-text: #06121f; --accent-soft: #0f2a44;
     --fig-bg: #0e1a2b; --fig-card: #12233a; --fig-line: #24405f; --fig-ink: #e4edf6; --fig-dim: #8aa0b8; --fig-soft: #163049;
     --c-blue: #52b6f5; --c-sky: #3d8fc4; --c-teal: #2fc6b4; --c-mint: #2a9e90; --c-indigo: #9aa1f5; --c-lilac: #3e4585; --c-cyan: #36c6e3; --c-coral: #f39b91;
-    --on-fill: #eaf4fc;
+    --on-fill: #eaf4fc; --on-strong: #06121f;
     --hl: #0f2d48; --hl-edge: #52b6f5; --step: #10233a;
   }
 }
@@ -135,6 +135,7 @@ footer ul { padding-left: 1.2em; }
 #fig-view .f-indigo { fill: var(--c-indigo); } #fig-view .f-lilac { fill: var(--c-lilac); } #fig-view .f-cyan { fill: var(--c-cyan); } #fig-view .f-coral { fill: var(--c-coral); }
 #fig-view .s-blue { stroke: var(--c-blue); } #fig-view .s-teal { stroke: var(--c-teal); } #fig-view .s-indigo { stroke: var(--c-indigo); } #fig-view .s-cyan { stroke: var(--c-cyan); } #fig-view .s-coral { stroke: var(--c-coral); }
 #fig-view .on-fill { fill: var(--on-fill); font-weight: 650; }
+#fig-view .on-strong { fill: var(--on-strong); font-weight: 650; }
 
 @media (max-width: 980px) {
   .chapter { grid-template-columns: minmax(0, 1fr); padding: 0 var(--space-4) var(--space-8); gap: 0; }

@@ -55,7 +55,8 @@ function renderCode() {
 function highlight(spec) {
   for (const ln of document.querySelectorAll('.code .ln.hl')) ln.classList.remove('hl');
   if (!spec) return;
-  for (const part of spec.split(';;')) {
+  // a marker may itself end in ; (a line of code does): ;;; is that ; and then the separator
+  for (const part of spec.split(/;;(?!;)/)) {
     const at = part.indexOf('::'), id = part.slice(0, at), marks = part.slice(at + 2);
     const figs = [...document.querySelectorAll(`figure.code[data-code="${id}"]`)];
     if (!figs.length) console.warn(`章: data-hl のコード ${id} がこのページに無い`);
