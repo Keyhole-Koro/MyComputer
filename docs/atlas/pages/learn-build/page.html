@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 12 章 組み立てと読み込み</title>
+<meta name="description" content="MyComputer で学ぶ 第 12 章：アセンブラが残した穴をリンカが埋めて count.mbin ができ、ディスクに置かれ、Terminal で count と打つと OS が読み込んで最初の 1 命令が動くまでを、本物のツールの出力と走らせた記録で読む。">
+<style>
+/* include: _course/course.css */
+
+/* ---- this chapter's figures (prefix bd-): the kinds of words, the parts of a file, who has the CPU ---- */
+:root {
+  --bd-text: color-mix(in srgb, var(--c-blue) 20%, var(--fig-card));
+  --bd-data: color-mix(in srgb, var(--c-mint) 38%, var(--fig-card));
+  --bd-hole: color-mix(in srgb, var(--c-lilac) 78%, var(--fig-card));
+  --bd-hole-edge: color-mix(in srgb, var(--c-indigo) 75%, var(--fig-line));
+  --bd-local: color-mix(in srgb, var(--c-sky) 50%, var(--fig-card));
+  --bd-filled: color-mix(in srgb, var(--c-teal) 34%, var(--fig-card));
+  --bd-zero: color-mix(in srgb, var(--fig-dim) 20%, var(--fig-card));
+  --bd-stack: color-mix(in srgb, var(--c-indigo) 26%, var(--fig-card));
+  --bd-table: color-mix(in srgb, var(--c-cyan) 28%, var(--fig-card));
+  --bd-kern: color-mix(in srgb, var(--c-lilac) 55%, var(--fig-card));
+  --bd-sh: color-mix(in srgb, var(--c-sky) 62%, var(--fig-card));
+  --bd-comp: color-mix(in srgb, var(--c-blue) 34%, var(--fig-card));
+  --bd-count: color-mix(in srgb, var(--c-teal) 55%, var(--fig-card));
+  --bd-term-bg: #0f1c2c; --bd-term-ink: #d9f0ff; --bd-term-dim: #7f9bb5;
+}
+@media (prefers-color-scheme: dark) { :root { --bd-term-bg: #050b14; --bd-term-ink: #d9f0ff; --bd-term-dim: #6f8aa5; } }
+#fig-view .bd-card { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .bd-card.on { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .bd-card.live { fill: color-mix(in srgb, var(--c-teal) 16%, var(--fig-card)); stroke: var(--c-teal); stroke-width: 2; }
+#fig-view .bd-card.gone { fill: none; stroke: var(--fig-dim); stroke-dasharray: 4 3; }
+#fig-view .bd-card.mln { fill: color-mix(in srgb, var(--c-sky) 18%, var(--fig-card)); }
+#fig-view .bd-card.masm { fill: color-mix(in srgb, var(--c-mint) 16%, var(--fig-card)); }
+#fig-view .bd-edge { stroke: var(--fig-dim); stroke-width: 1.4; fill: none; }
+#fig-view .bd-edge.on { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .bd-name { font-family: var(--font-mono); font-weight: 650; }
+#fig-view .bd-sub, #fig-view .bd-dim { fill: var(--fig-dim); }
+#fig-view .bd-mono { font-family: var(--font-mono); }
+#fig-view .bd-strong { font-weight: 700; }
+#fig-view .bd-blue { fill: var(--c-blue); font-weight: 700; }
+#fig-view .bd-teal { fill: var(--c-teal); font-weight: 700; }
+#fig-view .bd-indigo { fill: var(--c-indigo); font-weight: 700; }
+#fig-view .bd-coral { fill: var(--c-coral); font-weight: 700; }
+/* words, and the bits of one word */
+#fig-view .bd-w { fill: var(--fig-card); stroke: var(--fig-line); stroke-width: 0.8; }
+#fig-view .bd-w.text { fill: var(--bd-text); }
+#fig-view .bd-w.local { fill: var(--bd-local); stroke: color-mix(in srgb, var(--c-sky) 80%, var(--fig-line)); }
+#fig-view .bd-w.hole { fill: var(--bd-hole); stroke: var(--bd-hole-edge); }
+#fig-view .bd-w.filled { fill: var(--bd-filled); stroke: var(--c-teal); }
+#fig-view .bd-w.data { fill: var(--bd-data); }
+#fig-view .bd-w.dim { opacity: 0.35; }
+#fig-view .bd-w.focus { stroke: var(--c-blue); stroke-width: 2.4; }
+#fig-view .bd-bit { fill: var(--fig-card); stroke: var(--fig-line); stroke-width: 0.7; }
+#fig-view .bd-bit.op { fill: color-mix(in srgb, var(--c-blue) 22%, var(--fig-card)); }
+#fig-view .bd-bit.reg { fill: color-mix(in srgb, var(--c-mint) 30%, var(--fig-card)); }
+#fig-view .bd-bit.hole { fill: var(--bd-hole); stroke: var(--bd-hole-edge); }
+#fig-view .bd-bit.filled { fill: var(--bd-filled); stroke: var(--c-teal); }
+#fig-view .bd-bit.local { fill: var(--bd-local); }
+#fig-view .bd-bitv { font-family: var(--font-mono); font-weight: 600; }
+#fig-view .bd-arc { fill: none; stroke: var(--c-sky); stroke-width: 1.6; }
+#fig-view .bd-arc.call { stroke: var(--c-indigo); }
+#fig-view .bd-tick { stroke: var(--c-blue); stroke-width: 2; }
+/* bars: a file's parts, memory by address, time */
+#fig-view .bd-seg { stroke: var(--fig-bg); stroke-width: 1; }
+#fig-view .bd-seg.header { fill: var(--c-blue); }
+#fig-view .bd-seg.text { fill: var(--bd-text); }
+#fig-view .bd-seg.data { fill: var(--bd-data); }
+#fig-view .bd-seg.symbols { fill: color-mix(in srgb, var(--c-cyan) 32%, var(--fig-card)); }
+#fig-view .bd-seg.relocs { fill: var(--bd-hole); }
+#fig-view .bd-seg.debug { fill: var(--bd-zero); }
+#fig-view .bd-seg.gap { fill: none; stroke: var(--fig-dim); stroke-dasharray: 3 3; }
+#fig-view .bd-seg.dir { fill: var(--bd-zero); }
+#fig-view .bd-seg.zero { fill: var(--bd-zero); }
+#fig-view .bd-seg.stack { fill: var(--bd-stack); }
+#fig-view .bd-seg.table { fill: var(--bd-table); }
+#fig-view .bd-seg.kern { fill: var(--bd-kern); }
+#fig-view .bd-seg.sh { fill: var(--bd-sh); }
+#fig-view .bd-seg.comp { fill: var(--bd-comp); }
+#fig-view .bd-seg.count { fill: var(--bd-count); }
+#fig-view .bd-seg.idle { fill: var(--fig-soft); }
+#fig-view .bd-seg.copy { fill: color-mix(in srgb, var(--c-teal) 60%, var(--fig-card)); }
+#fig-view .bd-seg.reach { fill: color-mix(in srgb, var(--c-teal) 50%, var(--fig-card)); }
+#fig-view .bd-seg.unreach { fill: var(--bd-zero); }
+#fig-view .bd-seg.soft { fill: var(--fig-soft); }
+#fig-view .bd-seg.zerofill { fill: color-mix(in srgb, var(--c-indigo) 46%, var(--fig-card)); }
+#fig-view .bd-funnel { fill: color-mix(in srgb, var(--c-teal) 22%, transparent); stroke: color-mix(in srgb, var(--c-teal) 60%, transparent); stroke-width: 1; }
+#fig-view .bd-funnel.lo { fill: color-mix(in srgb, var(--c-sky) 26%, transparent); stroke: color-mix(in srgb, var(--c-sky) 70%, transparent); }
+#fig-view .bd-seg.on { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .bd-row { fill: var(--fig-card); }
+#fig-view .bd-row.alt { fill: var(--fig-soft); }
+#fig-view .bd-row.hit { fill: color-mix(in srgb, var(--c-sky) 26%, var(--fig-card)); }
+#fig-view .bd-chip { fill: var(--fig-card); stroke: var(--c-blue); stroke-width: 1.2; }
+#fig-view .bd-chip.new { fill: color-mix(in srgb, var(--c-sky) 30%, var(--fig-card)); }
+#fig-view .bd-pin { stroke: var(--c-blue); stroke-width: 1.2; }
+#fig-view .bd-flow { stroke: var(--c-blue); stroke-width: 2; fill: none; }
+#fig-view .bd-flow.head { fill: var(--c-blue); stroke: none; }
+#fig-view .bd-flow.dim { stroke: var(--fig-dim); } #fig-view .bd-flow.dim.head { fill: var(--fig-dim); stroke: none; }
+#fig-view .bd-cross { stroke: var(--c-coral); stroke-width: 2; }
+#fig-view .bd-term { fill: var(--bd-term-bg); }
+#fig-view .bd-term-t { fill: var(--bd-term-ink); font-family: var(--font-mono); }
+#fig-view .bd-term-d { fill: var(--bd-term-dim); font-family: var(--font-mono); }
+#fig-view .bd-reg { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .bd-reg.hot { stroke: var(--c-blue); stroke-width: 2; }
+</style>
+</head>
+<body data-ch="12">
+<!-- include: _course/bar.html -->
+
+<main class="chapter">
+<article class="text" id="text">
+  <p class="kicker">MyComputer で学ぶ コンピュータのしくみ　第 12 章</p>
+  <h1>組み立てと読み込み</h1>
+  <p class="lead">アセンブラが書いたばかりの機械語には、まだ穴がある。よそのファイルの関数を呼ぶ命令も、データの番地を入れる命令も、どこに置かれるか決まるまで書けないからだ。count.mln から count.mbin（<span data-n="mbinSize"></span> バイト）を組み立ててディスクに置き、Terminal で count と打って最初の 1 命令が動くまでを、本物のツールの出力と、走らせた記録で追う。</p>
+  <ol class="points" aria-label="この章でわかること">
+    <li><b>穴と、その記録</b>：アセンブラは同じファイルの中のジャンプを自分で解く。よその名前や番地は 0 のまま残し、「どこに、何の番地を、どう入れるか」を再配置の表に書く。</li>
+    <li><b>リンカ</b>：__START__ から要る部品（.mobj）だけを集め、番地の上に並べ、記号の表を引いて穴を 1 つずつ埋める。最後に 9 語のヘッダーを付けて .mbin を書く。</li>
+    <li><b>ローダ</b>：OS はファイルを丸ごとメモリに読み、ヘッダーの数でページを用意して写し、入口の番地から始まる枠を作る。CPU が回ってくると、最初の命令は入口の call だ。</li>
+  </ol>
+  <p class="prereq">前提：命令が 32 ビットの語で、上の 6 ビットが命令の種類であること（2 章）。count.mln がアセンブリになるまでは 11 章。ページ表は 6 章、syscall は 7 章、ファイルの読み方は 10 章でくわしく読む。右の図は、いま読んでいる段落に合わせて動く。図の下の ▶ で次の段落へ進める。</p>
+
+  <section class="sec" data-fig="parts" data-title="2 つの根から 7 つの部品" id="s1">
+    <h2><span class="no">1</span>2 つの根から 7 つの部品</h2>
+    <div class="step" data-hl="build.target::USER_CODE_BASE = &quot;0x40000000&quot;||name, stub = source.stem||base=USER_CODE_BASE, header=True">
+      <p>count.mbin を作るのは qa/runners/build_user_apps.py だ。コンソールのプログラムには根（ルート）が 2 つある。入口だけの小さなアセンブリ start.masm と、本体の count.mln。リンクする番地は 0x40000000、ヘッダーを付ける（--header）と決めてある。</p>
+      <figure class="code" data-code="build.target"></figure>
+    </div>
+    <div class="step">
+      <p>ビルドは根から import をたどる。count.mln は ulib を import し、ulib は syscall の入口 2 つ（sys.masm と、MyStdLib の syscall.masm）と、syscall の番号の決まり（contract）と、文字列の Text を import する。部品は <b data-n="units"></b> つになった。</p>
+      <p>.mln は mlc が .masm にし、どの .masm も myas が .mobj（オブジェクト）にする。1 つの部品が 1 つの .mobj になる。mlc は import 先の宣言も読むが、.mobj に入るのはその部品の命令とデータだけだ。このビルドは mlc を <span data-n="nMlc"></span> 回、myas を <span data-n="nMyas"></span> 回走らせた。</p>
+    </div>
+    <div class="step" data-hl="build.order::order = [src for src, _, _ in roots]||for dependency in self.units[order[index]].deps:">
+      <p>7 つのうち 2 つは中身が無い。Text は型ごとに作る関数（ジェネリック）だけでできていて、関数の本体は使う側の ulib の .mobj に入る。contract は列挙と構造体の形だけで、命令を生まない。どちらも .masm は 0 行で、myas は「No tokens found.」と言い、<span data-n="emptyBytes"></span> バイトのヘッダーだけの .mobj を書いた。</p>
+      <p>最後に mllinker が 7 つの .mobj を 1 つの count.mbin にする。渡す順は、根から import を幅優先でたどった順だ。</p>
+      <figure class="code" data-code="build.order"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="holes" data-title="アセンブラが解くもの、残すもの" id="s2">
+    <h2><span class="no">2</span>アセンブラが解くもの、残すもの</h2>
+    <div class="step" data-hl="asm.passes::uint32_t at = cg-&gt;size[block-&gt;section];||define_label(cg, block, at);||cg-&gt;size[block-&gt;section] +=">
+      <p>myas は .masm を 2 回通る。1 回目（lay_out_blocks）は命令を数えるだけで、ラベルごとに「このファイルの先頭から何バイト目か」を決める。count.masm の <span data-n="countWords"></span> 語では、app_main が 0、while の条件 b_L_while_cond_1 が <span class="mono" data-x="labCond1"></span>…と、ラベルが <span data-n="countLabels"></span> 個。2 回目で 1 行ずつ 32 ビットの語にする（語の作り方は 2 章と 11 章）。</p>
+      <figure class="code" data-code="asm.passes"></figure>
+    </div>
+    <div class="step" data-hl="asm.encode::if (label_defined(cg, jump.label)) return encodeLabel(&amp;cg-&gt;labels, jump, pc);;;asm.label::int32_t offset = substraction_26bit(targetAddr, currentPC);||uint32_t instruction = (instr.opcode &lt;&lt; 26) | offsetMasked;">
+      <p>同じファイルのラベルへのジャンプは、ここで解ける。要るのは番地の差だけだからだ。+<span class="mono" data-x="jgAt"></span> の <code>jg b_L_while_end_1</code> は、飛び先 +<span class="mono" data-x="jgTo"></span> との差 <span class="mono" data-x="jgOff"></span> を下の 26 ビットに入れて <span class="mono" data-x="jgWord"></span> になる。差なら、count のコードがあとでどこに置かれても変わらない。こうしたジャンプが <span data-n="localJumps"></span> 個あり、どれも記録を残さない。</p>
+      <figure class="code" data-code="asm.encode"></figure>
+      <figure class="code" data-code="asm.label"></figure>
+    </div>
+    <div class="step" data-hl="asm.encode::require_symbol(cg, jump.label, &quot;&quot;);||relocvec_push(&amp;cg-&gt;relocs, pc, jump.label, RELOC_RELATIVE, SECTION_TEXT);||return ENCODE(jump.opcode, 26);">
+      <p>よそのファイルの関数は、どこにあるか分からない。+<span class="mono" data-x="callAt"></span> の <code>call ulib_print</code> は、上の 6 ビットに CALL の番号だけを入れ、下の 26 ビットを 0 のまま残す（<span class="mono" data-x="callWord"></span>）。そのかわり「+<span class="mono" data-x="callAt"></span> の語に、ulib_print までの差を入れよ（RELATIVE）」という記録を 1 行書く。これが再配置（リロケーション）だ。import していない名前なら、myas はここで止まる（require_symbol）。こうした穴が <span data-n="callHoles"></span> 個ある。</p>
+    </div>
+    <div class="step" data-hl="asm.movi::AsmInstr *upper = instrRegLabel(opcode_from_mnemonic(&quot;lui&quot;), reg1, label);||upper-&gt;next = instrRegLabel(opcode_from_mnemonic(&quot;addis&quot;), reg1, label);;;asm.encode::relocvec_push(&amp;cg-&gt;relocs, pc, symbol_name(cg, label),;;asm.payload::relocvec_push(&amp;cg-&gt;relocs, *at, symbol_name(cg, word-&gt;symbol), RELOC_WORD32, block-&gt;section);||value = 0;">
+      <p>番地そのものを入れる命令もある。<code>movi r1, sv_0</code> は、文字列 "count " を表す 2 語（文字の番地と長さ）の番地を r1 に入れる。番地は 32 ビット、即値は 21 ビットなので、myas はこれを LUI と ADDIS の 2 語にする（2 章 5 節）。sv_0 は同じファイルのデータだが、データがどの番地に置かれるかはリンクするまで決まらない。だから 2 語とも記録を残す（HI21 と LO11）。語には、ファイルの中の位置 0 の上と下が入っている（<span class="mono" data-x="luiWord"></span> と <span class="mono" data-x="addisWord"></span>）。</p>
+      <p>データの <code>.word s_0, 6</code> も、1 語目を 0 にして WORD32 の記録を残す。count.mobj の穴は、命令に <span data-n="textHoles"></span> 個、データに <span data-n="dataHoles"></span> 個。</p>
+      <figure class="code" data-code="asm.movi"></figure>
+      <figure class="code" data-code="asm.payload"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="mobj" data-title=".mobj：語と 2 つの表" id="s3">
+    <h2><span class="no">3</span>.mobj：語と 2 つの表</h2>
+    <div class="step" data-hl="obj.header::struct FileHeader {||uint32_t symtable_count;||uint32_t reloc_count;||tables are written in the host's byte order">
+      <p>myas が書いた count.mobj は <span data-n="mobjBytes"></span> バイト。先頭の 7 語がヘッダーで、'LNK3' の印、命令とデータの大きさ、記号の数、再配置の数が入る。続いて命令 <span data-n="mobjText"></span> バイト、データ <span data-n="mobjData"></span> バイト、2 つの表、行番号の付録（デバッグ用の情報）。</p>
+      <p>ヘッダーと表は、組み立てるパソコン（ホスト）のバイト順、つまりリトルエンディアンで書く。命令とデータは MyComputer の CPU が読む順（ビッグエンディアン）だ。表を読むのはリンカなどホストの道具だけで、命令とデータはそのまま CPU まで届く。</p>
+      <figure class="code" data-code="obj.header"></figure>
+    </div>
+    <div class="step" data-hl="obj.tables::struct SymbolEntry {||char name[64];||SYMBOL_UNDEFINED = 0;;asm.define::private_label_name(unique_name, sizeof(unique_name), block-&gt;label, cg-&gt;module_name, cg-&gt;next_private++);;;asm.public::return strncmp(label, &quot;f_&quot;, 2) == 0 || strcmp(label, &quot;__START__&quot;) == 0;">
+      <p>記号の表は 1 行 <span data-n="entryBytes"></span> バイト（名前 <span data-n="nameBytes"></span> バイトと 3 語）で、<span data-n="countSymbols"></span> 行ある。外に見せる名前は、export した app_main だけ。ほかのラベル <span data-n="privateCount"></span> 個は、名前の後ろに <code>-[count:番号]</code> を付けて、この .mobj だけのものにする。b_L_ret_0 のような名前はほかの .mobj にもあるので、そのままだとリンカの表でぶつかる。残りの <span data-n="undefCount"></span> 行は import した名前で、場所を持たない（UNDEF）。</p>
+      <figure class="code" data-code="asm.define"></figure>
+      <figure class="code" data-code="asm.public"></figure>
+    </div>
+    <div class="step" data-hl="obj.tables::struct RelocEntry {||RELOC_RELATIVE = 1||RELOC_WORD32 = 2||RELOC_HI21 = 3||RELOC_LO11 = 4">
+      <p>再配置の表も 1 行 <span data-n="entryBytes"></span> バイトで、<span data-n="countRelocs"></span> 行。書いてあるのは「どの区画（命令かデータか）の何バイト目に、どの名前の番地を、どの形で入れるか」だけだ。自分のファイルの sv_0 も、この .mobj だけの名前 <code>sv_0-[count:8]</code> で引く。ELF の再配置にある「足す数（addend）」の欄は無い。</p>
+      <figure class="code" data-code="obj.tables"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="yard" data-title="要る部品を集めて、番地に並べる" id="s4">
+    <h2><span class="no">4</span>要る部品を集めて、番地に並べる</h2>
+    <div class="step" data-dur="2600" data-hl="ld.live::needed_symbols.insert(&quot;__START__&quot;);||object_active[i] = true;||if (needed_symbols.insert(reloc.symbol_name).second) changed = true;">
+      <p>mllinker は .mobj を読むと、まず要る部品を決める（keep_live_objects）。要る名前は __START__ 1 つから始める。それを定義する start.mobj が要る部品になり、その穴の名前 app_main が要る名前に加わる。次の回に count.mobj が要る部品になり、ulib の 4 つの名前が加わる…。<span data-n="roundsLive"></span> 回で <span data-n="liveObjs"></span> つがそろい、次の回に何も増えなかった。要る名前は <span data-n="needed"></span> 個。中身の無い 2 つは、どの名前も定義しないので捨てられた。</p>
+      <figure class="code" data-code="ld.live"></figure>
+    </div>
+    <div class="step" data-dur="1800" data-hl="ld.layout::return emit_header ? ((text_end + 4095u) &amp; ~4095u) : text_end;||obj.text_base_addr = text_at;||text_at += obj.header.text_size;">
+      <p>残った部品を、渡された順に番地へ並べる（lay_out_objects）。命令は 0x40000000 から、start <span data-n="startText"></span> バイト、count <span data-n="countText"></span> バイト、ulib <span data-n="ulibText"></span> バイト…と続き、<span class="mono" data-x="textEnd"></span> で終わる。データは次の 4 KiB の境目 <span class="mono" data-x="dataBase"></span> から。命令とデータを別のページにしておけば、ローダは命令のページを書けなく、データのページを実行できなくできる（W^X）。</p>
+      <p>データの後ろには、集めた区画の目次 __sections が付く（今回は 0 の行 1 つ、12 バイト）。そこまでが _end（<span class="mono" data-x="end"></span>）だ。</p>
+      <figure class="code" data-code="ld.layout"></figure>
+    </div>
+    <div class="step" data-hl="ld.address::if (sym.section == SECTION_TEXT) return obj.text_base_addr + sym.offset;||if (sym.section == SECTION_DATA) return obj.data_base_addr + sym.offset;;;ld.define::if (!needed_symbols.count(sym.name)) continue;||global_symbol_table[sym.name] = symbol_address(obj, sym);">
+      <p>記号の番地は「部品の置き場 + 部品の中の位置」。ulib_print は、ulib の命令の置き場 <span class="mono" data-x="ulibAt"></span> に +<span class="mono" data-x="printOff"></span> を足して <span class="mono" data-x="printAt"></span>。リンカの表（global_symbol_table）に入るのは要る名前だけで、_end と __sections を足して <span data-n="tableSize"></span> 個。この .mobj だけの名前は表に入れず、その .mobj の中でだけ引く。</p>
+      <figure class="code" data-code="ld.address"></figure>
+      <figure class="code" data-code="ld.define"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="patch" data-title="穴を埋める" id="s5">
+    <h2><span class="no">5</span>穴を埋める</h2>
+    <div class="step" data-hl="ld.patch::case RELOC_RELATIVE:||return (existing &amp; 0xFC000000u) | ((target - pc) &amp; 0x03FFFFFFu);;;ld.apply::uint32_t pc = obj.text_base_addr + patch_offset;||write_be32(word, patch_word(reloc.type, read_be32(word), target_addr, pc));">
+      <p>最後に、穴を 1 つずつ埋める（apply_relocations）。start.mobj の 1 語目 <code>call app_main</code> は <span class="mono" data-x="entry"></span> に置かれ、app_main は <span class="mono" data-x="appMain"></span>。差 <span class="mono" data-x="startDiff"></span> を下の 26 ビットに入れて <span class="mono" data-x="startAfter"></span> になる。上の 6 ビット（CALL）はそのまま残す。</p>
+      <p>count の <code>call ulib_print</code> は <span class="mono" data-x="callPc"></span> にあるので、<span class="mono" data-x="printAt"></span> − <span class="mono" data-x="callPc"></span> = <span class="mono" data-x="callDiff"></span> が入って <span class="mono" data-x="callAfter"></span>。</p>
+      <figure class="code" data-code="ld.patch"></figure>
+      <figure class="code" data-code="ld.apply"></figure>
+    </div>
+    <div class="step" data-hl="ld.patch::case RELOC_HI21:||return (existing &amp; 0xFFE00000u) | ((target &gt;&gt; 11) &amp; 0x001FFFFFu);||case RELOC_LO11:||return (existing &amp; 0xFFE00000u) | (target &amp; 0x000007FFu);">
+      <p>sv_0 は <span class="mono" data-x="sv0"></span> に置かれた。LUI の語には上の 21 ビット（<span class="mono" data-x="sv0"></span> &gt;&gt; 11 = <span class="mono" data-x="sv0hi"></span>）を、ADDIS の語には下の 11 ビット（<span class="mono" data-x="sv0lo"></span>）を入れる。どちらも、上の 11 ビット（命令の種類とレジスタ）は残す。LUI は <span class="mono" data-x="luiAfter"></span> になった。</p>
+      <p>ADDIS の語は <span class="mono" data-x="addisWord"></span> のまま変わらない。データは下 11 ビットが 0 の番地から始まり、count のデータはその先頭にあるので、番地の下 11 ビットがファイルの中の位置と同じだからだ。</p>
+    </div>
+    <div class="step" data-hl="ld.patch::case RELOC_WORD32:||return target;">
+      <p>データの穴は、語をまるごと書きかえる。sv_0 の 1 語目には、文字 "count " の番地 <span class="mono" data-x="s0"></span> が入る。count の文字列は「文字の番地」と「長さ 6」の 2 語でできている。</p>
+    </div>
+    <div class="step" data-hl="ld.end::std::cerr &lt;&lt; &quot;Error: Undefined symbol '&quot; &lt;&lt; name &lt;&lt; &quot;'&quot; &lt;&lt; std::endl;">
+      <p>埋めた穴は全部で <span data-n="patches"></span> 個（start <span data-n="relStart"></span>、count <span data-n="relCount"></span>、ulib <span data-n="relUlib"></span>。sys と syscall には穴が無い）。そのうち <span data-n="changed"></span> 個で語が変わり、<span data-n="same"></span> 個（count の ADDIS 3 つ）は同じ値を書き直した。要る名前の定義が 1 つでも見つからなければ、リンカは何も書かずに止まる（やってみる 3）。</p>
+      <figure class="code" data-code="ld.end"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="file" data-title=".mbin を書いて、ディスクに置く" id="s6">
+    <h2><span class="no">6</span>.mbin を書いて、ディスクに置く</h2>
+    <div class="step" data-hl="ld.header::MBIN_MAGIC,||entry_point,||header_size + layout.text_size, // data_offset||sections_offset,">
+      <p>write_output は <span data-n="headerWords"></span> 語のヘッダーを書き、命令、データの順に続ける。ヘッダーは CPU と同じビッグエンディアン。読むのは MyComputer のカーネルだからだ。入口（entry）は __START__ の番地 <span class="mono" data-x="entry"></span>。命令はファイルの <span data-n="textOffset"></span> バイト目から <span data-n="textSize"></span> バイト、データは <span data-n="dataOffset"></span> バイト目から <span data-n="dataSize"></span> バイト。count.mbin は <span data-n="mbinSize"></span> バイトになった。</p>
+      <p>命令とデータのあいだの空き（<span class="mono" data-x="textEnd"></span> から <span class="mono" data-x="dataBase"></span>）はファイルに入れない。ページの境目は、読み込むときにローダが作る。</p>
+      <figure class="code" data-code="ld.header"></figure>
+    </div>
+    <div class="step" data-hl="obj.mbin::uint32_t sections_offset;">
+      <p>9 語目の sections_offset は、集めた区画の目次がファイルのどこにあるか。count には区画が無いので 0 だ。Editor は <span class="mono" data-x="edSec"></span> で、目次には 'annotations' の行が 1 つある（<span data-n="edAnnBytes"></span> バイト）。コンパイラが @app などの注記を並べた表だ。OS は起動のとき、/apps のファイルを読み、プロセスとして読み込まずに、この目次から @app の行を探してアプリとして登録する（3 章 5 節）。</p>
+      <figure class="code" data-code="obj.mbin"></figure>
+    </div>
+    <div class="step" data-hl="mkfs.add::chunks = [data[i : i + PAYLOAD] for i in range(0, len(data), PAYLOAD)] or [b&quot;&quot;]||struct.pack_into(&quot;&gt;I&quot;, buf, 0, nxt)||self.entries.append((name, blocks[0], len(data), flags, parent_code));;mkfs.files::folder = &quot;apps&quot; if mbin.stem in gui_apps else &quot;bin&quot;">
+      <p>ディスクのイメージは tools/mkfs.py が作る。run_system.py と同じに、コンソールのプログラムを /bin に、デスクトップのアプリを /apps に入れた。count は表の <span data-n="entryIndex" data-raw></span> 番の行になる（名前 count、最初のブロック <span data-n="firstBlock" data-raw></span>、<span data-n="mbinSize"></span> バイト、親 1 = /bin）。</p>
+      <p>ブロック <span data-n="firstBlock" data-raw></span> の先頭 4 バイト（次のブロックの番号）は 0、続く <span data-n="mbinSize"></span> バイトが count.mbin そのもので、64 KiB の残り <span data-n="blockRest"></span> バイトは 0 だ（ファイルの形は 10 章）。</p>
+      <figure class="code" data-code="mkfs.add"></figure>
+      <figure class="code" data-code="mkfs.files"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="spawn" data-title="count と打つ" id="s7">
+    <h2><span class="no">7</span>count と打つ</h2>
+    <div class="step" data-dur="1800" data-hl="sh.run::Pid pid = case process.spawn_with(name, arguments) of {;;std.spawn::path: path.data, path_length: path.length, args: arguments.data, args_length: arguments.length,||myos_service.call(OsService::PROC_SPAWN, (i32)(&amp;args));;;std.os_call::movi r1, 10||  syscall">
+      <p>Terminal で count と打ち、Enter を押す。キーの割り込み（0 命令目）を受けたコンポジタ（画面を描く OS のスレッド）が、行「count」を sh の入力に入れる（console.take_line、<span data-n="takeLine"></span> 命令目）。sh が CPU を受け取るのは次のタイマーのあと、<span data-n="shFirst"></span> 命令目だ。sh は READ の syscall で 1 字ずつ <span data-n="shReads"></span> 回読み、行を名前と引数に分けて run("count", "") を呼ぶ。</p>
+      <p>process.spawn_with は、名前と引数の番地と長さを記録（ProcSpawnArgs）に詰め、OS_CALL の PROC_SPAWN（サービス番号 <span data-n="svcSpawn" data-raw></span>）として os_call に渡す。os_call は r1 に <span data-n="sysOsCall" data-raw></span> を入れて syscall を実行する。<span data-n="spawnAt"></span> 命令目だ（syscall の入口は 7 章）。</p>
+      <figure class="code" data-code="sh.run"></figure>
+      <figure class="code" data-code="std.spawn"></figure>
+      <figure class="code" data-code="std.os_call"></figure>
+    </div>
+    <div class="step" data-hl="os.spawn::|| !copy_in_text&lt;64&gt;(caller, UserAddress((i32)request.path), request.path_length, &amp;g_path)||result = console.spawn_file(Some(caller), g_path.as_str());;;os.open::spawn_path.append(&quot;bin/&quot;);||Option&lt;i32&gt; bin = try_open(spawn_path.as_str())?;;;os.spawn_file::i32 size = case fs.seek(file.fd, 0, SeekWhence::End) of {||i32 buf = case heap.alloc(size) of {||i32 got = case fs.read(file.fd, image.addr, size) of {">
+      <p>カーネルの中では、MyOS の process_syscall.handle が sh の記録と "count" の 5 文字を自分の側へ写す（7 章 5 節）。console.spawn_file は、名前に / が無いので bin/count を開く。末尾まで seek して大きさ <span data-n="mbinSize"></span> を知り、カーネルのヒープに同じだけ取って、fs.read で丸ごと読む。ブロック <span data-n="firstBlock" data-raw></span> を SSD から読んでヒープへ写すのに <span data-n="fsRead"></span> 命令（10 章）。開くところからここまでで <span data-n="openToRead"></span> 命令。</p>
+      <figure class="code" data-code="os.spawn"></figure>
+      <figure class="code" data-code="os.open"></figure>
+      <figure class="code" data-code="os.spawn_file"></figure>
+    </div>
+    <div class="step" data-hl="os.spawn_file::Pid pid = loader.spawn_from_buffer(parent, image.addr, size)?;">
+      <p>そしてローダ（loader.spawn_from_buffer）に、ヒープの中のファイルを渡す。ローダの <span data-n="loaderLen"></span> 命令が、PROC_SPAWN 全体（<span data-n="spawnLen"></span> 命令）の <span data-n="loaderPct"></span> を占めた（8 節）。</p>
+      <p>戻ってきた pid は <span data-n="pid" data-raw></span>。OS は引数（今回は空）を覚え、count の出力を sh と同じ Terminal につなぎ（console.bind）、結果を sh のメモリへ写して、syscall から戻る。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="load" data-title="ローダがページを用意する" id="s8">
+    <h2><span class="no">8</span>ローダがページを用意する</h2>
+    <div class="step" data-hl="ld.check::if (code_size &lt; 32 || read_be32(code_ptr) != MBIN_MAGIC) {||i32 entry_point = read_be32(code_ptr + 8);||debug.printf(&quot;loader: loading MBIN v%d;;ld.read::i32 b0 = mem.read_byte(addr);">
+      <p>ローダはまず、新しいページディレクトリを取って 0 にし（<span data-n="pdNew"></span> 命令）、カーネルの <span data-n="kernPde"></span> 項を写す（<span data-n="pdCopy"></span> 命令。6 章 8 節）。それからヘッダーを読む。先頭が 'MBIN' でなければ断る。版、入口、命令とデータの位置と大きさの 8 語を read_be32 で読む。read_be32 は 1 バイトずつ 4 回読んで並べるので、1 語 <span data-n="readBe"></span> 命令かかる。</p>
+      <p>シリアルには「<span class="mono" data-x="logLine"></span>」と書いた。この 1 行に <span data-n="printf"></span> 命令かかった。</p>
+      <figure class="code" data-code="ld.check"></figure>
+      <figure class="code" data-code="ld.read"></figure>
+    </div>
+    <div class="step" data-dur="2400" data-hl="ld.map::i32 code_base = entry_point &amp; 0xFFFFF000;||map_segment(pd, code_base, code_ptr + text_offset, text_size, PTE_USER_RX)?;||i32 data_vaddr = code_base + align_up_4k(text_size);||map_segment(pd, USER_STACK_BASE, 0, USER_STACK_PAGES * 4096, PTE_USER_RW)?;;;ld.segment::if (src_ptr != 0 &amp;&amp; chunk == 4096) { got = mmu.alloc_page_uninitialized(); }||mem.copy_words(frame, src_ptr + offset, chunk / 4);||Result&lt;_, MmuError&gt; mapped = mmu.map_page(pd, vaddr_base + offset, frame, pte_flags);">
+      <p>命令を置く番地は、ヘッダーに書いていない。ローダは入口の番地の下 12 ビットを落として決める（entry &amp; 0xFFFFF000 = <span class="mono" data-x="codeBase"></span>）。入口が命令の最初のページにある、という約束だ（やってみる 4 で破ってみる）。</p>
+      <p>map_segment が 1 ページずつ物理ページを取り、中身を写して、表に書く。命令の <span data-n="textPages"></span> ページは V・X・U（実行できるが書けない）、データの <span data-n="dataPages"></span> ページは <span class="mono" data-x="dataBase"></span> に V・W・U。スタックは <span class="mono" data-x="stackBase"></span> から <span data-n="stackPages"></span> ページを 0 で埋めて V・W・U。表 2 枚とディレクトリを合わせて、物理ページを <span data-n="frames"></span> 枚使った。走っている機械で count の表を読むと、0x40000000 のページは物理 <span class="mono" data-x="frameText"></span> にあり、先頭の 4 語は count.mbin の命令の先頭と同じだった。</p>
+      <figure class="code" data-code="ld.map"></figure>
+      <figure class="code" data-code="ld.segment"></figure>
+    </div>
+    <div class="step" data-hl="mmu.zero::while (i &lt; PAGE_SIZE) {||mem.write_word(page + i, 0);">
+      <p>時間がかかったのは、写すことより 0 で埋めることだ。ファイルの中身を写したのは 3 回で、合わせて <span data-n="copyAll"></span> 命令（mem.copy_words は 1 語およそ <span data-n="copyPerWord"></span> 命令）。ところが alloc_page は、ページを 1 語ずつ mem.write_word で 0 にする。1 ページ <span data-n="zeroOne"></span> 命令。表とディレクトリ <span data-n="zeroTables"></span> 枚、中身を全部は写さないページ（命令の 2 ページ目とデータ）、スタック <span data-n="stackPages"></span> ページの、合わせて <span data-n="zeroed"></span> 枚で <span data-n="zeroAll"></span> 命令。ローダの <span data-n="zeroPct"></span> だった。</p>
+      <figure class="code" data-code="mmu.zero"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="first" data-title="最初の 1 命令" id="s9">
+    <h2><span class="no">9</span>最初の 1 命令</h2>
+    <div class="step" data-hl="ld.frame::i32 KSTACK_BYTES = 16384;||i32 sp = irq_frame.build_user(entry_point, 0, 0, kstack_top);||thread.publish_user(thread_slot, pid, sp, USER_STACK_TOP, kernel_stack, user_stack);;;k.build::mem.write_word(sp + CPU_PC, pc);||mem.write_word(sp + CPU_SR, sr);||return build_frame(stack_top, entry, SR_USER | SR_IE, 0, arg0, arg1);">
+      <p>ローダは最後に、カーネルのヒープから <span data-n="kstack"></span> バイトのカーネルスタックを取り、その上端に 16 語の枠を書く（build_user）。割り込みで止まったスレッドと同じ形（4・5 章）で、PC に入口 <span class="mono" data-x="entry"></span>、SR にユーザーの印と IE（<span class="mono" data-x="sr"></span>）。ほかのレジスタは全部 0 だ。</p>
+      <p>スレッドは席 <span data-n="slot" data-raw></span> に Runnable で置かれ、ユーザーのスタックの場所として <span class="mono" data-x="stackTop"></span> を覚える。count のスタックには何も積まない。引数は OS が覚えていて、プログラムが PROC_ARGS で聞く。</p>
+      <figure class="code" data-code="ld.frame"></figure>
+      <figure class="code" data-code="k.build"></figure>
+    </div>
+    <div class="step" data-dur="1600">
+      <p>sh は <span data-n="backAt"></span> 命令目に PROC_SPAWN から戻った。ところが自分の命令を 1 つも進めないうちに、syscall のあいだ待たされていたタイマーと SSD の割り込みが入った。タイマーで reschedule が sh の次の席から探し、最初に見た席 <span data-n="slot" data-raw></span> の count が Runnable だった（4・5 章）。PDBR を count のディレクトリ <span class="mono" data-x="pd"></span> にし（6 章）、irq_resume が count の枠から戻る。iret のあと、PC は <span class="mono" data-x="entry"></span>、SP は <span class="mono" data-x="stackTop"></span>。</p>
+    </div>
+    <div class="step" data-hl="emu.call::self.cpu.link_register = self.cpu.program_counter;||add_signed(self.cpu.program_counter, offset.wrapping_sub(4));;;start::  call app_main">
+      <p>count の最初の命令は、0x40000000 の <code>call app_main</code>（<span class="mono" data-x="startAfter"></span>）。5 節でリンカが入れた差 <span class="mono" data-x="startDiff"></span> だ。CPU はこの命令を読んだときにもう PC を 4 進めているので、LR に <span class="mono" data-x="retAddr"></span> を入れ、PC から 4 を引いて差を足す。PC は <span class="mono" data-x="appMain"></span>。Enter から <span data-n="firstAt"></span> 命令目に、count の app_main が始まった。</p>
+      <p>app_main は lr と bp を積む。count が走りだしてから、止めた機械で count のスタックを読むと、<span class="mono" data-x="lrSlot"></span> に <span class="mono" data-x="retAddr"></span>（__START__ へ戻る所）、その下に 0（最初の bp）、さらに下に i = <span data-n="iVal" data-raw></span> が入っていた。</p>
+      <figure class="code" data-code="emu.call"></figure>
+      <figure class="code" data-code="start"></figure>
+    </div>
+    <div class="step" data-hl="start::  mov r5, r1||  movi r1, 1||  syscall;;k.exit::sys_exit(arg1);">
+      <p>count は「count 1」から「count 10」と done を書き、main から 0 を返す。__START__ の残り 3 命令が、それを r5 に移し、r1 に 1（EXIT）を入れて syscall する。count の syscall は WRITE <span data-n="nWrite"></span> 回、YIELD <span data-n="nYield"></span> 回、EXIT 1 回で、EXIT のときの r5 は <span data-n="exitCode" data-raw></span>。</p>
+      <p>sh は子が終わったのを知り、「<span class="mono" data-x="shLine"></span>」と書く。Enter から <span data-n="endAt"></span> 命令目に、sh は次の行を待ち始めた。そのうち count のスレッドが CPU を持っていたのは <span data-n="owned"></span> 命令（syscall の中のカーネルの仕事を含む）。</p>
+      <figure class="code" data-code="k.exit"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="why" data-title="なぜこう作ったか" id="s10">
+    <h2><span class="no">10</span>なぜこう作ったか</h2>
+    <div class="step">
+      <p><b>部品は、名前と穴の表でつなぐ。</b>myas は 1 つの .masm しか見ず、mllinker は .mobj の表しか見ない。だから部品を別々に作り、変わった部品だけを作り直せる（ビルドは部品ごとに印を残し、入力が変わらなければ走らせない）。穴の形は 5 種類しかなく、どれも「語の決まったビットに、番地か差を入れる」だけだ。</p>
+      <p><b>すべてを 1 つのファイルに入れる（静的リンク）。</b>共有ライブラリは無い。読み込むときに名前を解くものも無いので、ローダは番地を直さず、ファイルの語をそのまま写せばよい。かわりに、/bin の <span data-n="binAll"></span> つのプログラムのうち <span data-n="binUlib"></span> つが、それぞれ自分の ulib の写しを持つ。</p>
+      <p><b>弱いところ。</b>リンカは .mobj を丸ごと入れ、関数ごとには捨てない。count.mbin の命令 <span data-n="textSize"></span> バイトのうち、count から呼ばれうるのは <span data-n="reach"></span> バイトだけで、残り <span data-n="unreach"></span> バイト（<span data-n="unreachFns"></span> 個の関数）は一度も呼ばれない。ローダは使うかどうかにかかわらず全ページを先に用意し、0 で埋めることにローダの <span data-n="zeroPct"></span> を使った。ヘッダーには命令の置き場が無く、入口から決めるので、入口が最初のページから外れるとプログラムが丸ごとずれる。</p>
+      <h3>ほかの OS と比べると</h3>
+      <div class="cmp-wrap"><table class="cmp">
+        <thead><tr><th></th><th>MyComputer</th><th>xv6（RISC-V）</th><th>Linux</th></tr></thead>
+        <tbody>
+          <tr><td>部品</td><td>.mobj（LNK3）：命令、データ、記号の表、再配置の表</td><td>ELF の .o（gcc と GNU as が作る）</td><td>ELF の .o（.symtab、.rela.text など）</td></tr>
+          <tr><td>番地の穴</td><td>HI21 と LO11（LUI と ADDIS）、RELATIVE（26 ビットの差）、WORD32。ADDIS の即値は 21 ビットなので、下 11 ビットはいつも正</td><td>R_RISCV_HI20 と LO12（lui と addi）。addi の即値は符号つき 12 ビットなので、上の半分に 0x800 を足して丸める</td><td>x86-64 なら R_X86_64_PC32 や PLT32（値は S + A − P）。足す数（addend）を記録に持つ</td></tr>
+          <tr><td>まとめ方</td><td>静的リンクだけ。名前を定義しない .mobj は捨てるが、残った .mobj は丸ごと</td><td>静的リンク。どのプログラムにも ulib.o・usys.o・printf.o・umalloc.o が入る</td><td>ふつうは動的リンク（ld.so、PLT と GOT）。アーカイブ（.a）からは要るメンバーだけ、--gc-sections で関数ごとにも捨てられる</td></tr>
+          <tr><td>実行ファイル</td><td>MBIN：9 語のヘッダー、命令とデータの 2 つだけ。置き場は入口から決める</td><td>ELF：プログラムヘッダーの LOAD ごとに番地・大きさ・印</td><td>ELF：PT_LOAD、動的リンカを指す PT_INTERP など</td></tr>
+          <tr><td>読み込み</td><td>ファイルを丸ごとヒープに読み、ページへ写す。全ページを先に用意</td><td>exec() が LOAD ごとに uvmalloc でページを取り、loadseg が readi でファイルから直接読む</td><td>execve() はファイルを mmap で写像するだけ。ページは触れたときに読む（デマンドページング）</td></tr>
+          <tr><td>引数</td><td>スタックは空。OS が覚え、PROC_ARGS で聞く</td><td>exec() が文字列と argv をスタックに積み、a1 に argv</td><td>argc・argv・envp・auxv をスタックに積む</td></tr>
+        </tbody>
+      </table></div>
+      <p>MyComputer の keep_live_objects は、ld がアーカイブから要るメンバーだけを取り出すやり方に近い。違うのは、コマンドに並べた .mobj まで同じように捨てることと、それより細かく（関数ごとに）は捨てないことだ。</p>
+    </div>
+  </section>
+
+  <section class="sec" id="s11">
+    <h2><span class="no">11</span>やってみる</h2>
+    <p>どれも <code>make build</code> のあとで試せる。作るものはすべて build/course-sandbox/learn-build/ の下に置き、共有のビルドやディスクは書き換えない。</p>
+    <div class="task">
+      <h3>1. 自分で組み立てて、穴を見る</h3>
+      <p>build_user_apps.py と同じ材料と同じ指定で、count を別の場所に組み立てる。mlc を 4 回、myas を 7 回、mllinker を 1 回走らせる。</p>
+      <pre class="sh" id="ex1-sh"></pre>
+      <pre class="out" id="ex1-out"></pre>
+      <p>count.mobj の再配置の表を、MyLinker の obj_dump.py で読む。3 節の 14 行と同じか見よう。</p>
+      <pre class="sh" id="ex2-sh"></pre>
+      <pre class="out" id="ex2-out"></pre>
+      <p>穴の語を、リンクの前（.mobj）と後（.mbin）で比べる。</p>
+      <pre class="sh" id="ex3-sh"></pre>
+      <pre class="out" id="ex3-out"></pre>
+      <p>+0x44 の LUI と +0x54 の CALL は変わり、+0x48 の ADDIS は変わらない（5 節）。</p>
+    </div>
+    <div class="task">
+      <h3>2. ヘッダーを読む</h3>
+      <p>ローダと同じように、先頭の 9 語をビッグエンディアンで読む。</p>
+      <pre class="sh" id="ex4-sh"></pre>
+      <pre class="out" id="ex4-out"></pre>
+      <p>data_offset が 36 + text_size になっているか、entry の下 12 ビットが 0 か確かめよう。</p>
+    </div>
+    <div class="task">
+      <h3>3. 部品を 1 つ抜いて、リンカに断らせる</h3>
+      <p>1 で作った .mobj のうち、sys.mobj を抜いてリンクする。</p>
+      <pre class="sh" id="ex5-sh"></pre>
+      <pre class="out" id="ex5-out"></pre>
+      <details><summary>なぜ sys_read なのか。sys_write も無いのに</summary>
+        <div class="ans">要る名前は std::set に入っていて、名前の順に確かめるから。sys_read と sys_write はどちらも sys.mobj にしか無く、先に来る sys_read で止まる。ulib が sys_read を要るのは、count が呼ばない read_line の穴のためだ。.mobj を丸ごと入れるので、使わない関数の穴まで埋めなければならない（4・10 節）。</div>
+      </details>
+    </div>
+    <div class="task">
+      <h3>4. 入口を最初のページから外す</h3>
+      <p>try.py は、1 と同じ材料と手順で .mobj を作り、リンクだけを 1 か所変えて、/bin/count2 として写しのディスクに入れ、Terminal で count2 と打つ。start.mobj を最後に並べてみる。</p>
+      <pre class="sh" id="ex6-sh"></pre>
+      <pre class="out" id="ex6-out"></pre>
+      <details><summary>なぜ特権違反で終わったのか</summary>
+        <div class="ans">入口が <span class="mono" data-x="lastEntry"></span> になり、ローダは命令を <span class="mono" data-x="lastBase"></span> から置いた（entry &amp; 0xFFFFF000）。リンカが 0x40000000 から並べたプログラムが、丸ごと 1 ページ後ろにずれた。PC の <span class="mono" data-x="lastEntry"></span> にあるのは、ファイルの命令の +<span class="mono" data-x="lastOff"></span>、ulib の中の <code><span data-x="lastAsm"></span></code> だった。最初のレジスタは全部 0 なので、これは番地 0 を読む。番地 0 はカーネルのページ（U が 0）なので、MMU が特権違反を返し、カーネルがプロセスを終わらせた（6 章 9 節）。</div>
+      </details>
+      <p><code>--no-header</code> を付けるとヘッダーの無いファイルになり、ローダが断る。</p>
+      <pre class="sh" id="ex7-sh"></pre>
+      <pre class="out" id="ex7-out"></pre>
+    </div>
+  </section>
+
+  <section class="sec" id="s12">
+    <h2><span class="no">12</span>確かめる</h2>
+    <details><summary>1. count.mobj で、myas が記録を残さなかったラベルの語はどれか。なぜ残さなくてよいのか。</summary>
+      <div class="ans">同じファイルのラベルへのジャンプ <span data-n="localJumps"></span> 個。入れるのは飛び先との差なので、count のコードがどこに置かれても変わらない（2 節）。</div></details>
+    <details><summary>2. sv_0 は count 自身のデータなのに、なぜ LUI と ADDIS に記録が要るのか。</summary>
+      <div class="ans">入れるのは差ではなく番地そのもので、データの置き場はリンクするまで決まらないから。myas はファイルの中の位置を仮に入れ、リンカが本当の番地で書き直す（2・5 節）。</div></details>
+    <details><summary>3. count.mbin に入らなかった .mobj はどれか。count が呼ばない ulib_read_line が入っているのはなぜか。</summary>
+      <div class="ans">中身の無い Text と contract の 2 つ。ulib_read_line は ulib.mobj の一部で、リンカは .mobj を丸ごと入れるから（4・10 節）。</div></details>
+    <details><summary>4. count の ADDIS の 3 語が、リンクの前後で同じだったのはなぜか。</summary>
+      <div class="ans">データが <span class="mono" data-x="dataBase"></span>（下 11 ビットが 0）から始まり、count のデータがその先頭にあるので、番地の下 11 ビットがファイルの中の位置と同じだった（5 節）。</div></details>
+    <details><summary>5. ローダは命令を置く番地をどう決めるか。</summary>
+      <div class="ans">ヘッダーの入口の下 12 ビットを落とす（entry &amp; 0xFFFFF000）。データはその後ろの次のページから。入口が最初のページから外れると、プログラムが丸ごとずれる（8 節、やってみる 4）。</div></details>
+    <details><summary>6. count の最初の命令の語 <span data-x="startAfter"></span> は、誰がいつ作ったか。CPU はそれで何をするか。</summary>
+      <div class="ans">myas が上の 6 ビット（CALL）だけの語と RELATIVE の記録を書き、mllinker が <span data-x="appMain"></span> − <span data-x="entry"></span> = <span data-x="startDiff"></span> を下の 26 ビットに入れた。CPU は LR に <span data-x="retAddr"></span> を入れ、app_main（<span data-x="appMain"></span>）へ飛ぶ（2・5・9 節）。</div></details>
+    <div class="next">
+      <a href="whole.html#at=MyLinker"><span>地図で見る</span>全体の地図の MyLinker（count.mbin の線路図）</a>
+      <a href="whole.html#at=MyAssembler"><span>地図で見る</span>全体の地図の MyAssembler（データシート）</a>
+      <a href="learn-compiler.html"><span>前の章</span>11　コードが機械語になるまで</a>
+      <a href="learn-overview.html"><span>はじめに戻る</span>1　キーを 1 つ押すと何が起きるか</a>
+    </div>
+  </section>
+</article>
+
+<!-- include: _course/fig.html -->
+</main>
+
+<footer>
+  <h2>記録と、このページの作り方</h2>
+  <ul id="sources"></ul>
+</footer>
+
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>

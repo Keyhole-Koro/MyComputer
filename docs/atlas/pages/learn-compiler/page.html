@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 11 章 コンパイラ</title>
+<meta name="description" content="MyComputer で学ぶ 第 11 章：count.mln の 11 行目 while (i <= 10) が、トークン、構文木、確かめ、アセンブリを経て 32 ビットの語になるまでを、mlc と myas の本物のコードと手元で走らせた出力で 1 段ずつ追う。">
+<style>
+/* include: _course/course.css */
+
+/* ---- this chapter's figures (prefix cm-): the kinds of token, the fields of a word, then the parts of each picture ---- */
+:root {
+  --cm-kw: color-mix(in srgb, var(--c-indigo) 26%, var(--fig-card)); --cm-id: color-mix(in srgb, var(--c-sky) 34%, var(--fig-card));
+  --cm-num: color-mix(in srgb, var(--c-mint) 34%, var(--fig-card)); --cm-pun: color-mix(in srgb, var(--fig-line) 70%, var(--fig-card));
+  --cm-op: color-mix(in srgb, var(--c-indigo) 30%, var(--fig-card)); --cm-ra: color-mix(in srgb, var(--c-blue) 22%, var(--fig-card));
+  --cm-rb: color-mix(in srgb, var(--c-teal) 24%, var(--fig-card)); --cm-imm: color-mix(in srgb, var(--c-sky) 36%, var(--fig-card));
+  --cm-waste: color-mix(in srgb, var(--c-coral) 18%, var(--fig-card));
+}
+#fig-view .cm-cell { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .cm-cell.sp { fill: var(--fig-soft); stroke: none; }
+#fig-view .cm-cell.done { fill: var(--fig-soft); }
+#fig-view .cm-cell.eat { fill: color-mix(in srgb, var(--c-sky) 30%, var(--fig-card)); stroke: var(--c-blue); stroke-width: 1.6; }
+#fig-view .cm-ch, #fig-view .cm-mono, #fig-view .cm-tokv, #fig-view .cm-asm, #fig-view .cm-fn, #fig-view .cm-hex, #fig-view .cm-off, #fig-view .cm-node, #fig-view .cm-field-v { font-family: var(--font-mono); }
+#fig-view .cm-ch { font-weight: 600; }
+#fig-view .cm-col, #fig-view .cm-note, #fig-view .cm-off, #fig-view .cm-kind, #fig-view .cm-cmt, #fig-view .cm-sub { fill: var(--fig-dim); }
+#fig-view .cm-cursor { fill: var(--c-blue); } #fig-view .cm-cursor-l { stroke: var(--c-blue); stroke-width: 2.4; }
+#fig-view .cm-tok { stroke: var(--fig-line); } #fig-view .cm-tok.on { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .cm-tok.kw { fill: var(--cm-kw); } #fig-view .cm-tok.id { fill: var(--cm-id); } #fig-view .cm-tok.num { fill: var(--cm-num); } #fig-view .cm-tok.pun { fill: var(--cm-pun); }
+#fig-view .cm-tok.dim { opacity: 0.35; }
+#fig-view .cm-tokv { font-weight: 700; fill: var(--on-fill); } #fig-view .cm-kind { font-weight: 600; }
+#fig-view .cm-try { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .cm-try.hit { fill: var(--c-blue); stroke: var(--c-blue); } #fig-view .cm-try.miss { fill: var(--fig-soft); stroke: none; }
+#fig-view .cm-try-t { font-weight: 650; fill: var(--fig-ink); } #fig-view .cm-try-t.hit { fill: var(--on-strong); } #fig-view .cm-try-t.miss { fill: var(--fig-dim); }
+#fig-view .cm-mark { font-weight: 800; } #fig-view .cm-mark.ok { fill: var(--c-teal); } #fig-view .cm-mark.no { fill: var(--c-coral); }
+#fig-view .cm-strip { fill: var(--fig-line); } #fig-view .cm-strip.on { fill: var(--c-blue); }
+#fig-view .cm-frame { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .cm-frame.top { fill: color-mix(in srgb, var(--c-sky) 26%, var(--fig-card)); stroke: var(--c-blue); stroke-width: 1.6; }
+#fig-view .cm-frame.old { fill: var(--fig-soft); stroke: none; }
+#fig-view .cm-fn { font-weight: 600; } #fig-view .cm-fn.top { fill: var(--c-blue); font-weight: 700; } #fig-view .cm-fn.old { fill: var(--fig-dim); }
+#fig-view .cm-edge { stroke: var(--fig-line); stroke-width: 2; fill: none; } #fig-view .cm-edge.on { stroke: var(--c-blue); }
+#fig-view .cm-nd { fill: var(--fig-card); stroke: var(--fig-line); stroke-width: 1.4; } #fig-view .cm-nd.on { stroke: var(--c-blue); stroke-width: 2.4; fill: color-mix(in srgb, var(--c-sky) 22%, var(--fig-card)); }
+#fig-view .cm-nd.ghost { fill: none; stroke-dasharray: 4 3; } #fig-view .cm-nd.body { fill: var(--fig-soft); }
+#fig-view .cm-node { font-weight: 650; } #fig-view .cm-type { font-weight: 700; fill: var(--c-teal); font-family: var(--font-mono); }
+#fig-view .cm-gate { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .cm-gate.on { stroke: var(--c-blue); stroke-width: 2; } #fig-view .cm-gate.seen { fill: var(--fig-soft); }
+#fig-view .cm-row { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .cm-row.on { stroke: var(--c-blue); stroke-width: 2; fill: color-mix(in srgb, var(--c-sky) 18%, var(--fig-card)); }
+#fig-view .cm-row.head { fill: var(--fig-soft); stroke: none; }
+#fig-view .cm-ok { fill: var(--c-teal); font-weight: 700; }
+#fig-view .cm-slot { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .cm-slot.var { fill: color-mix(in srgb, var(--c-mint) 22%, var(--fig-card)); }
+#fig-view .cm-slot.on { stroke: var(--c-blue); stroke-width: 2.2; } #fig-view .cm-slot.free { fill: none; stroke-dasharray: 4 3; }
+#fig-view .cm-bp { stroke: var(--c-indigo); stroke-width: 2.4; } #fig-view .cm-bp.head { fill: var(--c-indigo); stroke: none; } #fig-view .cm-bp-t { fill: var(--c-indigo); font-weight: 700; }
+#fig-view .cm-sp { stroke: var(--c-teal); stroke-width: 2.4; } #fig-view .cm-sp.head { fill: var(--c-teal); stroke: none; } #fig-view .cm-sp-t { fill: var(--c-teal); font-weight: 700; }
+#fig-view .cm-ptr { stroke: var(--c-blue); stroke-width: 2.2; fill: none; } #fig-view .cm-ptr.head { fill: var(--c-blue); stroke: none; }
+#fig-view .cm-reg { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .cm-reg.on { stroke: var(--c-blue); stroke-width: 2; fill: color-mix(in srgb, var(--c-sky) 18%, var(--fig-card)); }
+#fig-view .cm-reg-n { font-weight: 700; font-family: var(--font-mono); fill: var(--fig-dim); } #fig-view .cm-reg-v { font-weight: 700; font-family: var(--font-mono); }
+#fig-view .cm-line { fill: none; } #fig-view .cm-line.on { fill: color-mix(in srgb, var(--c-sky) 22%, var(--fig-card)); }
+#fig-view .cm-line.waste { fill: var(--cm-waste); }
+#fig-view .cm-asm { font-weight: 600; } #fig-view .cm-asm.dim { fill: var(--fig-dim); font-weight: 500; } #fig-view .cm-asm.lab { fill: var(--c-indigo); font-weight: 700; }
+#fig-view .cm-asm.waste { text-decoration: line-through; fill: var(--c-coral); }
+#fig-view .cm-cmt { font-style: italic; font-family: var(--font-mono); }
+#fig-view .cm-jump { fill: none; stroke: var(--c-blue); stroke-width: 2.2; } #fig-view .cm-jump.head { fill: var(--c-blue); stroke: none; }
+#fig-view .cm-jump.back { stroke: var(--c-indigo); } #fig-view .cm-jump.back.head { fill: var(--c-indigo); stroke: none; }
+#fig-view .cm-jump.off { stroke: var(--fig-dim); stroke-dasharray: 4 3; } #fig-view .cm-jump.off.head { fill: var(--fig-dim); stroke: none; stroke-dasharray: none; }
+#fig-view .cm-word { fill: var(--fig-card); stroke: var(--fig-line); stroke-width: 0.8; } #fig-view .cm-word.on { fill: var(--c-blue); stroke: var(--c-blue); }
+#fig-view .cm-word.body { fill: color-mix(in srgb, var(--c-mint) 22%, var(--fig-card)); } #fig-view .cm-word.hole { fill: var(--c-coral); stroke: var(--c-coral); }
+#fig-view .cm-word.stray { fill: color-mix(in srgb, var(--c-coral) 55%, var(--fig-card)); stroke: var(--c-coral); }
+#fig-view .cm-word.cond { fill: var(--c-blue); stroke: var(--c-blue); }
+#fig-view .cm-field { stroke: var(--fig-bg); stroke-width: 1; } #fig-view .cm-field.op { fill: var(--cm-op); } #fig-view .cm-field.ra { fill: var(--cm-ra); }
+#fig-view .cm-field.rb { fill: var(--cm-rb); } #fig-view .cm-field.imm, #fig-view .cm-field.off { fill: var(--cm-imm); } #fig-view .cm-field.pad { fill: var(--fig-soft); }
+#fig-view .cm-field.hole { fill: none; stroke: var(--c-coral); stroke-width: 1.8; stroke-dasharray: 4 3; }
+#fig-view .cm-field-v { font-weight: 650; fill: var(--on-fill); } #fig-view .cm-field-v.dim { fill: var(--fig-dim); font-weight: 500; }
+#fig-view .cm-hex { font-weight: 700; } #fig-view .cm-label-t { font-family: var(--font-mono); font-weight: 700; fill: var(--c-indigo); }
+#fig-view .cm-lab { stroke: var(--c-indigo); stroke-width: 1.6; }
+#fig-view .cm-band { opacity: 0.55; } #fig-view .cm-band.l { fill: color-mix(in srgb, var(--c-sky) 45%, var(--fig-card)); }
+#fig-view .cm-band.on { fill: color-mix(in srgb, var(--c-blue) 40%, var(--fig-card)); opacity: 0.8; } #fig-view .cm-band.stray { fill: color-mix(in srgb, var(--c-coral) 50%, var(--fig-card)); opacity: 0.75; }
+#fig-view .cm-src { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .cm-src.on { stroke: var(--c-blue); stroke-width: 2; fill: color-mix(in srgb, var(--c-sky) 20%, var(--fig-card)); }
+#fig-view .cm-src.stray { stroke: var(--c-coral); stroke-width: 2; }
+#fig-view .cm-srct { font-family: var(--font-mono); font-weight: 500; white-space: pre; } #fig-view .cm-srct.on { font-weight: 700; }
+#fig-view .cm-reg-s { font-weight: 650; }
+#fig-view .cm-ln { font-family: var(--font-mono); fill: var(--fig-dim); }
+#fig-view .cm-stage { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .cm-stage.on { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .cm-stage-n { font-weight: 700; } #fig-view .cm-tool { font-weight: 700; fill: var(--c-indigo); font-family: var(--font-mono); }
+#fig-view .cm-bar { fill: var(--fig-line); } #fig-view .cm-bar.mlc { fill: var(--c-blue); } #fig-view .cm-bar.gcc { fill: var(--c-teal); } #fig-view .cm-bar.clang { fill: var(--c-cyan); }
+#fig-view .cm-bar.waste { fill: var(--c-coral); }
+#fig-view .cm-col-h { font-weight: 700; } #fig-view .cm-col-h.mlc { fill: var(--c-blue); } #fig-view .cm-col-h.gcc { fill: var(--c-teal); } #fig-view .cm-col-h.clang { fill: var(--c-cyan); }
+#fig-view .cm-box { fill: var(--fig-card); stroke: var(--fig-line); }
+#fig-view .cm-stack-w { fill: color-mix(in srgb, var(--c-lilac) 50%, var(--fig-card)); stroke: color-mix(in srgb, var(--c-indigo) 50%, var(--fig-line)); }
+#fig-view .cm-flag { font-weight: 700; fill: var(--c-blue); }
+</style>
+</head>
+<body data-ch="11">
+<!-- include: _course/bar.html -->
+
+<main class="chapter">
+<article class="text" id="text">
+  <p class="kicker">MyComputer で学ぶ コンピュータのしくみ　第 11 章</p>
+  <h1>コンパイラ</h1>
+  <p class="lead">count.mln の 11 行目 <code>while (i &lt;= 10) {</code> は、<span data-n="chars"></span> 文字の行にすぎない。コンパイラ mlc はこれをトークンに切り、木に組み、名前と型を確かめ、条件を <span data-n="condIns"></span> 個の命令に書く。アセンブラ myas が、その 1 つずつを 32 ビットの語にする。この 1 行を、mlc と myas の本物のコードと、手元で走らせた出力で、1 段ずつ追う。</p>
+  <ol class="points" aria-label="この章でわかること">
+    <li><b>字句と構文</b>：lexer は文字を左から読んでトークンに切る。parser は、演算子の強さごとに 1 つある関数を下りながら、トークンを木に組む。</li>
+    <li><b>書き換えと確かめ</b>：木を 10 段で書き換えてから、名前を表で引き、型を木の下から決める。ループの中で値を move していないかも、ここで見る。</li>
+    <li><b>命令と語</b>：code generator は木をたどって、節ごとに決まった形の命令を書く。値は r1〜r3 とスタック、変数は bp からの番地。myas が 1 命令を 1 語にし、ほかのファイルの番地は穴のまま残す。</li>
+  </ol>
+  <p class="prereq">前提：2 章（命令は 32 ビットの語、push と pop、cmp と分岐、関数の入口）を読んでいると読みやすい。C や Java で while が書ければよく、コンパイラの授業は前提にしない。右の図は、いま読んでいる段落に合わせて動く。図の下の ▶ で次の段落へ進める。</p>
+
+  <section class="sec" data-fig="pipe" data-title="1 行と、mlc の段" id="s1">
+    <h2><span class="no">1</span>1 行と、mlc の段</h2>
+    <div class="step" data-hl="app.count::while (i &lt;= 10) {">
+      <p>MyOS には、10 まで数えて表示するだけのプログラム count がある。<code>main</code> は <span data-n="mainLines"></span> 行。この章が追うのは 11 行目の <code>while (i &lt;= 10) {</code>。i が 10 以下のあいだ、12〜20 行目をくり返す。</p>
+      <figure class="code" data-code="app.count"></figure>
+    </div>
+    <div class="step" data-dur="2600" data-hl="mlc.compile::int ok = load_source(&amp;c) &amp;&amp; run_frontend(&amp;c) &amp;&amp;||emit_output(&amp;c) : check_codegen(&amp;c)">
+      <p>ビルドは mlc に <code>--line-info</code> を付けて呼び、count.masm（アセンブリの文字）を書かせる。<code>compile_one</code> は 3 つの段を順に呼ぶ。<code>load_source</code> がファイルをトークンにし、<code>run_frontend</code> が木を組んで確かめ、<code>emit_output</code> が命令を書く。どこかの段が誤りを見つけたら、そこで止まる。そのあと myas が count.masm を語にする。</p>
+      <figure class="code" data-code="mlc.compile"></figure>
+    </div>
+    <div class="step" data-dur="2200">
+      <p>count.mln 全体では、<span data-n="fileBytes"></span> バイトの文字が <span data-n="fileTokens"></span> 個のトークンになる。木の書き出しは <span data-n="treeLines"></span> 行。main の命令は .masm で <span data-n="masmIns"></span> 行あり、myas が <span data-n="mainWords"></span> 語（<span data-n="textBytes"></span> バイト）にする。番地を入れる <code>movi</code> が 2 語になるので、行より語が多い（2 章）。</p>
+      <p>11 行目はそのうち <span data-n="chars"></span> 文字、<span data-n="lineTokens"></span> トークンで、条件は <span data-n="condIns"></span> 語。数はすべて、この章の record.py が count.mln の写しをシステムと同じやり方でビルドして数えた。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="lex" data-title="文字をトークンに切る" id="s2">
+    <h2><span class="no">2</span>文字をトークンに切る</h2>
+    <div class="step" data-hl="mlc.lexer::Token *t = lexer_next_token(ctx);||if (t-&gt;kind == EOT) break;">
+      <p>mlc はまずファイルを全部読み、<code>lexer</code> が <code>lexer_next_token</code> を EOT（ファイルの終わり）まで呼ぶ。トークンは、種類と値、行と桁を持つ切れ端で、鎖のようにつながる。構文解析は、全部を切り終えてから始まる。count.mln は <span data-n="fileTokens"></span> 個と EOT で、11 行目の while は <span data-n="firstTokNo"></span> 個目。</p>
+      <figure class="code" data-code="mlc.lexer"></figure>
+    </div>
+    <div class="step" data-dur="2400" data-hl="mlc.next::if (isspace(*ctx-&gt;ptr)) {||if (isOperator(ctx-&gt;ptr, &amp;kind, buffer)) {||if (isReservedWord(ctx-&gt;ptr, &amp;kind, buffer)) {||if (isNumber(ctx-&gt;ptr, buffer, &amp;consumed_len)) {||if (isIdentifier(ctx-&gt;ptr, buffer)) {;;mlc.reserved::!isalnum(ptr[len]) &amp;&amp; ptr[len] != '_'">
+      <p><code>lexer_next_token</code> は空白とコメントを飛ばしてから、決まった順に試す。記号（演算子の表）、予約語、数、名前、文字列、文字。11 行目の頭の <span data-n="indent"></span> 文字の空白は飛ばす。w で始まる記号は無く、予約語の表の while が合う。予約語は、続く文字が英数字でも _ でもないときだけ合う。だから whileX なら名前になる。</p>
+      <figure class="code" data-code="mlc.next"></figure>
+      <figure class="code" data-code="mlc.reserved"></figure>
+    </div>
+    <div class="step" data-dur="2400" data-hl="mlc.reserved::if (reservedWords[i].str[0] != ptr[0]) continue;;;mlc.next::if (isIdentifier(ctx-&gt;ptr, buffer)) {">
+      <p>( は記号の表にあり、L_PARENTHESES。次の i は、i で始まる予約語（<span data-x="iWords"></span>）のどれとも合わない。数でもないので、名前（IDENTIFIER）になる。トークンには、行と桁（11 行 <span data-n="iCol" data-raw></span> 桁）が付く。</p>
+    </div>
+    <div class="step" data-dur="2600" data-hl="mlc.ops::{&quot;&lt;=&quot;, LTE}||{&quot;&lt;&quot;, LT}||{&quot;&lt;&lt;&quot;, LSH};;mlc.isop::if (operators[i].str[0] != ptr[0]) continue;||if (strncmp(ptr, operators[i].str, len) == 0) {">
+      <p>記号の表は、同じ文字で始まるなら 2 文字のものを先に並べている。&lt; で始まるのは <span data-x="ltOps"></span> の順。<code>isOperator</code> は表を前から試すので、&lt;= が先に合い、LTE（2 文字）になる。&lt; と = の 2 つに切れることはない。10 は数（NUMBER）、) と { は記号。11 行目は <span data-n="lineTokens"></span> 個のトークンになった。</p>
+      <p>字句解析が 1 つ前のトークンを見る所もある。&lt;（LT）が (、=、return などのすぐ後に来ると、DOM の書き方のタグの始まりとして切る。ここの &lt;= は LTE なので関係ない。</p>
+      <figure class="code" data-code="mlc.ops"></figure>
+      <figure class="code" data-code="mlc.isop"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="parse" data-title="トークンから木を組む" id="s3">
+    <h2><span class="no">3</span>トークンから木を組む</h2>
+    <div class="step" data-dur="2200" data-hl="mlc.stmt::if ((*cur)-&gt;kind == WHILE) return parse_while_stmt(context, cur);||if (!expect(cur, WHILE))||if (!expect(cur, L_PARENTHESES))">
+      <p>構文解析（parser）は、トークンの並びを文法に当てはめて木（構文木）にする。mlc の parser は手で書いた再帰下降で、文法の決まりごとに関数があり、関数が関数を呼んで下りていく。文の頭で <code>parse_stmt</code> がトークンの種類を見る。WHILE なので <code>parse_while_stmt</code> へ行き、while と ( を確かめて先へ進む。</p>
+      <figure class="code" data-code="mlc.stmt"></figure>
+    </div>
+    <div class="step" data-dur="3400" data-hl="mlc.top::ASTNode *node = parse_conditional(context, cur);||return parse_assign_expr(context, cur);;;mlc.primary::return parse_identifier_primary(context, cur);||ASTNode *node = new_identifier(name);">
+      <p>条件は <code>parse_expr</code> で読む。演算子の強さ（優先順位）ごとに関数が 1 つあり、弱いものから順に呼び合う。代入、三項、||、&amp;&amp;、|、^、&amp;、==、&lt;=、&lt;&lt;、+、*、単項、後置、そして一次式。i を読むまでに <span data-n="chain"></span> 個の関数を下りる。いちばん下の <code>parse_primary</code> は、名前なら <code>parse_identifier_primary</code> を呼び、i を名前の節（Identifier）にする。</p>
+      <figure class="code" data-code="mlc.top"></figure>
+      <figure class="code" data-code="mlc.primary"></figure>
+    </div>
+    <div class="step" data-dur="3000" data-hl="mlc.binop::} else if ((*cur)-&gt;kind == LTE) {||node = new_binary(LTE, node, parse_add(context, cur));">
+      <p>i を持って戻る途中、<code>parse_relational</code> で、次のトークンが LTE だとわかる。LTE を取り、右側を <code>parse_add</code> から読む（10 は Number の節）。そして Binary: LTE の節を作り、左に i、右に 10 をつなぐ。+ や * は下の関数で先に節になるので、<code>i + 1 &lt;= 10</code> なら + の節が &lt;= の子になる。強い演算子ほど木の下に来る。</p>
+      <p>右側だけは <code>parse_shift</code> を飛ばして <code>parse_add</code> から読む。だから <code>i &lt; 1 &lt;&lt; 2</code> と書くと、&lt;&lt; のところで「expected ')'」で止まる（やってみる 3）。</p>
+      <figure class="code" data-code="mlc.binop"></figure>
+    </div>
+    <div class="step" data-dur="2400" data-hl="mlc.block::stmts[count++] = parse_stmt(context, cur);;;mlc.loc::node-&gt;line = start-&gt;line;">
+      <p>) を確かめたら、本体を <code>parse_stmt</code> で読む。{ で始まるので <code>parse_block</code> が } まで文を読み、12〜20 行目の <span data-n="bodyStmts"></span> 個の文が Block の子になる。最後に <code>new_while</code> が While の節を作る。mlc が書き出す木（count_ast.txt）では、この行は While、Binary: LTE、Identifier: i、Number: 10、Block の 5 節。</p>
+      <p>節は行番号を持つ。While は条件の最初の節から取るので、11 行。この行番号が、あとで命令に付く。</p>
+      <figure class="code" data-code="mlc.block"></figure>
+      <figure class="code" data-code="mlc.loc"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="check" data-title="書き換えて、確かめる" id="s4">
+    <h2><span class="no">4</span>書き換えて、確かめる</h2>
+    <div class="step" data-dur="3000" data-hl="mlc.pipeline::check_borrow_positions(context, program);||instantiate_generics(context, program);||lower_annotations(context, program);||lower_dom_block(context, program);||lower_fun_literals_block(context, program||resolve_method_calls(context, program);||rewrite_node(context, program, scope, 0);||fill_default_arguments(context, program);||lower_payload_call_arguments(context, program);||lower_borrow_places(context, program);||lower_program(context, program);">
+      <p>木ができると、<code>parse_program</code> はすぐ <code>lower_program</code> を呼び、木を <span data-n="passes"></span> 段で書き換える。総称（ジェネリクス）の実体を作る、注釈を展開する、DOM の書き方や関数リテラルやメソッドの呼び出しを、ふつうの関数と呼び出しに直す、省いた引数を埋める、など。こうしておくと、あとの確かめと命令の書き出しは、少ない種類の節だけを知っていればよい。</p>
+      <figure class="code" data-code="mlc.pipeline"></figure>
+    </div>
+    <div class="step" data-dur="2400" data-hl="mlc.rewrite::if (rewrite_scope_contains(scope, scope_count, name)) return NULL;||rewrite_scope_push(&amp;local_scope, &amp;local_count, &amp;local_cap, node-&gt;block.stmts[i]-&gt;var_decl.name);">
+      <p>11 行目には、どの段にも書き換える物が無い。名前を書き出し用の名前に直す <code>rewrite_node</code> は i を見るが、i は 10 行目でこのブロックに宣言した名前なので、そのまま残す。mlc が書き出す木（count_ast.txt）は、この書き換えのあとの木。</p>
+      <figure class="code" data-code="mlc.rewrite"></figure>
+    </div>
+    <div class="step" data-dur="2400" data-hl="mlc.decl::is_copy = semantic_type_is_copy||semantic_declare_binding;;mlc.find::for (int i = ctx-&gt;binding_count - 1; i &gt;= 0; i--) {;;mlc.use::SEMCODE_UNDEFINED_IDENTIFIER,">
+      <p>次は確かめ（semantic）。木を上から歩き、名前は表（bindings）で引く。10 行目の <code>i32 i = 1;</code> を通ったとき、表に i が積まれた。型は i32 で、コピーする値。11 行目の i は、<code>semantic_find_binding</code> が表を新しい行から古い行へ探して見つける。見つからなければ <span data-x="eUndef"></span>（undefined identifier）で止まる。</p>
+      <figure class="code" data-code="mlc.decl"></figure>
+      <figure class="code" data-code="mlc.find"></figure>
+      <figure class="code" data-code="mlc.use"></figure>
+    </div>
+    <div class="step" data-dur="2600" data-hl="mlc.infer::*out = binding-&gt;type_info;||semantic_typeinfo_make_scalar(out, &quot;bool&quot;);||semantic_typeinfo_make_scalar(out, &quot;i32&quot;);;;mlc.bintype::if ((semantic_typeinfo_is_integer_like_or_enum(ctx, &amp;left)||SEMCODE_INVALID_BINARY_OPERANDS,;;mlc.condtype::if (semantic_typeinfo_is_integer_like_or_enum(ctx, &amp;info)">
+      <p>型は木の下から決まる。i は表の行から i32、10 は数なので i32。<code>semantic_check_binary_type</code> は、&lt;= の両側が整数のなかまなら通す。i32 と str なら <span data-x="eOperands"></span> で止まる。比べた結果は bool。<code>semantic_check_condition_type</code> は、条件が整数のなかま・ポインタ・参照のどれかかを見る。bool は整数のなかまなので通る（MyLang では <code>while (i)</code> とも書ける）。</p>
+      <figure class="code" data-code="mlc.infer"></figure>
+      <figure class="code" data-code="mlc.bintype"></figure>
+      <figure class="code" data-code="mlc.condtype"></figure>
+    </div>
+    <div class="step" data-dur="2600" data-hl="mlc.walk::SemanticLoopFrame *frame = loop_enter(ctx);||loop_leave(ctx, frame;;mlc.loop::if (falls_through &amp;&amp; binding-&gt;moved) {||SEMCODE_MOVE_IN_LOOP,">
+      <p>値の規則（docs/design/mylang-values.md）では、代入も引数もコピーの意味で、資源（drop を持つ値）だけが move する。規則 V4（move）は、ループの外の変数をループの中で move することも禁じる。次の周回が、move したあとの値を使ってしまうから。while を見ると、<code>loop_enter</code> が今ある変数の move の印を覚え、本体を歩いたあと <code>loop_leave</code> が、中で move された外の変数を探す。i はデータ（i32）なので move されない。何も出ない。出れば <span data-x="eMoveLoop"></span>。</p>
+      <figure class="code" data-code="mlc.walk"></figure>
+      <figure class="code" data-code="mlc.loop"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="frame" data-title="変数の場所は bp からの距離" id="s5">
+    <h2><span class="no">5</span>変数の場所は bp からの距離</h2>
+    <div class="step" data-dur="2400" data-hl="mlc.func::int local_count = collect_locals(cc, fn-&gt;fundef.body, NULL);||int frame_slots = local_count + param_count||frame_slots * SLOT_SIZE);;;mlc.walklocals::case AST_VAR_DECL:||case AST_WHILE:">
+      <p>ここから code generator（命令を書く段）。関数ごとに、まず本体の変数を全部集める（<code>collect_locals</code>）。main には i と spin の 2 つ。spin は while の中で宣言しているが、場所は関数の入口でまとめて取る。入口の <code>addis sp, -<span data-n="frameBytes"></span></code> は、2 つ × 4 バイト。</p>
+      <figure class="code" data-code="mlc.func"></figure>
+      <figure class="code" data-code="mlc.walklocals"></figure>
+    </div>
+    <div class="step" data-dur="2200" data-hl="mlc.slots::int local_offset(int param_count, int n)">
+      <p>n 番目の変数の場所は <code>local_offset</code> が決める。bp から −4 ×（引数の数 + n + 1）。main に引数は無いので、i は bp−4、spin は bp−8。bp は入口の <code>mov bp, sp</code> で決まり、bp+0 に呼んだ側の bp、bp+4 に戻り先（lr）がある（2 章）。</p>
+      <figure class="code" data-code="mlc.slots"></figure>
+    </div>
+    <div class="step" data-dur="2800" data-hl="mlc.loadvar::mov   r3, bp||addis r3, %d||emit_load_width_from_addr(sb, target_reg">
+      <p>i を読むときは、<code>emit_load_var</code> が 3 命令を書く。<code>mov r3, bp</code> と <code>addis r3, -4</code> で i の番地を作り、<code>load r2, r3</code> で読む。1 回目なら r2 は 1。番地は使うたびに作り直す。mlc は、r3 に何が入っているかを覚えていない。</p>
+      <figure class="code" data-code="mlc.loadvar"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="gen" data-title="比べて、飛ぶ" id="s6">
+    <h2><span class="no">6</span>比べて、飛ぶ</h2>
+    <div class="step" data-dur="2200" data-hl="mlc.genstmt::codegen_debug_loc(sb, node-&gt;line);||gen_while(cc, node, sb;;mlc.while::int cur = next_label(cc);||&quot;%s:\n&quot;, cond_label">
+      <p>文を 1 つ書くたびに、<code>gen_stmt</code> はまず <code>.loc</code> と文の行番号を書く。While の節は 11 行なので <code>.loc 11</code>。命令ではなく、「ここから 11 行目」という印。そして <code>gen_while</code> へ行く。ラベルの番号を 1 つもらい（main の出口のラベルが 0 を使った）、<code>b_L_while_cond_1</code>・<code>_body_1</code>・<code>_end_1</code> を作って、条件のラベルを書く。</p>
+      <figure class="code" data-code="mlc.genstmt"></figure>
+      <figure class="code" data-code="mlc.while"></figure>
+    </div>
+    <div class="step" data-dur="2800" data-hl="mlc.loopcond::emit_cond_jump(cc, cond-&gt;binary.left;;mlc.cond::gen_expr(cc, left, sb,||push r2">
+      <p>条件は比べる式なので、<code>emit_cond_jump</code> が書く。左（i）を r2 に読む（5 節の 3 命令）。続けて <code>push r2</code>。右側の式を作るあいだに r2 が上書きされるかもしれないので、スタックに逃がしておく。</p>
+      <figure class="code" data-code="mlc.loopcond"></figure>
+      <figure class="code" data-code="mlc.cond"></figure>
+    </div>
+    <div class="step" data-dur="2800" data-hl="mlc.const::if (value &gt;= 0 &amp;&amp; value &lt;= 0x1FFFFF) {;;mlc.cond::gen_expr(cc, right, sb,||pop r2||cmp r2, r3">
+      <p>右（10）は <code>emit_load_const</code> が <code>movi r3, 10</code> にする。0〜0x1FFFFF なら 1 命令に入る。<code>pop r2</code> で i を戻し、<code>cmp r2, r3</code> で比べる。1 回目は 1 と 10 を比べる。右が定数で r2 を壊さないときも、push と pop はいつも書く。</p>
+      <figure class="code" data-code="mlc.const"></figure>
+    </div>
+    <div class="step" data-dur="3000" data-hl="mlc.cond::case LTE: // &lt;= → !(a &gt; b)||if a &gt; b → jump to false||else → true;;as.jumps::&quot;jg&quot;||&quot;jl&quot;">
+      <p>飛び方を決める。この CPU の条件分岐は <span data-x="jumps"></span> で、「以下なら飛ぶ」が無い。だから &lt;= は「大きければ出口へ（<code>jg b_L_while_end_1</code>）、そうでなければ本体へ（<code>jmp b_L_while_body_1</code>）」に直す。本体のラベルはすぐ次の行なので、この jmp は次の語へ飛ぶだけ。1 回目は 1 &gt; 10 ではないので、jg は飛ばない。</p>
+      <p>&lt; なら逆に、<code>jl</code> で本体へ、<code>jmp</code> で出口へ。16 行目の <code>spin &lt; 20</code> はそうなっている。</p>
+      <figure class="code" data-code="as.jumps"></figure>
+    </div>
+    <div class="step" data-dur="3200" data-hl="mlc.while::gen_stmt_internal(cc, node-&gt;while_stmt.body, sb,||jmp %s||&quot;%s:\n&quot;, end_label">
+      <p>条件のあと、<code>gen_while</code> は本体のラベルを書き、本体（12〜20 行目）を同じやり方で書く。<span data-n="bodyWords"></span> 語になる。最後に <code>jmp b_L_while_cond_1</code> で条件へ戻り、出口のラベルを書く。こうして while は「条件 → 本体 → 条件へ戻る」の輪になる。1 周で通るのは、条件の <span data-n="condIns"></span> 語と、本体と、戻りの jmp。i が 11 になった回だけ、jg が出口へ飛ぶ。</p>
+    </div>
+    <div class="step" data-dur="3000" data-hl="mlc.args::push r1||pop %s;;mlc.argregs::arg_regs">
+      <p>本体の最初の文 <code>ulib.print("count ")</code> は呼び出し。引数は左から順に r1 に作って push し、そろってから r5・r6・r7 に pop する。引数を作る途中で別の関数を呼ぶと、r5〜r7 が上書きされるから。文字列 "count " は data に置いた 2 語（文字の番地と長さ <span data-n="sv0Len"></span>）で、r1 にはその 2 語の番地が入る。</p>
+      <figure class="code" data-code="mlc.args"></figure>
+      <figure class="code" data-code="mlc.argregs"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="words" data-title="命令を 32 ビットの語にする" id="s7">
+    <h2><span class="no">7</span>命令を 32 ビットの語にする</h2>
+    <div class="step" data-dur="2800" data-hl="as.movi::AsmInstr *upper = instrRegLabel(||upper-&gt;next = instrRegLabel(;;as.passes::lay_out_blocks(&amp;cg, head);||emit_blocks(&amp;cg, head, out);;;as.layout::define_label(cg, block, at);||cg-&gt;size[block-&gt;section] +=">
+      <p>myas（アセンブラ）は count.masm をもう一度トークンに切って読み、1 行を 1 つの命令にする。<code>movi r1, sv_0</code> のように番地を入れる行だけは、<code>lui</code> と <code>addis</code> の 2 つになる（2 章）。そして全体を 2 回なめる。1 回目の <code>lay_out_blocks</code> は語を数え、ラベルごとに番地（ファイルの頭からの距離）を決める。<code>_cond_1</code> は <span class="mono" data-x="condOff"></span>、<code>_body_1</code> は <span class="mono" data-x="bodyOff"></span>、<code>_end_1</code> は <span class="mono" data-x="endOff"></span>。</p>
+      <figure class="code" data-code="as.movi"></figure>
+      <figure class="code" data-code="as.passes"></figure>
+      <figure class="code" data-code="as.layout"></figure>
+    </div>
+    <div class="step" data-dur="2800" data-hl="as.rr::return ENCODE(instr.opcode, 26) | ENCODE(instr.reg1, 21) | ENCODE(instr.reg2, 16);||ENCODE(instr.imm21 &amp; 0x1FFFFF, 0);">
+      <p>2 回目の <code>emit_blocks</code> が、1 行ずつ語にする。上の 6 ビットが命令の種類、次の 5 ビットずつがレジスタの番号。<code>cmp r2, r3</code> は 0x07、2、3 を詰めて <span class="mono" data-x="wCmp"></span>。<code>addis r3, -4</code> は、下の 21 ビットに −4 を 2 の補数で入れて <span class="mono" data-x="wAddis"></span>。</p>
+      <figure class="code" data-code="as.rr"></figure>
+    </div>
+    <div class="step" data-dur="3200" data-hl="as.label::int32_t offset = substraction_26bit(targetAddr, currentPC);||uint32_t offsetMasked = ((uint32_t)offset) &amp; 0x03FFFFFF;">
+      <p>飛ぶ命令には、飛び先までの距離を下の 26 ビットに入れる。距離は、飛ぶ命令自身の番地から数える。jg（<span class="mono" data-x="jgAt"></span>）から <code>_end_1</code> までは <span class="mono" data-x="jgDist"></span>（<span data-n="jgWords"></span> 語先）。jmp（<span class="mono" data-x="jmpAt"></span>）から <code>_body_1</code> は <span class="mono" data-x="jmpDist"></span>。本体の最後の jmp（<span class="mono" data-x="backAt"></span>）から <code>_cond_1</code> は <span class="mono" data-x="backDist"></span>。前へ飛ぶ jg の距離が書けるのは、1 回目ですべてのラベルの番地が決まっているから。</p>
+      <figure class="code" data-code="as.label"></figure>
+    </div>
+    <div class="step" data-dur="3000" data-hl="as.encode_at::if (label_defined(cg, jump.label)) return encodeLabel(&amp;cg-&gt;labels, jump, pc);||relocvec_push(&amp;cg-&gt;relocs, pc, jump.label, RELOC_RELATIVE, SECTION_TEXT);||return ENCODE(jump.opcode, 26);">
+      <p>11 行目の 9 語は、myas がすべて埋めた。埋められないのは、ほかのファイルの物を指す語。本体の <code>call ulib_print</code>（<span class="mono" data-x="callAt"></span>）では、ulib_print がどこにあるかを myas は知らない。<code>encode_at</code> は距離を 0 のまま書き、「ここに ulib_print までの距離を入れる」という記録（再配置）を残す。文字列の番地を作る lui と addis には、myas が object の中での位置を入れ、リンカが本当の番地に書き直すという記録が付く。</p>
+      <p>count.mobj の穴は <span data-n="relocs"></span> 個。呼び出しが <span data-n="relocCalls"></span>、文字列の番地の半分ずつが <span data-n="relocStr"></span>、data の中の番地が <span data-n="relocData"></span>。埋めるのは 12 章のリンカで、リンクした count.mbin では、この call の語は <span class="mono" data-x="wCallLinked"></span> になっている。</p>
+      <figure class="code" data-code="as.encode_at"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="lines" data-title="語から行へ戻る表" id="s8">
+    <h2><span class="no">8</span>語から行へ戻る表</h2>
+    <div class="step" data-dur="2600" data-hl="mlc.debugloc::if (g_line_info &amp;&amp; line &gt; 0);;as.debug::*line = mark-&gt;line;||debug-&gt;rows[debug-&gt;row_count].line = *line;">
+      <p><code>.loc 11</code> は語を作らない。myas は「この番地からは 11 行目」という行を object の末尾の表に足し、リンカがそれを count.mbin.lines にまとめる。リンクしたあとの番地で、main は <span class="mono" data-x="mainAt"></span> から、11 行目は <span class="mono" data-x="line11At"></span> から。プロファイラ（MyProfiler）は、この表で番地をソースの行に戻す。</p>
+      <figure class="code" data-code="mlc.debugloc"></figure>
+      <figure class="code" data-code="as.debug"></figure>
+    </div>
+    <div class="step" data-dur="3200" data-hl="mlc.pkgcall::node = new_identifier(buf);||int line = node-&gt;line;||node-&gt;line = line;">
+      <p>表の 11 行目の範囲は <span data-n="line11Words"></span> 語ある。条件の <span data-n="condIns"></span> 語のほかに、12〜14 行目の呼び出しの <span data-n="strayWords"></span> 語が入っている。12〜14 行目に .loc が無いからだ。<code>parse_postfix</code> は <code>ulib.print</code> を 1 つの名前 ulib_print に作り直すとき、新しい節に行番号を写さない。呼び出しの節も、それを包む文の節も 0 行になり、<code>codegen_debug_loc</code> は 0 行には何も書かない。</p>
+      <p>このため、プロファイラは 12〜14 行目の命令を 11 行目に数える。17 行目は 16 行目に、22 行目は 20 行目に入る。while の戻りの jmp は本体のあとに書くので、20 行目の範囲に入る。</p>
+      <figure class="code" data-code="mlc.pkgcall"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="why" data-title="なぜこう作ったか" id="s9">
+    <h2><span class="no">9</span>なぜこう作ったか</h2>
+    <div class="step" data-dur="2600">
+      <p><b>木から、そのまま命令へ。</b>mlc には、途中の形（IR）も、命令を減らす段（最適化）も、レジスタ割り当て（どの値をどのレジスタに置くかを決めること）も無い。節の種類ごとに書く命令が決まっていて、木をたどりながら .masm に書いていく。決まった形を少し選び分けるだけ（定数をかける掛け算は、シフトと足し算にする、など）。だからコードが小さく、.masm には <code>; load local 'i' into r2</code> のような注釈が付き、どの行がどの命令になったかを人が追える。</p>
+      <p><b>払っている代わり。</b>11 行目の条件は 1 回 <span data-n="condIns"></span> 命令。そのうち <code>push r2</code>・<code>pop r2</code> と、次の語へ飛ぶ <code>jmp</code> の 3 つは何もしていない。i の番地も毎回作り直す。</p>
+    </div>
+    <div class="step" data-dur="2600">
+      <p><b>main 全体と、ループの 11 回。</b>count の main では、<span data-n="mainWords"></span> 語のうち <span data-n="overhead"></span> 語（<span data-n="overheadPct"></span>）が、変数の番地を作る 2 命令の組と、積んですぐ戻す push・pop。ループは <span data-n="checks"></span> 回確かめる。<span data-n="iter"></span> 回は条件の <span data-n="condIns"></span> 命令をすべて通り、最後の 1 回は jg で出る（<span data-n="jgAt"></span> 命令）。11 行目の条件だけで <span data-n="checkIns"></span> 命令（.masm から数えた。走らせて数えてはいない）。</p>
+      <p><b>同じループを gcc と clang で。</b>同じ main を C で書き、この機械の gcc と clang で x86-64 向けにした。最適化なし（-O0）でも、i はメモリ（bp の下）に置かれる。条件は gcc が <code>cmpl $10, -4(%rbp)</code> と <code>jle</code>、clang が <code>cmpl $10, -8(%rbp)</code> と <code>jg</code> の 2 命令。clang -O0 も mlc と同じく、&lt;= を「大きければ出口へ」に直す。違いは、x86 がメモリの値と定数を 1 命令で比べられること（この CPU には load・movi・cmp が要る）と、次へ飛ぶだけの jmp が無いこと。-O2 では i がレジスタ（gcc は %ebp）に入り、条件は「11 でなければ戻る」（<code>cmpl $11, %ebp</code> と <code>jne</code>）に書き換わる。main の命令は、gcc -O0 で <span data-n="gcc0Main"></span>、-O2 で <span data-n="gcc2Main"></span>。clang -O2 は内側のループを 20 回の call に開くので <span data-n="clang2Main"></span>。</p>
+    </div>
+    <div class="step" data-dur="2800">
+      <p><b>途中の形（IR）。</b>GCC と Clang は、木と命令のあいだに途中の形を置き、最適化はその上でする。GCC の GIMPLE では、この while の条件は <code><span data-x="gimple"></span></code> の 1 行になる。Clang の LLVM IR は、-O0 では mlc に近い。i をメモリから load し、<code><span data-x="irCmp0"></span></code>（符号付きの「以下」）で比べ、br で 2 つの行き先を書く。</p>
+      <p>-O2 の LLVM IR では、i は番地を持たない値になる。<code><span data-x="irPhi"></span></code> は「入口から来たら 1、ループの終わりから来たら %3」。どの値も 1 か所でだけ決める形（SSA）にすると、値がどこから来たかが見えるので、最適化の段は i をレジスタに置き、条件を <code><span data-x="irCmp2"></span></code> に直せる。mlc は木から直接書くので、こういう形を持たない。</p>
+      <h3>ほかのコンパイラと比べると</h3>
+      <div class="cmp-wrap"><table class="cmp">
+        <thead><tr><th></th><th>MyComputer（mlc）</th><th>GCC</th><th>Clang/LLVM</th></tr></thead>
+        <tbody>
+          <tr><td>途中の形</td><td>構文木だけ。木から .masm の文字を書く</td><td>GENERIC → GIMPLE（SSA にして最適化）→ RTL</td><td>LLVM IR（SSA）→ SelectionDAG などで命令を選ぶ</td></tr>
+          <tr><td>最適化</td><td>無い。10 段の書き換えは、言語の書き方を直すため</td><td>-O2 で多くの段（ループ、定数、不要な式…）</td><td>-O2 で多くの段</td></tr>
+          <tr><td>値の置き場所</td><td>r1〜r3 とスタック。変数は bp からの番地</td><td>レジスタ割り当て（IRA と LRA）</td><td>レジスタ割り当て（greedy）</td></tr>
+          <tr><td>11 行目の条件</td><td><span data-n="condIns"></span> 命令（jg と jmp）</td><td>-O0：2 命令、-O2：2 命令（<code>cmpl $11</code> と <code>jne</code>）</td><td>-O0：2 命令、-O2：2 命令</td></tr>
+          <tr><td>行の印</td><td><code>.loc 行</code>（MyComputer の表）</td><td colspan="2">DWARF の行の表（<code>.loc ファイル 行 桁</code>）</td></tr>
+        </tbody>
+      </table></div>
+      <p><b>弱いところ。</b>issues/tickets/MLC-027 には、変数をレジスタに置く計画と、番地のずれを持つ load・store を CPU に足す計画がある。今はまだ無い。この章を書くあいだに見つけたこともある。8 節の行の表のずれ。3 節の <code>i &lt; 1 &lt;&lt; 2</code>。<code>emit_cond_jump</code> は型を見ずに jg・jl（符号付き）を使うので、u32 の <code>0x80000000 &gt; 1</code> が偽になる（小さなプログラムを myemu で走らせて確かめた）。字句解析は知らない文字を黙って捨てるので、<code>i32 i = 1$;</code> も通る。</p>
+      <figure class="code" data-code="emu.jg"></figure>
+    </div>
+  </section>
+
+  <section class="sec" id="s10">
+    <h2><span class="no">10</span>やってみる</h2>
+    <div class="task">
+      <h3>1. 自分のループを mlc に通す</h3>
+      <p>1 から 10 を足すだけのプログラムを書き、mlc に通す。mlc は .masm のほかに、トークンと木を _tokens.txt と _ast.txt に書く。</p>
+      <pre class="sh">D=$(mktemp -d)
+cat &gt; $D/sum.mln &lt;&lt;'EOF'
+namespace app;
+
+export i32 main() {
+    i32 i = 1;
+    i32 n = 0;
+    while (i &lt;= 10) {
+        n = n + i;
+        i = i + 1;
+    }
+    return n;
+}
+EOF
+toolchain/MyLangCompiler/mlc --line-info $D/sum.mln $D/sum.masm</pre>
+      <pre class="out">Source profile: syntax=core, safety=checked
+AST parsing completed.
+Semantic analysis completed.
+Code generation completed. Output saved to /tmp/tmp.luNBDL34FQ/sum.masm
+Tokens saved to /tmp/tmp.luNBDL34FQ/sum_tokens.txt
+AST saved to /tmp/tmp.luNBDL34FQ/sum_ast.txt</pre>
+      <p>while の行のトークンと、条件の命令を見る。count.mln の 11 行目と同じ形になっているはず。</p>
+      <pre class="sh">grep -B2 -A3 'LTE' $D/sum_tokens.txt
+sed -n '/b_L_while_cond_1:/,/b_L_while_body_1:/p' $D/sum.masm</pre>
+      <pre class="out">Token: kind=L_PARENTHESES, value=(
+Token: kind=IDENTIFIER, value=i
+Token: kind=LTE, value=&lt;=
+Token: kind=NUMBER, value=10
+Token: kind=R_PARENTHESES, value=)
+Token: kind=L_BRACE, value={
+b_L_while_cond_1:
+
+; load local 'i' into r2
+  mov   r3, bp
+  addis r3, -4
+  load r2, r3
+  push r2
+
+; load constant 10 into r3
+  movi  r3, 10
+  pop r2
+  cmp r2, r3
+  jg b_L_while_end_1
+  jmp b_L_while_body_1
+b_L_while_body_1:</pre>
+    </div>
+    <div class="task">
+      <h3>2. 1 か所変えて、命令を比べる</h3>
+      <p>&lt;= を &lt; に変える（i &lt; 11 は同じ意味）。</p>
+      <pre class="sh">sed 's/i &lt;= 10/i &lt; 11/' $D/sum.mln &gt; $D/lt.mln
+toolchain/MyLangCompiler/mlc --line-info $D/lt.mln $D/lt.masm &gt; /dev/null
+diff $D/sum.masm $D/lt.masm</pre>
+      <pre class="out">6c6
+&lt;   .func "app_main" "/tmp/tmp.luNBDL34FQ/sum.mln"
+---
+&gt;   .func "app_main" "/tmp/tmp.luNBDL34FQ/lt.mln"
+43,44c43,44
+&lt; ; load constant 10 into r3
+&lt;   movi  r3, 10
+---
+&gt; ; load constant 11 into r3
+&gt;   movi  r3, 11
+47,48c47,48
+&lt;   jg b_L_while_end_1
+&lt;   jmp b_L_while_body_1
+---
+&gt;   jl b_L_while_body_1
+&gt;   jmp b_L_while_end_1</pre>
+      <p>命令の数は変わらず、飛び方だけが入れ替わる（6 節）。次は掛け算。定数をかけるときと、変数をかけるときで比べる。</p>
+      <pre class="sh">sed 's/n = n + i;/n = n + i * 3;/' $D/sum.mln &gt; $D/mul.mln
+toolchain/MyLangCompiler/mlc --line-info $D/mul.mln $D/mul.masm &gt; /dev/null
+sed 's/n = n + i;/n = n + i * n;/' $D/sum.mln &gt; $D/mul2.mln
+toolchain/MyLangCompiler/mlc --line-info $D/mul2.mln $D/mul2.masm &gt; /dev/null
+grep -cE '^\s+[a-z]' $D/sum.masm $D/lt.masm $D/mul.masm $D/mul2.masm</pre>
+      <pre class="out">/tmp/tmp.luNBDL34FQ/sum.masm:58
+/tmp/tmp.luNBDL34FQ/lt.masm:58
+/tmp/tmp.luNBDL34FQ/mul.masm:65
+/tmp/tmp.luNBDL34FQ/mul2.masm:86</pre>
+      <p>数えたのは命令の行。<code>i * 3</code> は <code>shl</code> と <code>add</code> の短い形（「; scale r2 by 3」の所）で 7 行増えるだけ。<code>i * n</code> は、この CPU に掛け算の命令が無いので、シフトと足し算のループになる（くわしくは 9 章）。.masm の中を見比べよう。</p>
+    </div>
+    <div class="task">
+      <h3>3. 確かめと構文解析に止めさせる</h3>
+      <p><code>--check</code> は、命令を書かずに誤りだけを出す（<code>make check FILE=…</code> も中でこれを呼ぶ）。条件を 3 通りに壊す。</p>
+      <pre class="sh">sed 's/i &lt;= 10/i &lt;= "ten"/' $D/sum.mln &gt; $D/bad.mln
+toolchain/MyLangCompiler/mlc --check $D/bad.mln
+sed 's/i &lt;= 10/j &lt;= 10/' $D/sum.mln &gt; $D/bad.mln
+toolchain/MyLangCompiler/mlc --check $D/bad.mln
+sed 's/i &lt;= 10/i &lt; 1 &lt;&lt; 2/' $D/sum.mln &gt; $D/bad.mln
+toolchain/MyLangCompiler/mlc --check $D/bad.mln</pre>
+      <pre class="out">/tmp/tmp.luNBDL34FQ/bad.mln:6:12: error[E0302]: invalid operands to '&lt;=': i32 and str [range 6:12-6:22]
+/tmp/tmp.luNBDL34FQ/bad.mln:6:12: error[E0001]: undefined identifier 'j' [range 6:12-6:13]
+/tmp/tmp.luNBDL34FQ/bad.mln:6:18: error: expected ')'
+      while (i &lt; 1 &lt;&lt; 2) {
+                    ^
+  prev-2: kind=LT, value=&lt; (l6 c14)
+  prev-1: kind=NUMBER, value=1 (l6 c16)
+  next+1: kind=NUMBER, value=2 (l6 c21)
+  next+2: kind=R_PARENTHESES, value=) (l6 c22)</pre>
+      <p>はじめの 2 つは確かめ（4 節）が、型と名前で止めた。桁の 12 は i（j）の場所。3 つ目は構文解析で止まった。<code>parse_relational</code> が右側を <code>parse_add</code> から読むので、<code>1</code> のあとの &lt;&lt; を読めずに戻り、<code>parse_while_stmt</code> が ) を待つ所で誤りになる（3 節）。</p>
+    </div>
+    <div class="task">
+      <h3>4. 語と穴を見る</h3>
+      <p>本物の count.mln を読ませて、.masm を一時のディレクトリ $D に書かせる（ソースは読むだけ）。それを myas で object にして、穴（再配置）を並べる。</p>
+      <pre class="sh">toolchain/MyLangCompiler/mlc --line-info system/MyOS/user/apps/count.mln $D/count.masm &gt; /dev/null
+toolchain/MyAssembler/build/myas $D/count.masm $D/count.bin --obj $D/count.mobj &gt; /dev/null
+python3 toolchain/MyLinker/tools/obj_dump.py $D/count.mobj | sed -n '/^Relocations/,/^$/p'</pre>
+      <pre class="out">Relocations:
+  [00] offset=0x44 type=HI21 symbol=sv_0-[count:8]
+  [01] offset=0x48 type=LO11 symbol=sv_0-[count:8]
+  [02] offset=0x54 type=REL symbol=ulib_print
+  [03] offset=0x6c type=REL symbol=ulib_print_i32
+  [04] offset=0x70 type=HI21 symbol=sv_1-[count:10]
+  [05] offset=0x74 type=LO11 symbol=sv_1-[count:10]
+  [06] offset=0x80 type=REL symbol=ulib_println
+  [07] offset=0xb8 type=REL symbol=ulib_yield_cpu
+  [08] offset=0x124 type=HI21 symbol=sv_2-[count:12]
+  [09] offset=0x128 type=LO11 symbol=sv_2-[count:12]
+  [10] offset=0x134 type=REL symbol=ulib_println
+  [11] offset=0x0 type=WORD32 symbol=s_0-[count:9]
+  [12] offset=0x10 type=WORD32 symbol=s_1-[count:11]
+  [13] offset=0x1c type=WORD32 symbol=s_2-[count:13]</pre>
+      <p>0x20〜0x40（11 行目の 9 語）には穴が無い。0x54 が 7 節の <code>call ulib_print</code>。<code>-[count:8]</code> の付いた名前は、このファイルの中だけのラベル。同じ obj_dump.py の出力の .text で、0x3C の語 40 00 00 e8 を探して、jg の距離 0xE8 を読んでみよう。</p>
+    </div>
+    <div class="task">
+      <h3>5. 行の表を読む</h3>
+      <p><code>make build</code> のあとなら、ビルドが書いた count の行の表がある。main の分を出す。</p>
+      <pre class="sh">sed -n '/^func 0x40000010/p;/^line 0x40000010/,/^line 0x40000158/p' build/user/count.mbin.lines</pre>
+      <pre class="out">func 0x40000010 0 app_main
+line 0x40000010 0 9 frame
+line 0x40000020 0 10 -
+line 0x40000030 0 11 -
+line 0x40000054 0 11 -
+line 0x40000094 0 15 -
+line 0x400000A4 0 16 -
+line 0x400000C8 0 16 -
+line 0x400000CC 0 18 -
+line 0x40000100 0 20 -
+line 0x40000148 0 23 -
+line 0x40000158 0 9 frame</pre>
+      <p>12、13、14、17、22 行目の行が無い。0x40000054 の 2 つ目の 11 は、本体の { の行。8 節と照らし合わせよう。</p>
+    </div>
+  </section>
+
+  <section class="sec" id="s11">
+    <h2><span class="no">11</span>確かめる</h2>
+    <details><summary>1. 11 行目の &lt;= が、&lt; と = の 2 つのトークンにならないのはなぜか。</summary>
+      <div class="ans">記号の表で、2 文字の &lt;= が 1 文字の &lt; より前にあり、<code>isOperator</code> は表を前から試して、最初に合ったものを取るから（2 節）。</div></details>
+    <details><summary>2. i を読むまでに、parser が 16 個の関数を下りるのはなぜか。&lt;= の節はどこで作られるか。</summary>
+      <div class="ans">演算子の強さごとに関数があり、弱いものから順に呼ぶから。i を持って戻る途中の <code>parse_relational</code> が LTE を見つけ、右側を読んでから Binary: LTE を作る（3 節）。</div></details>
+    <details><summary>3. 条件の 9 命令のうち、取り除いても結果が変わらないのはどれか。</summary>
+      <div class="ans"><code>push r2</code> と <code>pop r2</code>（右は定数で r2 を壊さない）、次の語へ飛ぶだけの <code>jmp b_L_while_body_1</code>。i をレジスタに置けば、番地を作る 2 命令と load も要らない（6・9 節）。</div></details>
+    <details><summary>4. 前へ飛ぶ <code>jg b_L_while_end_1</code> の距離を、myas はどうして知っているか。</summary>
+      <div class="ans">1 回目のなめ（<code>lay_out_blocks</code>）で語を数え、すべてのラベルの番地を先に決めてから、2 回目（<code>emit_blocks</code>）で距離を入れるから（7 節）。</div></details>
+    <details><summary>5. <code>call ulib_print</code> の語の距離が 0 なのはなぜか。だれが埋めるか。</summary>
+      <div class="ans">ulib_print は別のファイル（ulib.unsafe.mln）の関数で、myas には場所がわからないから。myas は再配置の記録を残し、リンカが全部を並べたあとで距離を書く（7 節、12 章）。</div></details>
+    <details><summary>6. プロファイラが、count の 12 行目の命令を 11 行目に数えるのはなぜか。</summary>
+      <div class="ans">12 行目の呼び出しには .loc が無く、行の表で 11 行目の範囲に入るから。<code>parse_postfix</code> が ulib.print を作り直すときに行番号を写さず、0 行には .loc を書かない（8 節）。</div></details>
+    <div class="next">
+      <a href="whole.html#at=MyLangCompiler&amp;film=0"><span>映画で見る</span>全体の地図の「count.mln の 1 行」</a>
+      <a href="whole.html#at=MyLangCompiler"><span>地図で見る</span>MyLangCompiler の X 線</a>
+      <a href="compiler.html"><span>手で描いたページ</span>コンパイラの断面</a>
+      <a href="learn-files.html"><span>前の章</span>10　ファイル：ディスクの上のファイル</a>
+      <a href="learn-build.html"><span>次の章</span>12　組み立てと読み込み</a>
+    </div>
+  </section>
+</article>
+
+<!-- include: _course/fig.html -->
+</main>
+
+<footer>
+  <h2>記録と、このページの作り方</h2>
+  <ul id="sources"></ul>
+</footer>
+
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>
