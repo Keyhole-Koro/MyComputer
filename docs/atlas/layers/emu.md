@@ -21,3 +21,19 @@
 レジスタ：0x240000A0
 
 キーの出来事を 64 個までためる列。出来事は種類（DOWN・UP・CHAR）、キーか文字のコード、修飾キーの 3 語で、先頭を STATUS・TYPE・CODE・MODS（+0xA0〜+0xAC）で読み、POP（+0xB0）に 1 を書くと捨てる。列に入ると KEYBOARD の割り込みを立てる。ホストのウィンドウのキーのほか、自動操作の input.key.type が文字ごとに CHAR を 1 つ入れる。
+
+## emulator.net  MyNet カード
+レジスタ・runtime/MyEmulator/src/machine/net.rs の NetDevice
+レジスタ：0x24000130
+
+2 台の機械をつなぐ、点と点の Ethernet のカード。レジスタはわざと 4 つにした。どのコマンドも NET_CMD への書き込みの中で終わるので、忙しい状態が無く、送りと受け取りが NET_ADDR と NET_LEN を共有できる。MAC アドレスも、レジスタ 2 つで読ませる代わりに、コマンドで RAM に書かせる。
+NET_CMD（+0x130）：1 = 送る、2 = 受信の列の先頭を写して外す、3 = MAC を写す。ほかの値は ERROR。NET_STATUS（+0x134）：bit 0 リンク、1 受信あり、2 列のあふれ、3 エラー。2 と 3 は 1 を書くまで残る。NET_ADDR（+0x138）：RAM の物理アドレス（MMU を通らない）。NET_LEN（+0x13C）：書くと送る長さか受け皿の大きさ、読むと列の先頭の frame の長さ。
+受け取った frame は 32 個までの列に入り、入るたびに割り込みの原因 bit 10（[[kernel.irq-net]]）を立てる。列が満杯なら新しい frame を捨てて RX_OVERRUN を立て、割り込みは立てない。frame は 1 つの UDP データグラムで相手のカードへ行く（[[emulator.net-link]]）。
+--net-udp-bind と --net-udp-peer が無ければリンクは切れていて、送っても受け取っても ERROR になり、MAC は 00:00:00:00:00:00 と読める。
+
+## emulator.net-link  UDP の線
+置き場・runtime/MyEmulator/src/machine/net.rs の Link
+
+2 台のカードをつなぐ線は、ホストの UDP ソケット 1 つ。frame（宛先 MAC から payload の終わりまで。preamble と FCS は無い）を、そのまま 1 つのデータグラムにして相手（--net-udp-peer）へ送る。管理者の権限もブリッジも要らない。
+受け取るのは相手のアドレスから来たものだけ。0 B のものと 1518 B を超えるものは捨てて数える。ソケットは nonblocking で、スレッドを持たない。CPU が 1000 命令走るごとと、WFI で眠る間に起きるたびに、32 個まで取り出す。眠る間はソケットでも待つ（poll(2)）ので、frame が来れば 1 ms 以内に起きる。
+--net-pcap を付けると、送った frame と列に入れた frame を pcap に書く（tcpdump -r で読める）。終わる時、送り受けした数、捨てた数、断ったコマンドの数を出す。

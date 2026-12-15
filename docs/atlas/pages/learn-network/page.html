@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 13 章 ネットワーク</title>
+<meta name="description" content="MyComputer で学ぶ 第 13 章：2 台の MyComputer を線でつなぎ、A で ping を 1 回打った時に線を渡った 4 つのフレームを、カードのレジスタ、カーネルのリング、OS のネットワークのスレッド、画面の 1 行まで、本物のコードと記録で追う。">
+<style>
+/* include: _course/course.css */
+
+/* ---- this chapter's figures (prefix nw-): the two machines, who had their CPU, and the parts of each picture ---- */
+:root { --nw-a: #7cc6f4; --nw-a-soft: #e6f4fd; --nw-b: #4fc7b5; --nw-b-soft: #e3f6f2; --nw-net: #22b8d6; --nw-os: #9ea4f0; --nw-app: #8fcff5;
+  --nw-idle: #e6eef6; --nw-other: #c9d6e3; --nw-eth: #b9dcf6; --nw-ip: #c3c7f7; --nw-icmp: #a8e6da; --nw-arp: #f7dfb0; --nw-pad: #edf2f7; --nw-ink: #0e2a3f; }
+@media (prefers-color-scheme: dark) { :root { --nw-a: #2f7fb3; --nw-a-soft: #12293f; --nw-b: #23a08f; --nw-b-soft: #13302e; --nw-net: #1f9fbd; --nw-os: #5960b8;
+  --nw-app: #2f6f9a; --nw-idle: #16283d; --nw-other: #2b4260; --nw-eth: #1d4f74; --nw-ip: #3e4585; --nw-icmp: #1d6a60; --nw-arp: #6b5424; --nw-pad: #1a2c42; --nw-ink: #eaf4fc; } }
+#fig-view .nw-small, #fig-view .nw-lbl, #fig-view .nw-axis-t { fill: var(--fig-dim); }
+#fig-view .nw-mono, #fig-view .nw-hex, #fig-view .nw-byte, #fig-view .nw-code { font-family: var(--font-mono); }
+#fig-view .nw-h { font-weight: 650; } #fig-view .nw-b { font-weight: 700; }
+#fig-view .nw-hex { font-weight: 650; } #fig-view .nw-hex.on { fill: var(--c-blue); }
+#fig-view .nw-call { font-weight: 700; fill: var(--c-blue); } #fig-view .nw-call.teal { fill: var(--c-teal); }
+#fig-view .nw-ok { fill: var(--c-teal); font-weight: 800; } #fig-view .nw-no { fill: var(--c-coral); font-weight: 800; }
+#fig-view .nw-chg { fill: var(--c-indigo); font-weight: 800; } #fig-view .nw-wait, #fig-view .nw-sum { fill: var(--c-indigo); font-weight: 700; }
+#fig-view .nw-card { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .nw-card.on { stroke: var(--c-blue); stroke-width: 2; }
+#fig-view .nw-ma { fill: var(--nw-a-soft); stroke: var(--nw-a); } #fig-view .nw-mb { fill: var(--nw-b-soft); stroke: var(--nw-b); }
+#fig-view .nw-f-a { fill: var(--nw-a); } #fig-view .nw-f-b { fill: var(--nw-b); } #fig-view .nw-f-net { fill: var(--nw-net); }
+#fig-view .nw-f-os { fill: var(--nw-os); } #fig-view .nw-f-app { fill: var(--nw-app); } #fig-view .nw-f-idle { fill: var(--nw-idle); } #fig-view .nw-f-other { fill: var(--nw-other); }
+#fig-view .nw-f-eth { fill: var(--nw-eth); } #fig-view .nw-f-ip { fill: var(--nw-ip); } #fig-view .nw-f-icmp { fill: var(--nw-icmp); } #fig-view .nw-f-arp { fill: var(--nw-arp); }
+#fig-view .nw-f-pad { fill: var(--nw-pad); } #fig-view .nw-f-sum { fill: var(--c-indigo); } #fig-view .nw-f-sumfield { fill: var(--c-blue); } #fig-view .nw-f-loop { fill: var(--c-blue); }
+#fig-view .nw-carry { fill: none; stroke: var(--c-teal); stroke-width: 2; }
+#fig-view .nw-byte { font-weight: 600; fill: var(--nw-ink); } #fig-view .nw-byte.dim { fill: var(--fig-dim); font-weight: 500; }
+#fig-view .nw-cell { stroke: var(--fig-bg); stroke-width: 1; } #fig-view .nw-cell.off { opacity: 0.28; }
+#fig-view .nw-cell.hot { stroke: var(--c-blue); stroke-width: 2.2; } #fig-view .nw-cell.chg { stroke: var(--c-indigo); stroke-width: 2.6; }
+#fig-view .nw-wire { fill: none; stroke: var(--fig-line); stroke-width: 7; stroke-linecap: round; } #fig-view .nw-wire.on { stroke: color-mix(in srgb, var(--nw-net) 55%, var(--fig-line)); }
+#fig-view .nw-env { fill: var(--fig-card); stroke: var(--nw-net); stroke-width: 1.6; }
+#fig-view .nw-arrow { stroke: var(--c-blue); stroke-width: 2.2; fill: none; } #fig-view .nw-arrow.head { fill: var(--c-blue); stroke: none; }
+#fig-view .nw-arrow.a { stroke: var(--nw-a); } #fig-view .nw-arrow.a.head { fill: var(--nw-a); stroke: none; }
+#fig-view .nw-arrow.b { stroke: var(--nw-b); } #fig-view .nw-arrow.b.head { fill: var(--nw-b); stroke: none; }
+#fig-view .nw-arrow.dim { stroke: var(--fig-dim); stroke-width: 1.4; } #fig-view .nw-arrow.dim.head { fill: var(--fig-dim); stroke: none; }
+#fig-view .nw-row { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .nw-row.on { stroke: var(--c-blue); stroke-width: 2; fill: color-mix(in srgb, var(--c-sky) 18%, var(--fig-card)); }
+#fig-view .nw-row.empty { fill: var(--fig-soft); stroke: var(--fig-line); stroke-dasharray: 3 3; }
+#fig-view .nw-reg { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .nw-reg.hot { stroke: var(--c-blue); stroke-width: 2.2; fill: color-mix(in srgb, var(--c-sky) 16%, var(--fig-card)); }
+#fig-view .nw-chip { fill: color-mix(in srgb, var(--fig-line) 55%, var(--fig-card)); stroke: var(--fig-dim); stroke-width: 1.2; }
+#fig-view .nw-pin { stroke: var(--fig-dim); stroke-width: 2; }
+#fig-view .nw-bit { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .nw-bit.on { fill: var(--c-teal); stroke: var(--c-teal); }
+#fig-view .nw-slot { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .nw-slot.full { fill: var(--nw-net); stroke: var(--nw-net); }
+#fig-view .nw-slot.kept { fill: color-mix(in srgb, var(--nw-net) 30%, var(--fig-card)); stroke: var(--nw-net); }
+#fig-view .nw-fifo { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .nw-fifo.full { fill: var(--nw-b); stroke: var(--nw-b); }
+#fig-view .nw-lane { fill: var(--fig-soft); } #fig-view .nw-band { stroke: none; } #fig-view .nw-band.fut { opacity: 0.25; }
+#fig-view .nw-mark { stroke: var(--fig-ink); stroke-width: 1.6; } #fig-view .nw-mark.blue { stroke: var(--c-blue); stroke-width: 2.4; } #fig-view .nw-mark.ind { stroke: var(--c-indigo); stroke-width: 2.2; }
+#fig-view .nw-tick { stroke: var(--c-indigo); stroke-width: 2.2; } #fig-view .nw-tick.dim { stroke: var(--fig-dim); stroke-width: 1.2; opacity: 0.7; }
+#fig-view .nw-grid { stroke: var(--fig-line); stroke-width: 1; }
+#fig-view .nw-line { fill: none; stroke-width: 2.6; stroke-linejoin: round; } #fig-view .nw-line.new { stroke: var(--c-teal); } #fig-view .nw-line.old { stroke: var(--c-coral); }
+#fig-view .nw-dot.new { fill: var(--c-teal); } #fig-view .nw-dot.old { fill: var(--c-coral); } #fig-view .nw-dot.read { fill: var(--c-blue); } #fig-view .nw-dot.ind { fill: var(--c-indigo); }
+#fig-view .nw-flood { fill: color-mix(in srgb, var(--c-sky) 16%, transparent); }
+#fig-view .nw-tagbg { fill: var(--fig-card); stroke: var(--fig-line); stroke-width: 0.8; }
+#fig-view .nw-bar { stroke: none; } #fig-view .nw-floor { stroke: var(--c-coral); stroke-width: 2; stroke-dasharray: 6 4; }
+#fig-view .nw-view { fill: none; stroke: var(--c-blue); stroke-width: 2.4; } #fig-view .nw-view.teal { stroke: var(--c-teal); }
+#fig-view .nw-onfill { fill: var(--nw-ink); font-weight: 650; }
+#fig-view .nw-code { font-weight: 600; fill: var(--fig-ink); } #fig-view .nw-code.dim { fill: var(--fig-dim); font-weight: 500; } #fig-view .nw-code.hot { fill: var(--c-blue); font-weight: 700; }
+#fig-view path.nw-mark, #fig-view path.nw-grid, #fig-view path.nw-tick { fill: none; }
+#fig-view .nw-layer { fill: var(--fig-card); stroke: var(--fig-line); } #fig-view .nw-layer.on { stroke: var(--c-blue); stroke-width: 2; }
+pre.out.nw-wide { white-space: pre; }
+</style>
+</head>
+<body data-ch="13">
+<!-- include: _course/bar.html -->
+
+<main class="chapter">
+<article class="text" id="text">
+  <p class="kicker">MyComputer で学ぶ コンピュータのしくみ　第 13 章</p>
+  <h1>ネットワーク：ping 1 回のあいだに</h1>
+  <p class="lead">ping を 1 回打つと、2 台の機械のあいだで何が起きるか。2 台の MyComputer、A（<span data-x="ipA"></span>）と B（<span data-x="ipB"></span>）を 1 本の線でつなぎ、起動したばかりの A で <code data-x="line"></code> を打った 1 回を追う。線を渡った <span data-n="frames"></span> つのフレームが、カードのレジスタ、カーネルのリング、OS のネットワークのスレッドを通って A の画面の 1 行になるまでを、本物のコードと記録で読む。</p>
+  <ol class="points" aria-label="この章でわかること">
+    <li><b>カードとリング</b>：カードは <span data-n="regs"></span> つのレジスタで動き、届いたフレームは割り込みの中でカーネルの <span data-n="slots"></span> 枠のリングに写されて、OS のネットワークのスレッドが順に処理する。</li>
+    <li><b>層</b>：フレームは Ethernet（線の上の宛先）・IPv4（ネットワークの中の番地）・ICMP（IP で送る知らせ。ping の echo もその 1 つ）の見出し（ヘッダ）を重ねたもので、受け手は外側から確かめてはがし、返事は同じ順に組み立てる。</li>
+    <li><b>刻み</b>：ping が出す time= はカーネルの時計の差で、CPU が忙しいあいだ時計の刻みは遅れるので、値は刻みの整数倍になりやすい。</li>
+  </ol>
+  <p class="prereq">前提：4・5 章（割り込み、スレッドの状態と切り替え）と 7 章（システムコール）。ネットワークのことは知らなくてよい。右の図は、いま読んでいる段落に合わせて動く。図の下の ▶ で次の段落へ進める。</p>
+
+  <section class="sec" data-fig="wire" data-title="2 台と 1 本の線" id="s1">
+    <h2><span class="no">1</span>2 台と 1 本の線</h2>
+    <div class="step" data-dur="2400" data-hl="run.machines::(&quot;A&quot;, &quot;02:00:00:00:00:01&quot;, 9001, 9002),||(&quot;B&quot;, &quot;02:00:00:00:00:02&quot;, 9002, 9001),;;os.boot::if (!net_device.link_up()) {||} else if (net.init()) {;;os.init::i32 host = (i32)g_mac.octets[5];||g_ip = ipv4.address(10, 0, 0, host);">
+      <p><code>make run-net</code> は、エミュレータを 2 つ起動する。A のネットワークカードの MAC アドレス（カードの名前、<span data-n="macLen"></span> バイト）は <span class="mono" data-x="macA"></span>、B は <span class="mono" data-x="macB"></span>。</p>
+      <p>起動の途中で、OS はカードに線がつながっているかを見て、つながっていれば <code>net.init</code> を呼ぶ。init はカードに MAC アドレスをたずね、その最後のバイトを IP アドレス（ネットワークの中の番地）の最後の数にする。<span class="mono" data-x="lastA"></span> なら <span data-x="ipA"></span>、<span class="mono" data-x="lastB"></span> なら <span data-x="ipB"></span>。続く /<span data-n="prefix"></span> は、頭の <span data-n="prefix"></span> ビット（<span data-x="net3"></span>）が同じ相手と直接やりとりする、という意味だ。A のログには「<span class="mono" data-x="bootA"></span>」の 1 行が出た。</p>
+      <figure class="code" data-code="run.machines"></figure>
+      <figure class="code" data-code="os.boot"></figure>
+      <figure class="code" data-code="os.init"></figure>
+    </div>
+    <div class="step" data-dur="2200" data-hl="run.cmd::&quot;--net-udp-bind&quot;, f&quot;127.0.0.1:{port}&quot;;;emu.transmit::match link.socket.send_to(frame, link.peer) {||capture(&amp;mut self.pcap, frame);;;emu.poll::for _ in 0..POLL_BUDGET {||if from != link.peer {||} else if self.rx.len() == NET_RX_FIFO_DEPTH {||self.rx.push_back(frame);">
+      <p>2 台をつなぐ「線」は、エミュレータを動かしているホスト（PC）の UDP のポート 2 つだ。UDP は、データを小包（データグラム）にして 1 つずつ相手へ送るだけの送り方で、ポートはホストの中の受け口の番号。A は <span data-x="host"></span>:<span data-n="runPortA" data-raw></span> で受けて <span data-n="runPortB" data-raw></span> へ送り、B はその逆（この章の記録では、空いていたポート <span data-n="portA" data-raw></span> と <span data-n="portB" data-raw></span> を使った）。</p>
+      <p>フレーム（線に流すデータの 1 まとまり）1 つが、データグラム 1 つになる。A のカードがフレームを送ると、エミュレータはそのバイト列をそのまま B のポートへ <code>send_to</code> する。B のエミュレータは決まった間合いでポートを見て、相手から来たデータグラムをカードの受信の列（FIFO、<span data-n="fifo"></span> 枚まで）に入れる。どちらのカードも、通ったフレームをキャプチャ（pcap 形式のファイル）に書く。</p>
+      <figure class="code" data-code="run.cmd"></figure>
+      <figure class="code" data-code="emu.transmit"></figure>
+      <figure class="code" data-code="emu.poll"></figure>
+    </div>
+    <div class="step" data-dur="2600">
+      <p>ping 1 回で線を渡ったフレームは <span data-n="frames"></span> つ。図の時刻は 2 つのキャプチャに残ったもので、最初のフレームが A を出た時を 0 とした。A が「<span data-x="ipB"></span> は誰か」という問い（ARP の要求）を全員へ出し、<span data-n="tArpReply"></span> ms に B の答え（ARP の返事）が出た。A は echo の要求（こだまを返してほしいという要求）を <span data-n="tEcho"></span> ms に送り、B の返事が <b data-n="tEchoReply"></b> ms に A に着いた。</p>
+      <p>記録のあいだ、エミュレータはすべての関数の呼び出しを書き留めながら走ったので、ふだんより遅い。忙しい時で 1 秒に約 <span data-n="speedRec"></span> 万命令だった（記録なしでは約 <span data-n="speedPlain"></span> 万命令）。命令の数は変わらない：記録なしでもう一度打った同じ ping で、<span data-n="frames"></span> つのフレームを処理した命令の数は 1 つずつ同じだった。<span data-x="plainTime"></span></p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="ask" data-title="ping が OS に頼む" id="s2">
+    <h2><span class="no">2</span>ping が OS に頼む</h2>
+    <div class="step" data-dur="1800" data-hl="app.ping::Result&lt;_, NetError&gt; sent = net.ping_send(ip, sequence);;;lib.ping::NetPingArgs args = NetPingArgs { destination: ip, sequence: sequence, result_out: &amp;result };||send&lt;NetPingArgs&gt;(&amp;args);;;c.ping::export struct NetPingArgs {||export impl OsCall for NetPingArgs = OsService::NET_PING;">
+      <p>ping は MyStdLib の <code>net.ping_send</code> を呼ぶ。中では記録 <code>NetPingArgs</code>（宛先 <span class="mono" data-x="dstHex"></span>、順番の番号 <span data-n="seq" data-raw></span>、答えを書く場所）を作り、OS_CALL（<span data-n="osCall" data-raw></span> 番のシステムコール、7 章）で NET_PING（<span data-n="svcPing" data-raw></span> 番のサービス）を頼むだけだ。宛先の <span data-x="ipB"></span> は、<span data-n="ipBytes"></span> つの数を 1 語に並べた <span class="mono" data-x="dstHex"></span> になる。ping が NET_PING を頼んだのは、最初のフレームが出る <b data-n="pingBefore"></b> ms 前。</p>
+      <figure class="code" data-code="app.ping"></figure>
+      <figure class="code" data-code="lib.ping"></figure>
+      <figure class="code" data-code="c.ping"></figure>
+    </div>
+    <div class="step" data-dur="2200" data-hl="os.ping::if (!routable(destination)) { return Err(NetError::Unreachable); }||if (!g_pings[i].used) { slot = i; }||n = n + ipv4.write_header(frame.from(n), g_ip, destination, ipv4.PROTOCOL_ICMP,||icmp.write_echo(frame.from(n), EchoType::Request, (i32)owner &amp; 0xFFFF, sequence, data);||sent_clock: clock_now(),||deadline: scheduler.ticks() + PING_TIMEOUT_TICKS,">
+      <p>カーネルの中では、<code>net_syscall.handle</code> が記録を写して（7 章）<code>net.ping</code> を呼ぶ。ping は、相手が同じネットワークにいるか（<code>routable</code>）、ping の表 <code>g_pings</code>（<span data-n="pings"></span> 行）に空きがあるかを確かめてから、送る echo を組み立てる。送り用のバッファ <code>g_tx</code> の <span data-n="ethHeader"></span> バイト目から、IPv4 の見出し <span data-n="ipHeader"></span> バイト、ICMP の見出し <span data-n="icmpHeader"></span> バイト、データ <span data-n="pingData"></span> バイト（<span data-n="dataFirst" data-raw></span>, <span data-n="dataSecond" data-raw></span> … <span data-n="dataLast" data-raw></span>）。組み立てに <span data-n="buildN"></span> 命令。表の空き行には、誰の何番の ping か、いつ頼まれたか（<code>sent_clock</code>）を書く。「いつ」は <code>clock_now</code> が返すカーネルの時計で、スケジューラが動き始めてからの目盛り <span class="mono" data-x="kSent"></span>（8 節）。</p>
+      <figure class="code" data-code="os.ping"></figure>
+    </div>
+    <div class="step" data-dur="2200" data-hl="os.send_ip::Option&lt;MacAddr&gt; cached = g_arp.lookup(destination, scheduler.ticks());||wait_frame(slot).put_bytes(0, tx_frame().slice(0, length));||used: true, ip: destination, tries: 1, next_tick: scheduler.ticks() + ARP_RETRY_TICKS,||send_arp_request(destination);">
+      <p>送るには、宛先のカードの MAC アドレスが要る。<code>send_ip</code> は ARP キャッシュ（IP アドレスから MAC アドレスを引く表、<span data-n="arpEntries"></span> 行）を引くが、起動したばかりの A では空で、見つからない。そこで echo を「ARP 待ち」の枠（<span data-n="waits"></span> 枠）へ写し、問いを出したことと、問い直す時（<span data-n="arpRetry"></span> 刻み後）を書いて、ARP の要求を送る。<code>net.ping</code> 全体で <b data-n="pingN"></b> 命令。</p>
+      <figure class="code" data-code="os.send_ip"></figure>
+    </div>
+    <div class="step" data-dur="2000" data-hl="os.ping_result::if (scheduler.ticks() - found.deadline &lt; 0) { return Err(NetError::Pending); };;os.arm_for::if (pending) { scheduler.arm_notification(ProcessSignal::NET); };;lib.ping::if (!pending) { return result; }||wait_for_news();||sys_wait_notification(ProcessSignal::NET, &amp;woken);">
+      <p>NET_PING はそこで Ok を返す。ping はすぐ NET_PING_RESULT（<span data-n="svcResult" data-raw></span> 番）で答えをたずねるが、まだ無い。答えは Err(Pending)（まだ）で、OS はこの時、ping のスレッドに印 ProcessSignal::NET（<span data-n="procNet" data-raw></span>）を付けておく（arm）。ライブラリは <code>sys_wait_notification</code> で、その印が来るまで眠る（4・5 章）。答えが Pending の時に印を付けておくので、そのあとすぐ答えが出ても知らせを取りこぼさない。8 章で Editor が返事を待つのと同じ形だ。図の帯は ping のスレッドの状態で、眠って CPU を手放したのは、最初のフレームが出てから <span data-n="sleepMs"></span> ms 後だった。<span data-x="preemptNote"></span></p>
+      <figure class="code" data-code="os.ping_result"></figure>
+      <figure class="code" data-code="os.arm_for"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="arp" data-title="ARP：{ipB} は誰か" id="s3">
+    <h2><span class="no">3</span>ARP：<span data-x="ipB"></span> は誰か</h2>
+    <div class="step" data-dur="2800" data-hl="eth.pad::frame.fill(length, MIN_FRAME_LEN - length, 0);;;arp.write::packet.put_be16(0, HRD_ETHERNET);||packet.put_be16(6, (i32)op);||ethernet.write_mac(packet, 8, sha);||packet.put_be32(14, spa);||ethernet.write_mac(packet, 18, tha);||packet.put_be32(24, tpa);||MacAddr unknown = MacAddr {};;;os.send_arp::i32 n = ethernet.write_header(frame, ethernet.broadcast(), g_mac, ethernet.TYPE_ARP);">
+      <p>ARP（アドレス解決プロトコル、RFC 826。RFC はインターネットの決まりを書いた文書）の要求は、宛先が <span class="mono" data-x="bcast"></span>（同じ線の全員）のフレームで、種類（EtherType）は <span class="mono" data-x="typeArp"></span>。中身の <span data-n="arpPacket"></span> バイトは、ハードウェアが Ethernet（<span data-n="hrd" data-raw></span>）、プロトコルが IPv4（<span class="mono" data-x="typeIp"></span>）、アドレスの長さ <span data-n="hln" data-raw></span> と <span data-n="pln" data-raw></span>、操作 <span data-n="opReq" data-raw></span>（要求）、送り手の MAC と IP、知りたい相手の MAC（0 で空けておく）と IP。図は A のキャプチャに残ったバイトそのもの。</p>
+      <p>見出し <span data-n="ethHeader"></span> バイトと ARP の <span data-n="arpPacket"></span> バイトで <span data-n="arpLen"></span> バイト。Ethernet のフレームは、線の上で末尾に付く検査の <span data-n="fcsLen"></span> バイト（FCS。MyNet のフレームには無い）を除いて最短 <span data-n="minFrameLen"></span> バイトと決まっているので、<code>ethernet.pad</code> が残りの <span data-n="padLen"></span> バイトを 0 で埋める。受け手は ARP の <span data-n="arpPacket"></span> バイトだけを読み、埋めたところは見ない。</p>
+      <figure class="code" data-code="arp.write"></figure>
+      <figure class="code" data-code="os.send_arp"></figure>
+      <figure class="code" data-code="eth.pad"></figure>
+    </div>
+    <div class="step" data-dur="2600" data-hl="os.receive_arp::if (packet.tpa != g_ip) {||if (routable(packet.spa)) { learn(packet.spa, sender); }||i32 n = ethernet.write_header(frame, sender, g_mac, ethernet.TYPE_ARP);||n = n + arp.write_reply(frame.from(n), g_mac, g_ip, packet);;;arp.write::return write(packet, ArpOp::Reply, sha, spa, request.sha, request.spa);">
+      <p>フレームがカードからどう出て、相手のスレッドへどう届くかは 4・5 節で見る。ここでは、届いた ARP を 2 台がどう読むかを追う。B のネットワークのスレッドは、届いたフレームを <code>receive_arp</code> で読む。知りたい IP（tpa）が自分の <span data-x="ipB"></span> なので、送り手の <span data-x="ipA"></span> と MAC を自分の ARP キャッシュに入れ（<code>learn</code>）、返事を書く。返事は送り手と相手を入れ替えたもの：操作 <span data-n="opRep" data-raw></span>、送り手が B、相手が A。宛先は全員ではなく A のカードだけ。B がこの ARP に使ったのは <b data-n="arpN"></b> 命令。</p>
+      <figure class="code" data-code="os.receive_arp"></figure>
+    </div>
+    <div class="step" data-dur="2600" data-hl="os.learn::g_arp.insert(ip, mac, scheduler.ticks());||ethernet.write_header(frame, mac, g_mac, ethernet.TYPE_IPV4);||transmit_ip(frame, g_waits[i].length, g_waits[i].protocol);;;arp.cache::export const i32 LIFETIME_TICKS = 60000;">
+      <p>A でも <code>receive_arp</code> が返事を読み、<code>learn</code> が <span data-x="ipB"></span> と <span class="mono" data-x="macB"></span> をキャッシュに入れる。この組は <span data-n="lifetimeS"></span> 秒（<span data-n="lifetime"></span> 刻み）のあいだ信じ、それより古いものは引いた時に捨てて、もう一度たずねる。続く <code>release_waiting</code> が ARP 待ちの枠を見ると、<span data-x="ipB"></span> 宛ての echo が待っている。その頭の <span data-n="ethHeader"></span> バイトに Ethernet の見出し（宛先は今知った B の MAC）を書いて送り、枠を空ける。A が返事を読み始めてから echo を送るまで <span data-n="relN"></span> 命令。</p>
+      <figure class="code" data-code="os.learn"></figure>
+      <figure class="code" data-code="arp.cache"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="card" data-title="カードに渡す" id="s4">
+    <h2><span class="no">4</span>カードに渡す</h2>
+    <div class="step" data-dur="2400" data-hl="k.send::bool was_enabled = irq.save_disable();||if (!command(CMD_TX, addr, len)) { return false; }||mem.write_word(NET_ADDR_ADDR, address);||mem.write_word(NET_LEN_ADDR, length);||mem.write_word(NET_CMD_ADDR, command);;;k.regs::i32 NET_CMD_ADDR = 0x24000130;||i32 NET_ADDR_ADDR = 0x24000138;||i32 NET_LEN_ADDR = 0x2400013C;||i32 CMD_TX = 1;">
+      <p>フレームをカードに渡すのは、カーネルのドライバ <code>net_device.send</code>。まず割り込みを止め（<code>irq.save_disable</code>）、カードのレジスタに書く。レジスタはメモリの番地にある（メモリマップド I/O）。NET_ADDR（<span class="mono" data-x="regAddr"></span>）に送るバイトの番地、NET_LEN（<span class="mono" data-x="regLen"></span>）に長さ、最後に NET_CMD（<span class="mono" data-x="regCmd"></span>）に <span data-n="cmdTx" data-raw></span>（送れ）。ARP の要求なら、番地は送り用の <code>g_arp_tx</code> の <span class="mono" data-x="arpTx"></span>、長さは <span data-n="f0len"></span>。カーネルのメモリは番地がそのまま物理番地なので（6 章）、カードに渡せる。</p>
+      <figure class="code" data-code="k.regs"></figure>
+      <figure class="code" data-code="k.send"></figure>
+    </div>
+    <div class="step" data-dur="2800" data-hl="k.send::mem.write_word(NET_STATUS_ADDR, STATUS_ERROR);||return !take_error();;;emu.command::NET_CMD_TX =&gt; self.transmit(ram),||self.sticky |= NET_STATUS_ERROR;;;emu.transmit::if !(NET_MIN_FRAME..=NET_MAX_FRAME).contains(&amp;len) {||let frame = ram.read(self.addr, len).ok_or(Refused::Command)?;||match link.socket.send_to(frame, link.peer) {||capture(&amp;mut self.pcap, frame);">
+      <p>NET_CMD への書き込みが終わった時には、カードはもう送り終えている。エミュレータの <code>transmit</code> が、長さが <span data-n="minFrame"></span>〜<span data-n="maxFrame"></span> バイトかと番地を確かめ、RAM から <span data-n="f0len"></span> バイトを読み、UDP で相手のポートへ送り、キャプチャに 1 件書く。命令はどれも書いたその場で終わるので、カードには「処理中」の状態が無い。</p>
+      <p>しくじったかどうかは、NET_STATUS の ERROR ビット（ビット <span data-n="bitErrorNo" data-raw></span>、値 <span data-n="bitError" data-raw></span>）で分かる。線が無い、長さや番地がおかしい、ホストが送れなかった、のどれでも立ち、1 を書き戻すまで残る。だからドライバは、命令の前に古い ERROR を消し、命令の後にもう一度見る（<code>take_error</code>）。そのあいだ割り込みを止めておくのは、割り込みの処理が受信の命令を出して、ERROR を横取りしないようにするためだ。この記録では、しくじった命令は 2 台とも <span data-n="cardErrors"></span>（終わった時のカードの報告）で、ERROR は一度も立たなかった。</p>
+      <figure class="code" data-code="emu.command"></figure>
+      <figure class="code" data-code="emu.transmit"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="arrive" data-title="届く：割り込みからスレッドまで" id="s5">
+    <h2><span class="no">5</span>届く：割り込みからスレッドまで</h2>
+    <div class="step" data-dur="2200" data-hl="emu.service::if self.execution.service_ticks == 0 || self.cpu.waiting_for_interrupt {||self.poll_devices();||self.execution.service_ticks = (self.execution.service_ticks + 1) % 1000;;;emu.service_net::if self.devices.net.poll() {||self.interrupts.raise_irq(IRQ_CAUSE_NET);">
+      <p>B では何も動いていなかった。CPU は WFI（割り込みが来るまで止まる命令）で眠り、エミュレータはその間、B のポートを見張っている。データグラムが届くとすぐ目を覚まし、<code>poll</code> がフレームをカードの FIFO に入れて、割り込みの理由のビット <span data-n="irqBit" data-raw></span>（値 <span data-n="irqMask" data-raw></span>）を立てる。CPU が働いている時は、<span data-n="serviceEvery"></span> 命令ごとの見回りで同じことが起きる。</p>
+      <figure class="code" data-code="emu.service"></figure>
+      <figure class="code" data-code="emu.service_net"></figure>
+    </div>
+    <div class="step" data-dur="2600" data-hl="k.dispatch::i32 cause = mem.read_word(IRQ_CAUSE_ADDR);||if (cause &amp; IRQ_CAUSE_NET) {||net_device.drain_hw();;;k.drain::if ((status &amp; STATUS_RX_READY) == 0) { return; }||i32 length = mem.read_word(NET_LEN_ADDR);||i32 slot = (g_head + g_count) % SLOTS;||if (!command(CMD_RX, slot_address(slot), MAX_FRAME)) { return; };;k.ring::const i32 SLOTS = 16;||u8 g_slots[24288];">
+      <p>CPU は割り込みに入る（4・5 章）。<code>irq_dispatch.dispatch</code> は理由の語を読み、IRQ_CAUSE_NET（<span data-n="irqMask" data-raw></span>）の印を見て <code>net_device.drain_hw</code> を呼ぶ。drain_hw は NET_STATUS で FIFO が空でないこと（RX_READY）を見て、先頭のフレームの長さを NET_LEN から読み、NET_CMD に <span data-n="cmdRx" data-raw></span>（受けろ）を書いて、リングの枠へカードに写させる。リングは <span data-n="slots"></span> 枠で、入るのは (head + count) % <span data-n="slots"></span> 番の枠。B の最初のフレーム（ARP の要求）は枠 <span data-n="slotArp" data-raw></span>、次の echo は枠 <span data-n="slotEcho" data-raw></span> に入った。echo の drain_hw は <span data-n="drainN"></span> 命令。</p>
+      <figure class="code" data-code="k.dispatch"></figure>
+      <figure class="code" data-code="k.ring"></figure>
+      <figure class="code" data-code="k.drain"></figure>
+    </div>
+    <div class="step" data-dur="2600" data-hl="k.dispatch::thread.notify_all(KernelSignal::NET);;;k.resume::if (!g_held) { return sp; }||return reschedule(sp);">
+      <p>dispatch は続けて <code>thread.notify_all(KernelSignal::NET)</code> で、ネットワークのスレッドを Runnable にする。B は空きで、タイマーも止めて眠っていたので、<code>resume_after_interrupt</code> がそのまま、このスレッドへ切り替えた。割り込みから <span data-n="bSwitch"></span> 命令。A は違った。ARP の返事が届いた時も echo の返事が届いた時も、A ではコンポジタ（画面を描く OS のスレッド）が動いていた。知らせは CPU を渡さないので、スレッドは次のタイマーの刻みまで待った（<span data-n="aWait1"></span> 命令と <b data-n="aWait2"></b> 命令、くわしくは 4・5 章）。</p>
+      <figure class="code" data-code="k.resume"></figure>
+    </div>
+    <div class="step" data-dur="2400" data-hl="os.run::scheduler.arm_notification(KernelSignal::NET);||receive_some();||i32 due = run_timers();||scheduler.await_notification(KernelSignal::NET, wake_tick(due));;;os.receive_some::while (net_device.pending() &gt; 0 &amp;&amp; handled &lt; FRAMES_PER_PASS) {||bool was_enabled = irq.save_disable();||net_device.pop();;;k.pop::g_head = (g_head + 1) % SLOTS;||drain_hw();">
+      <p>ネットワークのスレッド <code>net.run</code> は、印 NET を付けてから、リングのフレームを最大 <span data-n="framesPerPass"></span> つ処理し（<code>receive_some</code>）、タイマー（ARP の問い直し、ping の締め切り）を見て、リングが空なら眠る。1 フレームを処理するあいだは割り込みを止める。処理が終わると <code>pop</code> が枠を空け、カードにフレームが待っていれば、空いた枠へすぐ写す。</p>
+      <figure class="code" data-code="os.run"></figure>
+      <figure class="code" data-code="os.receive_some"></figure>
+      <figure class="code" data-code="k.pop"></figure>
+    </div>
+    <div class="step" data-dur="4400" data-hl="k.drain::if (g_count == SLOTS) { return; };;os.receive_some::const i32 FRAMES_PER_PASS = 4;">
+      <p>もし相手が、スレッドが処理するより速く送り続けたら？ この章の <code>flood.py</code> で、1 台の A に 1 秒に約 <span data-n="floodRateMan"></span> 万フレームを <span data-n="floodS"></span> 秒（合わせて <span data-n="floodSent"></span>）送り、カーネルの刻みの数を読んだ。今の作りでは、リングが満杯のあいだドライバはカードからフレームを取らず、フレームはカードの FIFO で待つ。FIFO も満杯なら、カードは新しいフレームを自分で捨て、割り込みも出さない。刻みは、ふだんの 1 秒に約 <span data-n="tickRate"></span>（<span data-n="msPerTick"></span> ms ごと）から <b data-n="ticksFlood"></b> に減ったが、止まらなかった。働いている CPU には、刻みは前の刻みから <span data-n="minInstrs"></span> 命令たつまで来ない（4・5 章）。洪水のあいだ CPU はほとんど休まず（カーネルの時計が進んだうち、空きだったのは <span data-x="floodIdle"></span>。その時計が遅れているので、実際の時間ではもっと少ない）、1 秒に約 <span data-n="floodSpeed"></span> 万命令を進めていた。洪水の最中に打った <code>ip</code> も <span data-n="ipDuring"></span> 秒で終わり、カードが手放した <span data-n="stackRx"></span> フレームは、すべてスタックが読んだ（宛先が A ではない MAC アドレスなので、Ethernet の見出しを見て捨てる）。</p>
+      <p>修正前の drain_hw は違った。リングが満杯なら、フレームを捨てるための枠へ写し、カードが空になるまで回り続けた。同じ洪水で、刻みは <b data-n="oldStuckS"></b> 秒のあいだ 1 つも進まなかった。割り込みの処理が終わらないので、タイマーの割り込みが入れない。<span data-x="oldNote"></span>洪水が止むと、カーネルは刻みの数をタイマーの時計に合わせ（<code>catch_up_ticks</code>）、数は一度に <span data-n="oldJump"></span> 増えた（時計そのものも、働き続ける CPU には <span data-n="minInstrs"></span> 命令に 1 刻みしか進まない）。カードから取り出した <span data-n="oldCardRx"></span> フレームのうち、スタックに届いたのは <span data-n="oldStackRx"></span> フレームだけ。止まってはいないのに何も進まないこの状態を、受信のライブロック（livelock）という。</p>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="peel" data-title="層をはがす" id="s6">
+    <h2><span class="no">6</span>層をはがす</h2>
+    <div class="step" data-dur="2400" data-hl="os.receive_some::receive(endian.view(net_device.frame_addr(), net_device.frame_len()));;;os.receive::EthernetFrame link = case ethernet.parse(frame) of {||if (to != g_mac &amp;&amp; !to.is_broadcast()) {||if (link.source == g_mac) {||receive_ipv4(link);;;eth.parse::if (frame.len() &lt; HEADER_LEN) { return Err(EthernetError::TooShort); }||i32 ethertype = frame.be16(12);||payload: frame.from(HEADER_LEN);;endian.view::export struct Bytes {||return Bytes { address: b.address + start, length: end - start };">
+      <p>B のスレッドは、リングの枠をそのまま読む。写さずに、番地と長さの組（ビュー、<code>Bytes</code>）を渡していくだけだ。echo の要求は枠 <span data-n="slotEcho" data-raw></span>、番地 <span class="mono" data-x="slotAddr"></span> から <span data-n="f2len"></span> バイト。<code>ethernet.parse</code> が長さと種類（<span class="mono" data-x="typeIp"></span>、IPv4）を確かめ、<code>receive</code> が宛先の MAC が自分か全員宛てか、送り手が自分でないかを見る。中身は <span data-n="ethHeader"></span> バイト目からのビュー（<code>frame.from(HEADER_LEN)</code>）。この段で <span data-n="ethN"></span> 命令。</p>
+      <figure class="code" data-code="os.receive"></figure>
+      <figure class="code" data-code="eth.parse"></figure>
+      <figure class="code" data-code="endian.view"></figure>
+    </div>
+    <div class="step" data-dur="2400" data-hl="ip.parse::if ((version_ihl &gt;&gt; 4) != VERSION) { return Err(Ipv4Error::BadVersion); }||if ((version_ihl &amp; 0xF) != IHL) { return Err(Ipv4Error::BadHeaderLength); }||if (checksum.compute(packet.slice(0, HEADER_LEN)) != 0) { return Err(Ipv4Error::BadChecksum); }||if (total_length &lt; HEADER_LEN || total_length &gt; packet.len()) {||if ((packet.be16(6) &amp; FRAGMENT_BITS) != 0) { return Err(Ipv4Error::Fragmented); }||payload: packet.slice(HEADER_LEN, total_length);;os.receive_ipv4::if (packet.destination != g_ip) {||if (!host_address(packet.source)) {||receive_icmp(link, packet);">
+      <p><code>ipv4.parse</code> は順に確かめる：<span data-n="ipHeader"></span> バイト以上あるか、版（Version）が <span data-n="version" data-raw></span> か、見出しの長さ（IHL）が <span data-n="ihl" data-raw></span> か（32 ビットを 1 と数えるので <span data-n="ipHeader"></span> バイト）、見出しの検査和（チェックサム、壊れていないかの確かめ）、全体の長さ <span data-n="ipLen"></span> が受け取ったバイトに収まるか、断片（fragment）でないか。<code>receive_ipv4</code> は、宛先が自分の <span data-x="ipB"></span> であること、送り手が 1 台の機械の番地としてありうるもの（全員宛ての番地などでない）であることを見る。この段で <span data-n="ipN"></span> 命令。</p>
+      <figure class="code" data-code="ip.parse"></figure>
+      <figure class="code" data-code="os.receive_ipv4"></figure>
+    </div>
+    <div class="step" data-dur="2400" data-hl="icmp.parse::if (checksum.compute(message) != 0) { return Err(IcmpError::BadChecksum); }||i32 type_number = message.byte(0);||identifier: message.be16(4),||sequence_number: message.be16(6),||data: message.from(HEADER_LEN)">
+      <p><code>icmp.parse_echo</code> は、ICMP の <span data-n="icmpLen"></span> バイト全体の検査和を確かめ、種類（Type）<span data-n="typeReq" data-raw></span> と Code <span data-n="code0" data-raw></span> から echo の要求だと知る。識別子（Identifier、どの ping のものかの印）<span data-n="ident" data-raw></span>、順番（Sequence Number）<span data-n="seq" data-raw></span>、データ <span data-n="pingData"></span> バイトのビューができる。この段で <b data-n="icmpN"></b> 命令。ここまで、フレームを別の場所へまとめて写してはいない。見出しの欄（MAC アドレスや番号）を、値として読み出すだけだ。</p>
+      <figure class="code" data-code="icmp.parse"></figure>
+    </div>
+    <div class="step" data-dur="3200" data-hl="cs.sum::total = add_word(total, data.be16(i));||if (total &gt; 0xFFFF) { total = total - 0xFFFF; }||return ~fold(sum) &amp; 0xFFFF;">
+      <p>検査和（インターネット・チェックサム、RFC 1071）は、バイトを 2 つずつ組にした 16 ビットの数（語）として足していく。16 ビットからあふれた 1 は、下の桁へ戻して足す。送り手は欄を 0 にして足した結果の全ビットを反転して欄に入れるので、壊れていない見出しは、欄も含めて足すと <span class="mono" data-x="allOnes"></span> になり、反転すると 0 になる。図は、B が受け取った IPv4 の見出しの <span data-n="ipWords"></span> 語（検査和の欄は <span class="mono" data-x="ipSum"></span>）と、ICMP の <span data-n="icmpWords"></span> 語を、<code>checksum.add</code> の順に足したところ。見出しの <span data-n="ipWords"></span> 語では一度もあふれなかったが、ICMP では <b data-n="icmpCarries"></b> 回あふれ、そのたびに 1 を下の桁へ戻した。</p>
+      <figure class="code" data-code="cs.sum"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="reply" data-title="返事を作る" id="s7">
+    <h2><span class="no">7</span>返事を作る</h2>
+    <div class="step" data-dur="2400" data-hl="os.answer::MacAddr to = link.source;||i32 n = ethernet.write_header(frame, to, g_mac, ethernet.TYPE_IPV4);||i32 header = ipv4.write_header(frame.from(n), g_ip, packet.source, ipv4.PROTOCOL_ICMP,||n = n + icmp.write_echo(frame.from(n), EchoType::Reply, echo.identifier, echo.sequence_number, echo.data);||transmit_ip(frame, n, ipv4.PROTOCOL_ICMP);;;icmp.write::message.put_bytes(HEADER_LEN, data);||message.put_be16(2, checksum.compute(message.slice(0, length)));">
+      <p>答えるのは <code>answer_echo</code>。宛先の MAC は、届いたフレームの送り手（A のカード）。<code>g_tx</code> に、Ethernet の見出し、IPv4 の見出し（送り手と宛先を入れ替え、TTL <span data-n="ttl"></span>。TTL はルータ（別のネットワークへ中継する機械）を 1 つ越えるたびに 1 減り、0 になったら捨てられる数）、ICMP（Type <span data-n="typeRep" data-raw></span>、識別子・順番・データはそのまま）を書く。データ <span data-n="pingData"></span> バイトは、リングの枠から <code>g_tx</code> へ写す（<code>bytes.copy</code>、<span data-n="copyN"></span> 命令）。B が答える中で、バイトの並びをまとめて写すのはここだけだ（MAC アドレスなどの欄は、値として読んで書く）。</p>
+      <figure class="code" data-code="os.answer"></figure>
+      <figure class="code" data-code="icmp.write"></figure>
+    </div>
+    <div class="step" data-dur="2400" data-hl="ip.write::packet.put_be16(4, identification);||packet.put_byte(8, DEFAULT_TTL);||packet.put_be32(12, source);||packet.put_be32(16, destination);||packet.put_be16(10, checksum.compute(packet.slice(0, HEADER_LEN)));">
+      <p>図は、要求と返事の <span data-n="f2len"></span> バイトを並べたもの。違うのは <b data-n="changed"></b> バイトだけだ。宛先と送り手の MAC と IP は入れ替えたが、A と B は最後のバイトしか違わないので、変わるのはそのバイト。あとは ICMP の Type（<span data-n="typeReq" data-raw></span> → <span data-n="typeRep" data-raw></span>）と、その分だけ動いた ICMP の検査和。IPv4 の検査和は変わらない：語を入れ替えても、足す語が同じなら和は同じだからだ（Identification（送り手がパケットに 1 つずつ振る番号。分けて送った断片を組み立て直す目印）はどちらも最初の 1 つで <span data-n="idRep" data-raw></span>、TTL もどちらも <span data-n="ttl"></span>）。データ <span data-n="pingData"></span> バイトは 1 バイトも変えない（RFC 792）。</p>
+      <figure class="code" data-code="ip.write"></figure>
+    </div>
+    <div class="step" data-dur="2600">
+      <p>B がこの echo に使ったのは <b data-n="echoN"></b> 命令（<code>receive</code> の始めから終わりまで）。図は段ごとの内訳。ICMP を確かめる段（<span data-n="icmpN"></span>）と返事を書く段（<span data-n="replyN"></span>）が大きい。検査和を <span data-n="sums"></span> 回、受けた IPv4 と ICMP、返す IPv4 と ICMP で計算し、合わせて <span data-n="words"></span> 語を足したからだ。</p>
+    </div>
+    <div class="step" data-dur="2600" data-hl="endian.be16::return offset &gt;= 0 &amp;&amp; count &gt;= 0 &amp;&amp; offset &lt;= b.length - count;||if (!b.holds(offset, 2)) { return 0; }||return ((i32)p[0] &lt;&lt; 8) | (i32)p[1];;;emu.shl::let value = self.get_register(inst.reg1)? &lt;&lt; 1;">
+      <p>1 語を足すのに約 <b data-n="perWord"></b> 命令かかる。2 バイトを読む <code>Bytes.be16</code> は、1 回呼ぶと <span data-n="be16Incl"></span> 命令。まず範囲を確かめる <code>holds</code> を呼び、上のバイトを <code>&lt;&lt; 8</code> でずらす。この CPU の SHL は 1 回に 1 ビットしかずらさない（<code>cpu_exec.rs</code>、2 章）ので、コンパイラは <span data-n="shiftBy"></span> 周のループにする（図の下の命令の列。1 回 <span data-n="be16Loop"></span> 命令）。残りは関数の入口と出口、引数の出し入れ、2 バイトの読み出しだ。echo 全体では、1 ビットずつずらすループが <span data-n="loopN"></span> 命令（<span data-n="loopPct"></span>）、範囲の確かめが <span data-n="holdsN"></span> 命令（<span data-n="holdsPct"></span>）だった。図の棒の青いところが、各関数の中のこのループだ。</p>
+      <figure class="code" data-code="endian.be16"></figure>
+      <figure class="code" data-code="emu.shl"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="rtt" data-title="戻ってきて 1 行になる" id="s8">
+    <h2><span class="no">8</span>戻ってきて 1 行になる</h2>
+    <div class="step" data-dur="2800">
+      <p>図の 2 本の帯は、この間 2 台の CPU を誰が持っていたか。B の返事は <span data-n="tEchoReply"></span> ms に A に着いた。A ではコンポジタが動いていたので、ネットワークのスレッドが CPU を得たのは、次の刻みが来た <span data-n="aSwitch2Ms"></span> ms だった。B は空きのまま待っていたので、届くたびにすぐ処理した。</p>
+    </div>
+    <div class="step" data-dur="2400" data-hl="os.echo_reply::((i32)g_pings[i].owner &amp; 0xFFFF) == echo.identifier||g_pings[i].sequence == echo.sequence_number||rtt: clock_now() - g_pings[i].sent_clock,||settle_ping(i, PingState::Replied);">
+      <p><code>receive_echo_reply</code> は、ping の表から、識別子（ping のプロセス番号 <span data-n="pid" data-raw></span> の下 <span data-n="idBits"></span> ビット）、順番 <span data-n="seq" data-raw></span>、送り手 <span data-x="ipB"></span> が合う行を探す。見つけると、往復時間（rtt）= 今の時計 − 頼まれた時の時計（<code>sent_clock</code>）を書き、行を Replied にして、ping のプロセスに ProcessSignal::NET を送る（<code>tell</code>）。頼まれた時から数えるので、rtt には ARP で待ったぶんも入る。</p>
+      <figure class="code" data-code="os.echo_reply"></figure>
+    </div>
+    <div class="step" data-dur="4200" data-hl="os.clock::scheduler.charge_elapsed();||return scheduler.cpu_total();;;k.clock::i32 now = mem.read_word(TIMER_ADDR);||export i32 cpu_total() { return g_clock_charged - g_clock_base; }||g_clock_base = clock;;;emu.timer::const MIN_INSTRS_PER_TICK: u64 = 200_000;||&amp;&amp; instrs_retired.saturating_sub(self.instrs_at_last_fire) &lt; MIN_INSTRS_PER_TICK||units.min(u128::from(CLOCK_UNITS_PER_TICK - 1)) as u32||(self.count &lt;&lt; CLOCK_SHIFT) | within">
+      <p>時計のもとはタイマーで、1 刻み <span data-n="clockUnits"></span> 目盛り（上 <span data-n="tickBits"></span> ビットが刻みの数、下 <span data-n="clockShift"></span> ビットが刻みの中のどこか）。<code>clock_now</code> はタイマーを読み、スケジューラが動き始めた時の読み（<code>g_clock_base</code>、<span class="mono" data-x="clockBase"></span>）を引く。頼まれた時のタイマーは <span class="mono" data-x="clockSent"></span>、返事を読んだ時は <span class="mono" data-x="clockReply"></span>。差は <span data-n="rttUnits"></span> 目盛り、ちょうど <b data-n="rttTicks"></b> 刻みで、ping は 1 刻みを <span data-n="msPerTick"></span> ms として「time=<span data-x="timeText"></span> ms」と出した。</p>
+      <p>なぜ刻みの整数倍なのか。2 回とも、タイマーの下 <span data-n="clockShift"></span> ビットは <span data-n="unitMax"></span> だった。働いている CPU には、タイマーは前の刻みから <span data-n="minInstrs"></span> 命令たつまで次の刻みを出さない（4・5 章）。その前に <span data-n="msPerTick"></span> ms を過ぎると、時計は刻みの最後の目盛り <span data-n="unitMax"></span> で止まって見える。A は ping の起動や画面の描画で忙しく、2 回とも時計は止まっていた。その間に来た刻みは <span data-n="ticksBetween"></span> つで、ホストの時計では <b data-n="wallBetween"></b> ms たっていた。<span data-x="idleTick"></span></p>
+      <figure class="code" data-code="os.clock"></figure>
+      <figure class="code" data-code="k.clock"></figure>
+      <figure class="code" data-code="emu.timer"></figure>
+    </div>
+    <div class="step" data-dur="2400" data-hl="lib.ping::if (!pending) { return result; };;app.print_ms::i32 hundredths = (rtt * 100 + CLOCK_PER_TICK / 2) / CLOCK_PER_TICK;;;app.ping::ulib.print(&quot; time=&quot;);||print_ms(reply.rtt);">
+      <p>知らせを受けた ping のスレッドは、<span data-x="wakeHow"></span>、もう一度 NET_PING_RESULT をたずねる。今度は Ok で、rtt・TTL・バイト数が返る。<code>print_ms</code> が rtt を <span data-n="clockUnits"></span> で割って小数 2 桁にし、1 行を出す。続けて統計の 2 行を出して終わる。終わってから 2 台で <code>ip -s</code> を打つと、2 台とも同じで、受けたフレーム <span data-n="ipRx"></span>・送ったフレーム <span data-n="ipTx"></span>、そのうち ARP が <span data-n="arpIn"></span> と <span data-n="arpOut"></span>、ICMP が <span data-n="icmpIn"></span> と <span data-n="icmpOut"></span> だった。</p>
+      <figure class="code" data-code="app.print_ms"></figure>
+    </div>
+  </section>
+
+  <section class="sec" data-fig="why" data-title="なぜこう作ったか" id="s9">
+    <h2><span class="no">9</span>なぜこう作ったか</h2>
+    <div class="step">
+      <p><b>カードは単純に、手間は CPU に。</b>MyNet のカードはレジスタ <span data-n="regs"></span> つで、命令は書いたその場で終わる。カードが RAM を読み書きするのは、ドライバが NET_CMD を書いたその時だけで、1 回に 1 枚。本物のカードも DMA（CPU が 1 語ずつ写さずに、装置が自分で RAM を読み書きすること）を使うが、記述子リング（カードが次に使う枠の番地を並べた一覧）を自分で進み、CPU に頼まれなくても、届いたフレームを次々に RAM へ書く。MyNet には記述子リングが無く、どちらが枠を持つかを示すビットも無い。その代わり、フレームのたびに CPU がレジスタを書く。</p>
+      <p><b>割り込みは短く、仕事はスレッドで。</b>割り込みの中ではリングへ写して知らせるだけで、ARP も IPv4 も ICMP も、ネットワークのスレッドで処理する。リングが満杯ならフレームはカードに残り、あふれた分はカードが捨てる。CPU が手を付ける前に捨てるので、洪水でも刻みは止まらない（5 節）。Mogul と Ramakrishnan が受信のライブロックの解として示した考え方で、Linux の NAPI（割り込みを止めて、届いた分をまとめて取りに行くしくみ）もこの論文に由来する。スレッドが 1 回に処理するのは <span data-n="framesPerPass"></span> 枚までで、その合間にタイマーを見る。</p>
+      <p><b>弱いところ。</b>図は、スレッドが割り込みを止めたまま 1 フレームを処理した命令の数（タイムラインの net rx）。<span data-n="hold98" data-raw></span> バイトの echo で <span data-n="holdN98"></span> 命令、<span data-n="hold1514" data-raw></span> バイトの echo では <b data-n="holdN1514"></b> 命令（この測定では <span data-n="holdMs1514"></span> ms）で、働いている CPU の刻みの最短 <span data-n="minInstrs"></span> 命令の <span data-n="holdTimes"></span> 倍を超える。そのあいだ、タイマーもマウスもキーも待たされる。割り込みはあとで届くが、カーネルの時計は遅れる。遅れが <span data-n="timerLag"></span> 刻みを超えると、タイマーは時計を今に合わせ直し、超えた分の刻みは数えられないままになる。ほかにも：</p>
+      <ul>
+        <li>フレームのたびに、CPU がレジスタを書いて受け渡しを頼む（記述子リングなら、カードが自分で次の枠へ進む）。届いたかどうかのカードの見回りは <span data-n="serviceEvery"></span> 命令ごと。</li>
+        <li>検査和は 2 バイトごとに関数を呼んで、毎回全部足し直す。echo の返事で ICMP の中身が変わるのは Type だけなので、RFC 1624 の差分の計算で済むはずだ（7 節の図でも、ICMP の検査和は Type が動いた分だけ動いている）。</li>
+        <li>TCP（届いたかを確かめて送り直す、順番どおりの送り方）が無い。/<span data-n="prefix"></span> の中だけで、ルータも loopback（自分あての線）も無い。</li>
+        <li>断片化（大きなパケットを分けて送ること）をしない。DF（分けるな）を立てて送り、断片は捨てる。RFC 1122 は、届いた断片の組み立て直しを MUST としている。</li>
+        <li>ARP の答えは <span data-n="lifetimeS"></span> 秒と決め打ちで、使う時にしか古さを見ない。要求は <span data-n="arpRetry"></span> 刻みごとに <span data-n="arpTries"></span> 回まで、1 秒に <span data-n="arpPerS"></span> 回の割合で、RFC 1122 が勧める「宛先ごとに 1 秒 1 回まで」を超える（Linux は 1 秒に 1 回）。</li>
+      </ul>
+      <h3>ほかの OS と比べると</h3>
+      <div class="cmp-wrap"><table class="cmp">
+        <thead><tr><th></th><th>MyComputer</th><th>xv6（MIT 6.1810 の net 演習）</th><th>Linux</th></tr></thead>
+        <tbody>
+          <tr><td>カードとの受け渡し</td><td>レジスタ <span data-n="regs"></span> つ。命令 1 つで 1 枚を RAM と受け渡す。カードの FIFO <span data-n="fifo"></span> 枚、カーネルのリング <span data-n="slots"></span> 枠</td><td>16 個の記述子のリング。カードが DMA で読み書きする。2025 年はカード E1000、2026 年は Tulip</td><td>同じしくみで大きい。e1000 は既定で送り・受け各 256 個</td></tr>
+          <tr><td>割り込みの中の仕事</td><td>リングへ写して、スレッドに知らせるだけ</td><td>割り込みの中で <code>net_rx</code> から <code>ip_rx</code>・<code>arp_rx</code> まで処理する（2025 年の e1000 の演習）</td><td>カードの割り込みを止めて NAPI を予約するだけ。処理はソフト割り込み（割り込みのあと、割り込みを許したまま走る続きの処理）か napi のスレッドで</td></tr>
+          <tr><td>1 回に処理する数</td><td>1 パスに <span data-n="framesPerPass"></span> 枚、そのあとタイマーを見る</td><td>割り込みのたびにリングを見て、届いている分を処理する</td><td>1 回の poll で 64、ソフト割り込みの 1 周で 300 か 2 jiffy（Linux のタイマーの 1 刻み）まで</td></tr>
+          <tr><td>パケットの置き場</td><td>決まった配列（リング <span data-n="slots"></span> × <span data-n="maxFrame"></span> バイトなど）。リングの枠をその場で読む</td><td>パケットごとに 4096 バイトのページ（<code>kalloc</code>：xv6 のページの割り当て）</td><td><code>sk_buff</code>（データの場所を指す管理の記録。写さずに共有できる）</td></tr>
+          <tr><td>ARP</td><td><span data-n="arpEntries"></span> 行のキャッシュ、<span data-n="lifetimeS"></span> 秒。<span data-n="arpRetry"></span> 刻みごとに <span data-n="arpTries"></span> 回までたずねる</td><td>キャッシュも要求も無い。IP のフレームはすべて QEMU の MAC 宛て。最初の ARP パケットに 1 度だけ答える</td><td>近隣キャッシュ（状態 INCOMPLETE・REACHABLE・STALE など）。1 秒ごとに 3 回たずねる</td></tr>
+          <tr><td>ping</td><td>ネットワークのスレッドが答える。ping は NET_PING を頼む。識別子は pid の下 <span data-n="idBits"></span> ビット</td><td>ICMP が無い。テストの「ping」は UDP の往復</td><td>カーネルが受信の中で答える。ping は ICMP の ping ソケット（許されたグループの利用者なら、特権なしで echo を送れるソケット）か raw ソケット（IP の中身を自分で書くソケット。特権が要る）で送る</td></tr>
+          <tr><td>検査和</td><td>すべてソフトウェアで、毎回全部足す</td><td>送る IPv4 の見出しだけ計算し、UDP の欄は 0（RFC 768 で「無し」の意味）</td><td>カードに任せられる（オフロード）。IPv4 の見出しはいつもソフトウェア</td></tr>
+          <tr><td>受信のライブロック</td><td>満杯ならカードに残し、カードが捨てる（5 節で測った）</td><td>演習の文書が「起こりうる」と書き、直すのは発展課題</td><td>NAPI。満杯の後のフレームはカードが捨て、別に数える</td></tr>
+        </tbody>
+      </table></div>
+      <p>xv6 の演習は、DMA のリングを持つ実在のカード（QEMU がまねて動かす）のドライバを書くことが主題で、プロトコルは UDP を受ける最小限にとどめている。MyComputer は逆に、カードを最小限にして、ARP・IPv4・ICMP・UDP をひと通り自分で書いた。</p>
+    </div>
+  </section>
+
+  <section class="sec" id="s10">
+    <h2><span class="no">10</span>やってみる</h2>
+    <div class="task">
+      <h3>1. 2 台をつないで ping を打つ</h3>
+      <p>窓が 2 つ開く（<code>make build</code> も兼ねるので、少し待つ）。A の窓の Terminal に打つ。</p>
+      <pre class="sh" id="cmd-run"></pre>
+      <p>この章の記録で、A の Terminal に出たもの：</p>
+      <pre class="out" id="out-ping"></pre>
+      <p>何回か打って、time= を比べよう。.00 で終わるものが多ければ、なぜか 8 節と照らし合わせよう。<code>ping <span data-x="ipB"></span></code>（-c なし）で <span data-n="defaultCount"></span> 回送ると、2 回目からは ARP の問いが無いぶん短くなるか、比べてみよう。</p>
+    </div>
+    <div class="task">
+      <h3>2. 線を渡ったフレームを読む</h3>
+      <p><code>make run-net</code> の 2 台は、キャプチャを build/net/a.pcap と b.pcap に書く。tcpdump（ホストのパケット表示の道具）で読める。</p>
+      <pre class="sh">tcpdump -r build/net/a.pcap -n -e -vv</pre>
+      <p>この章の記録の A のキャプチャに、同じコマンドをかけた出力：</p>
+      <pre class="out nw-wide" id="out-tcpdump"></pre>
+      <p>3 節の ARP の要求と返事、6・7 節の echo が、そのまま並ぶ。id <span data-n="idRep" data-raw></span>、ttl <span data-n="ttl"></span>、flags [DF]（分けるな）を、7 節の図と見比べよう。</p>
+    </div>
+    <div class="task">
+      <h3>3. いない相手に ping する</h3>
+      <p>B に別の MAC アドレス（<span class="mono" data-x="tryMacB"></span>）を与えると、B は <span data-x="tryIpB"></span> になり、<span data-x="ipB"></span> には誰もいなくなる。<code>try_ping.py</code> は、そうつないだ 2 台を起動して A で ping を打ち、A の Terminal とキャプチャを見せる（共有のディスクは書き換えない。この章の記録では <span data-n="trySeconds"></span> 秒）。</p>
+      <pre class="sh" id="cmd-try"></pre>
+      <pre class="out nw-wide" id="out-try"></pre>
+      <p>ARP の要求が <span data-n="arpTries"></span> 回、<span data-n="arpRetry"></span> 刻みずつ空けて出て、答えが無いまま <span data-n="arpGiveUp"></span> 刻みで「unreachable」になる。決めているのは、ネットワークのスレッドが見るタイマー <code>run_timers</code>（下）。この記録では、要求と要求のあいだはホストの時計で <span data-x="tryGaps"></span> だった（刻みの数どおりなら <span data-n="arpRetryMs"></span> ms）。<span data-x="tryWhy"></span></p>
+      <figure class="code" data-code="os.run_timers"></figure>
+    </div>
+    <div class="task">
+      <h3>4. 洪水を流す：今の作りと、修正前の作り</h3>
+      <p><code>flood.py</code> は 1 台の A に、1 つのプロセスで送れるだけのフレームを送りながら、カーネルの刻みの数を読み続ける。フレームの宛先は A ではない MAC アドレス（<span class="mono" data-x="floodDst"></span>）なので、スタックは 1 枚ずつ Ethernet の見出しだけ見て捨てる。<code>--old</code> を付けると、drain_hw を修正前の形に戻したカーネルを build/tmp/learn-network/old/ に組み立てて、同じ洪水を流す（途中で <code>ip</code> を打つのは、今の作りの時だけ。共有のビルドもソースも書き換えない）。この章の記録では 1 回 <span data-n="floodSeconds"></span> 秒だった。<code>--old</code> は前に組み立てた部品が build/tmp に残っていればそれを使うので、最初の 1 回は、カーネルを組み立てるぶん長くかかる。</p>
+      <pre class="sh">python3 docs/atlas/pages/learn-network/flood.py
+python3 docs/atlas/pages/learn-network/flood.py --old</pre>
+      <p>この章の記録で、2 つのコマンドが出したもの（<span data-n="floodEvery"></span> 秒ごとの行は、途中を … で略した）：</p>
+      <pre class="out nw-wide" id="out-flood"></pre>
+      <p>洪水の前と後は、<span data-n="floodEvery"></span> 秒ごとに読んだ刻みの数が <span data-x="calmSteps"></span> ずつ飛んで増える。空いている CPU は次の用事まで刻みを止めておき、起きた時にまとめて数える（<code>catch_up_ticks</code>）ので、読んだ時にまだ数えていない分があるからだ。均せば 1 秒に約 <span data-n="tickRate"></span>。洪水のあいだは CPU がほとんど休まないので、数はその時の刻みに近い。</p>
+      <p>戻した形は、drain_hw の 1 行 <code>if (g_count == SLOTS) { return; }</code> を「捨てる枠へ写して続ける」に変え、<code>pop</code> の最後の <code>drain_hw()</code> を消したもの（<code>flood.py</code> の OLD_DRAIN）。5 節の図の 2 本の線は、この 2 回の <span data-n="floodEvery"></span> 秒ごとの数をそのまま描いた。</p>
+    </div>
+    <div class="task">
+      <h3>5. テストを走らせる</h3>
+      <p>2 台の往復、Python が A の相手になって送る壊れたフレームや洪水、ネットワークの無い 1 台までを確かめるテスト（<code>system/MyOS/tests/net_e2e_test.py</code>）。<code>make net-test</code> は、ビルドしてからこれを走らせる（この章の記録では、テストだけで <span data-n="e2eS"></span> 秒）。</p>
+      <pre class="sh">make net-test</pre>
+      <p>最後の 1 行（この章の記録で、テストだけを走らせた時のもの）：</p>
+      <pre class="out" id="out-e2e"></pre>
+    </div>
+  </section>
+
+  <section class="sec" id="s11">
+    <h2><span class="no">11</span>確かめる</h2>
+    <details><summary>1. A の最初のフレームは、なぜ全員宛て（<span class="mono" data-x="bcast"></span>）だったのか。</summary>
+      <div class="ans"><span data-x="ipB"></span> のカードの MAC アドレスを知らなかったから。ARP の要求は、答えられる誰かに届くよう全員に送る。B の返事は A のカードだけに宛てた（3 節）。</div></details>
+    <details><summary>2. echo の要求は、ARP の返事が来るまでどこで待っていたか。</summary>
+      <div class="ans">ARP 待ちの枠（<code>g_waits</code> の 1 つと、そのフレームの置き場）に、Ethernet の見出しの <span data-n="ethHeader"></span> バイトを空けた形で。返事が来ると <code>release_waiting</code> が見出しを書いて送った（2・3 節）。</div></details>
+    <details><summary>3. B が echo に答えた命令の多くは、何に使われたか。</summary>
+      <div class="ans">検査和。受けた IPv4 と ICMP、返す IPv4 と ICMP の <span data-n="sums"></span> 回で、2 バイトの語を足すたびに <code>be16</code> を呼び、範囲を確かめ、1 ビットずつずらすループを回した（7 節）。</div></details>
+    <details><summary>4. ping の time=<span data-x="timeText"></span> ms は、本当にかかった時間か。</summary>
+      <div class="ans">カーネルの時計の刻みの差で、ping が頼んだ時から数える（ARP で待ったぶんも入る）。CPU が休まず働いていると、刻みは <span data-n="minInstrs"></span> 命令ごとにしか来ず、そのあいだ時計は刻みの最後の目盛りで止まる。この記録では、その <span data-n="rttTicks"></span> 刻みのあいだに、ホストの時計で <span data-n="wallBetween"></span> ms たっていた（8 節）。</div></details>
+    <details><summary>5. リングが満杯のとき、新しく届いたフレームはどうなるか。修正前はどうだったか。</summary>
+      <div class="ans">今はカードの FIFO で待ち、FIFO も満杯ならカードが捨てる（割り込みも出さない）。修正前は割り込みの中で捨て続け、そのあいだタイマーの割り込みが入れず、刻みの数が進まなかった（5・9 節）。</div></details>
+    <details><summary>6. B は ARP の要求を受けた時、A の IP と MAC を自分のキャッシュに入れた。B の echo の返事は、そのキャッシュを使ったか。</summary>
+      <div class="ans">使っていない。<code>answer_echo</code> は宛先の MAC を、届いたフレームの送り手から取る。キャッシュが効くのは B から A へ新しく送る時（B で <code>ping <span data-x="ipA"></span></code> を打つなど）で、その時は ARP の問いが要らない。要求を受けた側が送り手を覚えるのは、RFC 826 の決まり（3・7 節）。</div></details>
+    <div class="next">
+      <a href="whole.html#at=MyOS"><span>地図で見る</span>全体の地図の MyOS（平面図）</a>
+      <a href="whole.html#at=MyKernel"><span>地図で見る</span>全体の地図の MyKernel</a>
+      <a href="whole.html#at=機械"><span>地図で見る</span>全体の地図の「機械」</a>
+      <a href="learn-interrupts.html"><span>くわしくは</span>4・5　割り込みとスレッド</a>
+      <a href="learn-syscalls.html"><span>くわしくは</span>7　アプリはどう OS に頼むか</a>
+      <a href="learn-requests.html"><span>くわしくは</span>8　要求と返事：知らせを待つ</a>
+      <a href="learn-build.html"><span>前の章</span>12　組み立てと読み込み</a>
+      <a href="learn-overview.html"><span>はじめに戻る</span>1　キーを 1 つ押すと何が起きるか</a>
+    </div>
+  </section>
+</article>
+
+<!-- include: _course/fig.html -->
+</main>
+
+<footer>
+  <h2>記録と、このページの作り方</h2>
+  <ul id="sources"></ul>
+</footer>
+
+<script type="application/json" id="page-data">__PAGE_DATA__</script>
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>

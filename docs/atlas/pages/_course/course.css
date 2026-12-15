@@ -56,9 +56,13 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
 body[data-ch="1"] .top li[data-ch="1"], body[data-ch="2"] .top li[data-ch="2"], body[data-ch="3"] .top li[data-ch="3"],
 body[data-ch="4・5"] .top li[data-ch="4・5"], body[data-ch="6"] .top li[data-ch="6"], body[data-ch="7"] .top li[data-ch="7"],
 body[data-ch="8"] .top li[data-ch="8"], body[data-ch="9"] .top li[data-ch="9"], body[data-ch="10"] .top li[data-ch="10"],
-body[data-ch="11"] .top li[data-ch="11"], body[data-ch="12"] .top li[data-ch="12"] { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+body[data-ch="11"] .top li[data-ch="11"], body[data-ch="12"] .top li[data-ch="12"], body[data-ch="13"] .top li[data-ch="13"] { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
 body[data-ch] .top li[data-ch] > a[aria-current] { color: var(--accent); }
 .top .map { font-size: var(--text-sm); white-space: nowrap; }
+/* Thirteen chapters fit beside the course's name on a wide screen; narrower, the name gets shorter, then goes,
+   and below that the list scrolls sideways with the chapter being read kept in view (course.js). */
+@media (max-width: 1500px) { .top .course-long { display: none; } }
+@media (max-width: 1300px) { .top .course { display: none; } }
 
 /* ---- the chapter: text on the left, the figure staying on the right ---- */
 .chapter { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: var(--space-6); max-width: 1500px; margin: 0 auto; padding: var(--space-6) var(--space-5) var(--space-8); }
@@ -116,6 +120,7 @@ details .ans { margin-top: var(--space-2); color: var(--text-2); }
 .next a[aria-disabled] { pointer-events: none; opacity: 0.55; }
 footer { max-width: 1500px; margin: 0 auto; padding: 0 var(--space-5) var(--space-8); font-size: var(--text-sm); color: var(--text-2); }
 footer ul { padding-left: 1.2em; }
+footer li { overflow-wrap: anywhere; }   /* a long URL wraps instead of widening a phone's page */
 
 /* ---- the figure's common parts; each chapter adds the classes of its own pictures ---- */
 #fig-view text { font-family: var(--font-sans); fill: var(--fig-ink); }

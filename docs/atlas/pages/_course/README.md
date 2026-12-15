@@ -20,6 +20,7 @@ answers one question by following **one real event** through **the real code**, 
 | 10 | learn-files | ファイル：ディスクの上のファイル | one file read from disk.img, block by block |
 | 11 | learn-compiler | コードが機械語になるまで | one line of count.mln through every stage of mlc |
 | 12 | learn-build | 組み立てと読み込み：.mbin ができて動き出すまで | count.mbin: assembled, linked, put on disk, loaded, run |
+| 13 | learn-network | ネットワーク：ping を 1 回打つと、2 台の機械のあいだで何が起きるか | `ping -c 1 10.0.0.2` from A to B: ARP, the echo, the card, the ring, the thread, and back |
 
 ## A chapter
 

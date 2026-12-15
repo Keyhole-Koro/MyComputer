@@ -1,8 +1,9 @@
 # MyComputer
 
 A computer built from scratch: an instruction set and its emulator, a kernel
-with isolated user processes, a windowed desktop OS, and MyLang with its own
-compiler, assembler, linker, standard library and language server.
+with isolated user processes, a windowed desktop OS that talks IPv4 to a second
+machine over a virtual network card, and MyLang with its own compiler,
+assembler, linker, standard library and language server.
 
 ![The MyOS desktop: the Editor with a shopping list, a terminal that has just
 run a user-space program, and Task Manager graphing CPU use and listing each
@@ -85,6 +86,16 @@ it is built: after changing the compiler or the assembler, rebuild it (for
 example `make -C toolchain/MyLangCompiler mlc`) and the next build compiles
 everything again. `MYBUILD_MLC_SERVER=0` runs an mlc per source instead.
 
+Run two machines wired together by MyNet, the emulator's virtual network card:
+windows A (10.0.0.1) and B (10.0.0.2), each on a fresh copy of the disk, with
+what each card sends and receives captured in `build/net/` (see
+[Network](#network); `ARGS="--headless --seconds N"` runs them without windows
+for N seconds):
+
+```bash
+make run-net
+```
+
 Boot headless and save the desktop as a PNG (`OUT=path` to change the name):
 
 ```bash
@@ -150,6 +161,16 @@ make apps-test
 make dom-inspect ARGS="--watch"
 ```
 
+Network: the protocol, stack and driver unit tests are the `net` suite of
+`make qa`. The end-to-end test boots two machines that ping each other and
+trade datagrams, then stands in for a Linux host as one machine's peer (exact
+replies, broken frames, a burst and a flood), and boots one machine with no
+network:
+
+```bash
+make net-test
+```
+
 ## Desktop UI
 
 `system/MyOS/src/ui/` is a small window system on top of the emulator's 2D
@@ -179,6 +200,25 @@ the program running. You can also browse the disk with **Files** and edit with
 clipboard (Ctrl+X, C, V, A, and Ctrl+Shift+C, V in the terminal). A process's
 stdout is routed to its terminal, and a line typed there to the process started
 last, through the kernel's console hooks (`system/MyOS/src/proc/console.mln`).
+Three programs use the network: `ip` shows the interface and what it counted
+(`ip -s` for more), `ping 10.0.0.2` sends ICMP echo requests, and `udp listen 7`
+on one machine with `udp send 10.0.0.2 7 hello` on the other trade a datagram.
+
+## Network
+
+Two MyComputer machines on one host talk over MyNet, a point-to-point Ethernet
+card the emulator carries as one host UDP datagram per frame
+(`runtime/MyEmulator/src/machine/net.rs`). The card has four registers, and a
+received frame raises IRQ cause bit 10; the kernel's driver
+(`system/MyKernel/src/io/net.unsafe.mln`) moves frames from the interrupt into
+a ring of 16, leaving them in the card while the ring is full. MyOS's stack
+(`system/MyOS/src/net/`) calls the machine 10.0.0.N/24, N being its MAC
+address's last byte, answers ARP and ping in a thread of its own, and offers
+ICMP echo and UDP to programs through the `NET_*` OS_CALL services and
+MyStdLib's `hosted/net`. There is no TCP, router, DHCP or IPv6. The design is
+[`docs/design/mynet-virtual-nic.md`](docs/design/mynet-virtual-nic.md); one
+frame's way through the layers is
+[`docs/learn/mynet-network-path.md`](docs/learn/mynet-network-path.md).
 
 ## Debugging
 

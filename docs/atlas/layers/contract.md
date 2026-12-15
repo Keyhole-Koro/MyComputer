@@ -117,5 +117,83 @@ UI の要求の op。[[schema.request]] の op に入る。
 値 PROC_STATS：(ProcStatsArgs) 全部のプロセスと CPU の時間
 値 PROC_ARGS：
 値 LOG：
+値 NET_INFO：(NetInfoArgs) インターフェイスと数えたもの（[[schema.net-info]]）
+値 NET_PING：(NetPingArgs) echo 要求を 1 つ送る（[[schema.net-ping-args]]）
+値 NET_PING_RESULT：(NetPingResultArgs) その返事。まだなら Pending（[[schema.net-ping-result-args]]）
+値 …：NET_UDP_BIND から NET_UDP_CLOSE まで、UDP の 4 個
 
-OS_CALL で頼めることの一覧。アプリから見た OS の API はこれだけ。
+OS_CALL で頼めることの一覧。アプリから見た OS の API はこれだけ。ネットワークの NET_* は LOG のあとに足した（前の番号は変えない）。どれも記録が net-args.contract.mln にあり、答えは result_out に書かれる。
+
+## schema.net-ping-args  NetPingArgs
+構造体・contracts/myos/net-args.contract.mln の NetPingArgs
+フィールド destination：ping する IPv4 アドレス。書いた順の 1 語（10.0.0.2 は 0x0A000002）
+フィールド sequence：echo 要求の Sequence Number、0〜65535。同じ番号の前の ping は忘れる
+フィールド *result_out：答え（Result<_, NetError>）を書く、呼んだプロセスのメモリ
+
+NET_PING の記録。echo 要求を 1 つ送って（宛先の MAC が分からなければ ARP を待たせて）すぐ答える。data は 56 B、Identifier は呼んだプロセスの pid の下 16 bit。返事は NET_PING_RESULT で聞く。
+
+## schema.net-ping-result-args  NetPingResultArgs
+構造体・contracts/myos/net-args.contract.mln の NetPingResultArgs
+フィールド sequence：聞く ping の Sequence Number
+フィールド *result_out：答え（Result<PingReply, NetError>）を書く所
+
+NET_PING_RESULT の記録。答えは返事（[[schema.ping-reply]]）か、Pending（ProcessSignal::NET が arm された。待ってからもう一度聞く）、TimedOut（1000 tick で返事が無い）、Unreachable（誰も ARP に答えない）。決まった答えを返すと、その ping は忘れられる。
+
+## schema.ping-reply  PingReply
+構造体・contracts/myos/net-args.contract.mln の PingReply
+フィールド rtt：往復時間。NET_PING から返事がスタックに届くまで（ARP を待った時間も入る）、カーネルの時計の単位（1 tick = 256）
+フィールド ttl：返事の IPv4 の Time to Live
+フィールド bytes：返事の ICMP の長さ。header 8 B と data（ふつう 64）
+
+echo 返事 1 つ。ping はこれを「64 bytes from 10.0.0.2: icmp_seq=1 ttl=64 time=3.00 ms」と出す。
+
+## schema.net-error  NetError
+列挙・contracts/myos/net-args.contract.mln の NetError
+値 NoNetwork：ネットワークが無い（カードが無い、リンクが無い、アドレスにならない MAC、スレッドが無い）
+値 Pending：まだ。ProcessSignal::NET が arm されたので、待ってからもう一度聞く
+値 TimedOut：期限までに答えが来なかった
+値 Unreachable：誰もそのアドレスに ARP で答えなかった。または送れる相手でない（ネットワークの外、.0、.255、自分。ループバックは無い）
+値 PortInUse：その port はもう使われている（呼んだプロセス自身のものでも）
+値 NoPort：呼んだプロセスはその port を持っていない
+値 NoSlot：枠が全部使われている（port、ping、ARP を待つ packet）
+値 TooLong：1 つのデータグラム（512 B）より長い
+値 BadArgs：port や Sequence Number が範囲の外、またはその番号の ping が無い
+
+ネットワークのサービスが頼まれたことをしなかった理由。Describe を持ち、プログラムは「ping: no network」のように説明を出す。
+
+## schema.net-info  NetInfo
+構造体・contracts/myos/net-args.contract.mln の NetInfo
+フィールド mac[6]：カードの MAC アドレス。送る順
+フィールド address：IPv4 アドレス。10.0.0.N（N は MAC の最後のバイト）
+フィールド prefix_length：ネットワークを表すビットの数。24（10.0.0.0/24）
+フィールド counters：スタックが起動から数えたもの（[[schema.net-counters]]）
+
+インターフェイス eth0。NET_INFO が返し、ip が出す。
+
+## schema.net-counters  NetCounters
+構造体・contracts/myos/net-args.contract.mln の NetCounters
+フィールド rx_frames：スタックがカードから取った frame
+フィールド tx_frames：カードが受け取った、送る frame
+フィールド arp_in：受けた ARP の要求と返事
+フィールド arp_out：送った ARP の要求と返事
+フィールド icmp_in：受けた echo の要求と返事
+フィールド icmp_out：送った echo の要求と返事
+フィールド udp_in：port に届いたデータグラム
+フィールド udp_out：送ったデータグラム
+フィールド short_frames：捨てた：header より短い、長さの欄が packet に合わない
+フィールド bad_checksum：捨てた：IPv4、ICMP、UDP の checksum が合わない
+フィールド not_for_us：捨てた：ほかの MAC や IP 宛て、自分の MAC から、待つ ping の無い echo 返事
+フィールド unsupported：捨てた：扱わない種類、ほかの 1 枚のカードのものでない送り主 MAC、1 台のホストが持てない送り主のアドレス
+フィールド no_port：捨てた：誰も持たない port へのデータグラム
+フィールド queue_full：捨てた：port の列が満杯、または 512 B を超える
+フィールド card_overruns：カードが列のあふれを報告した回数。1 回が何枚かは分からないので、下限
+
+スタックがカードから取った frame は、どれも 1 つの *_in に数えるか、1 つの理由で捨てたものとして数える。ip の dropped は not_for_us を除いた合計（ほかのホスト宛ては線のふつうの行き来）。
+
+## schema.process-signal  ProcessSignal
+列挙・contracts/myos/syscall.contract.mln の ProcessSignal
+値 STDIN：行がプロセスの stdin の列に入った（SYS_READ が arm する）
+値 CHILD：子が終わり、受け取れる（PROC_EXITED が arm する）
+値 NET：プロセスの ping か port に知らせがある（NET_* の Pending の答えが arm する）
+
+プロセスのスレッドが SYS_WAIT_NOTIFICATION で待つ通知のビット（8、16、2048）。ビットはスレッドごとに 1 組で、アプリの TransportSignal（1、2、4）とカーネルの [[kernel.kernel-signal]]（32 から 1024）と分け合う。

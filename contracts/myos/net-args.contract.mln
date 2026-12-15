@@ -22,7 +22,7 @@ import { OsService, OsCall } from "@contracts/myos/services.contract.mln";
  * @property Unreachable No host answered for the address, or no route leads
  *           to it: it is not on this machine's network, or it is this machine
  *           (there is no loopback).
- * @property PortInUse Another socket holds the port.
+ * @property PortInUse The port is taken, by another process or by the caller itself.
  * @property NoPort The caller holds no such port.
  * @property NoSlot Every slot the request needs is in use: ports, outstanding
  *           pings, or packets waiting for an address.

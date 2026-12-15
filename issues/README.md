@@ -16,7 +16,6 @@
 | MLT-002 | [MyLang Test Framework（mytest + test declaration）](tickets/MLT-002_mylang-test-framework.md) | Proposed | `*.test.mln`、Jest 風 test declaration、mytest runner、emulator test options を設計・実装する。 |
 | MLT-003 | [MyLang Function Mocking Framework](tickets/MLT-003_mylang-di-and-mocking.md) | Proposed | MyLangTestKitを基盤に、production DIを要求しない型付きMock/Spyとtest-build dispatchを設計する。 |
 | MLT-004 | [mock.spy / mock.of の function pointer 経由 indirect call 対応](tickets/MLT-004_mock-indirect-call-via-function-pointer.md) | Proposed | 関数ポインタ経由の間接呼び出しがmock/spyのrecordを素通りする既知の制約に、DOM loweringテストで実際にぶつかった件。 |
-| MYOS-008 | [MyComputer ネットワーク基盤（仮想 NIC + Ethernet / ARP / IPv4 / ICMP / UDP）](tickets/MYOS-008_network-stack.md) | Proposed | 仮想 NIC から ping、UDP までの最小ネットワークスタック。 |
 | MYOS-014 | [デスクトップ UI 刷新（描画プリミティブ・WM・キーボード・スクリーンショット）](tickets/MYOS-014_desktop-visual-overhaul.md) | In Progress | 2D アクセラレータ、キーボード、フォント、テーマ、ウィンドウクロームなど、綺麗な画面の土台。 |
 
 ## Status

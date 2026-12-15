@@ -209,8 +209,8 @@ result type, is a compile error on either side.
 Type arguments stay explicit at every call, so a reader sees the record and
 reply types without following the trait. The helpers are module-local
 because exported generic functions cannot yet be package-qualified. The
-filesystem services use this binding; process, IPC, and log services still
-pass their records as raw addresses.
+filesystem and network services use this binding; process, IPC, and log
+services still pass their records as raw addresses.
 
 ---
 

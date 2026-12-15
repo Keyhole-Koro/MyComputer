@@ -72,18 +72,22 @@ syscall dispatcher は保存済み interrupt frame を scheduler へ渡せるた
 
 プロセス自身の入出力にも同じ形の通知を使う（`ProcessSignal`、
 `contracts/myos/syscall.contract.mln`）。ビットはスレッドごとに上の 3 つと共有するので、
-8 と 16 にした。
+8 と 16 にした。`NET` は下のカーネルのスレッドのビットとも重ならない 2048。
 
 | bit | arm する条件 | 通知元 |
 |---|---|---|
 | `STDIN` | `SYS_READ` で stdin のキューが空 | 行がそのプロセスのキューに入った直後（`proc/console.mln`） |
 | `CHILD` | `PROC_EXITED` で子がまだ終わっていない | 子を release した直後に、その親へ |
+| `NET` (2048) | NET_* のサービスが `Pending` を答えた（ping の返事も、ポートに届いた datagram もまだない） | ネットワークのスレッドが、そのプロセスの ping かポートに知らせを持った時（`net.tell`、`system/MyOS/src/net/net.unsafe.mln`） |
 
 `ulib.read_line` と MyStdLib の `process.wait(pid)` は、空・未終了の答えを受けたら
-このビットを待つ。以前は 1 tick ごとに起きて確かめていた。
+このビットを待つ。以前は 1 tick ごとに起きて確かめていた。MyStdLib の `net.ping_result` と
+`net.udp_recv` も、`Pending` を受けたら同じように `NET` を待ってから聞き直す。
 
-カーネルのスレッド（compositor、シリアルのシェル、自動操作の受け口）も同じ通知で眠る
-（`KernelSignal`、`system/MyKernel/src/kernel/thread.unsafe.mln`）。ビットは上の 5 つの上に置く。
+カーネルのスレッド（compositor、シリアルのシェル、自動操作の受け口、ネットワークのスレッド）も同じ通知で眠る
+（`KernelSignal`、`system/MyKernel/src/kernel/thread.unsafe.mln`）。ビットは 32 から 1024 で、
+上の `TransportSignal`（1、2、4）と `STDIN`、`CHILD`（8、16）より上、`ProcessSignal::NET`（2048）より下にある。
+どの族でも 1 つのビットは 1 つの意味なので、新しい通知はまだ誰も使っていない次のビット（4096）を取る。
 カーネルのスレッドは自分のスタックの上で `scheduler.await_notification(mask, deadline)` を呼び、
 通知が来るか tick `deadline` になるまで眠る（期限は `wake_due` が扱う。0 なら期限なし）。
 ループの頭で `arm_notification` してから自分のキューを見るので、見ている間に来た通知も残る。
@@ -95,6 +99,7 @@ syscall dispatcher は保存済み interrupt frame を scheduler へ渡せるた
 | `SERIAL` (128) | シリアル受信の割り込み |
 | `SERVICE` (256) | OS がカーネルのスレッドに仕事を積んだ時。UI の要求の到着と、プロセスの端末への出力 |
 | `AUTOMATION` (512) | ホストが自動操作の要求を置いた時（エミュレータの IRQ cause bit 9） |
+| `NET` (1024) | ネットワークカードの割り込みで受信のリングに frame が入った時（IRQ cause bit 10、`irq_dispatch`）と、OS がネットワークのスレッドに新しい期限を渡した時（`net.wake_thread`） |
 
 ブロックするシステムコール（`THREAD_JOIN`、`FUTEX_WAIT`、`WAIT_NOTIFICATION`）は、眠る前に
 自分のフレームへ既定の戻り値を書き、ディスパッチの出口では書かない（`DispatchOutcome.parked`）。

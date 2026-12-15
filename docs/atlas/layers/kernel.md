@@ -13,7 +13,7 @@
 関数・system/MyKernel/src/kernel/irq_dispatch.unsafe.mln の dispatch
 引数 sp：割り込まれた文脈を保存した所
 
-割り込みの原因を読んで、タイマーなら [[kernel.tick]] を呼ぶ。入力などがスレッドを起こした時は、次の tick を待たずに切り替える。
+割り込みの原因を読んで ack し、タイマーなら [[kernel.tick]] を呼ぶ。ネットワーク（[[kernel.irq-net]]）なら [[kernel.net-drain]] で frame をリングに移し、KernelSignal::NET を通知する。CPU が待機していた時に入力やネットワークがスレッドを起こしたら、次の tick を待たずに切り替える。
 
 ## kernel.keyboard  keyboard.drain_hw
 関数・system/MyKernel/src/io/keyboard.unsafe.mln の drain_hw
@@ -186,3 +186,49 @@ IPC の channel 1 本。channel ごとに SLOTS 枠のリングを持ち、1 枠
 値 Zombie：終わった。終了コードを受け取られるまで枠に残る
 
 [[kernel.threads]] の各スレッドの一生。切り替えは [[kernel.reschedule]] が、離れるものを Runnable に戻し、選んだものを Running にする。
+
+## kernel.irq-net  IRQ_CAUSE_NET
+レジスタ・system/MyKernel/src/kernel/irq_dispatch.unsafe.mln の IRQ_CAUSE_NET
+レジスタ：0x24000084
+フィールド NET（10）：カードの受信の列に frame が入った
+フィールド …（9–0）：自動操作、不正命令、キーボード、特権違反、ページ違反、システムコール、SSD、シリアル、マウス、タイマー
+
+割り込みの原因のレジスタの bit 10（1024）。カード（[[emulator.net]]）は、frame を列に入れたサービス点ごとに立てる。列が空でなかった時も立てるので、ack のあとに来た frame はもう一度立てる。送った時と、列に入れずに捨てた時は立てない。
+[[kernel.irq-dispatch]] は原因を ack してから [[kernel.net-drain]] を呼び、[[kernel.kernel-signal]] の NET を通知する。
+
+## kernel.net-send  net_device.send
+関数・system/MyKernel/src/io/net.unsafe.mln の send
+引数 addr：frame の物理アドレス。カーネルのメモリは同じアドレスに写っているので、そのまま渡せる
+引数 len：frame の長さ。14〜1518 B
+返す：カードが受け取ったら true。リンクが無い、長さや範囲が悪いと false（device_errors に数える）
+
+割り込みを止めて、前のコマンドが残した ERROR を消してから、NET_ADDR、NET_LEN、NET_CMD = 1 を書き、ERROR を見る。ERROR はどのコマンドにも共通なので、割り込みの中の受け取り（[[kernel.net-drain]]）と混ざらないよう止めておく。
+カード（[[emulator.net]]）は書き込みの中で RAM から写して送り終えるので、戻ればバッファはすぐまた使える。送っても割り込みは来ない。
+
+## kernel.net-drain  net_device.drain_hw
+関数・system/MyKernel/src/io/net.unsafe.mln の drain_hw
+
+[[kernel.irq-dispatch]] がネットワークの割り込み（[[kernel.irq-net]]）で呼ぶ。カードに frame がある（RX_READY）間、[[kernel.net-ring]] の空いた枠へ、NET_CMD = 2 で写させる（受け皿は 1518 B）。カードが報告したあふれ（RX_OVERRUN）は device_overruns に数えて消す。
+リングが満杯なら写さずに戻り、frame はカードに残る。カードの列も満杯になると、カードは新しい frame を捨てて RX_OVERRUN を立て、割り込みは立てない。これが背圧で、1 回の割り込みで出すコマンドは 16 個まで、リングが満杯の間は 0 個になる。満杯でも読み続けて捨てていると、速く送り続ける相手が CPU を割り込みの中に閉じ込めてしまう。
+pop が枠を返すと、ここを呼んで、カードに残っていた frame を空いた枠に引き取る。
+
+## kernel.net-ring  受信のリング
+置き場・system/MyKernel/src/io/net.unsafe.mln の g_slots
+形：リング（枠 SLOTS、読む g_head、1 通 MAX_FRAME B）
+操作 drain_hw 入れる：g_head から g_count 先の枠に、カードから 1 枚写させる。満杯なら写さない｜O(1)
+操作 pop 出す：g_head を 1 進めて g_count を 1 減らし、続けて drain_hw でカードに残った分を引き取る｜O(1)
+不変：入っているのは g_count 枚で、SLOTS まで。drain_hw が書くのは (g_head + g_count) % SLOTS の枠だけなので、g_count が 1 以上の間、g_head の枠は pop まで変わらない
+
+受け取った frame を、カードから OS のネットワークのスレッドへ渡すリング。16 枠 × 1518 B（g_slots）と、枠ごとの長さ（g_lengths）。書くのは [[kernel.net-drain]] だけ、読むのはスレッド（[[os.net-thread]]）だけで、pending、frame_addr、frame_len、pop を使う。
+スレッドは割り込みを止めて先頭の 1 枚を処理し、返事を送り終えてから pop する。だから処理中の枠が上書きされることは無い。
+
+## kernel.kernel-signal  KernelSignal
+列挙・system/MyKernel/src/kernel/thread.unsafe.mln の KernelSignal
+値 INPUT：キーボードかマウスの列に出来事が入った
+値 PROCESS_ENDED：プロセスが Zombie になった
+値 SERIAL：シリアルの入力の列に文字が入った
+値 SERVICE：OS がカーネルのスレッドに仕事を積んだ
+値 AUTOMATION：ホストが自動操作の要求を置いた
+値 NET：カードのリングに frame が来た（[[kernel.irq-net]]）か、OS がネットワークのスレッドに仕事を渡した
+
+カーネルのスレッドが scheduler.await_notification で待つ通知のビット（32 から 1024）。ビットはスレッドごとに 1 組で、アプリの TransportSignal（1、2、4）と OS の [[schema.process-signal]]（8、16、2048）と分け合う。次に足すものは 4096。

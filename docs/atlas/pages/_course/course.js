@@ -108,7 +108,7 @@ function kit(w, h) {
 }
 
 // ---- the chapters published so far: a link to any other learn-*.html stays text until that chapter is out ----
-const READY = new Set(['learn-overview', 'learn-cpu', 'learn-boot', 'learn-interrupts', 'learn-memory', 'learn-syscalls', 'learn-requests', 'learn-screen', 'learn-files', 'learn-compiler', 'learn-build']);
+const READY = new Set(['learn-overview', 'learn-cpu', 'learn-boot', 'learn-interrupts', 'learn-memory', 'learn-syscalls', 'learn-requests', 'learn-screen', 'learn-files', 'learn-compiler', 'learn-build', 'learn-network']);
 function holdUnready() {
   for (const a of document.querySelectorAll('a[href^="learn-"]')) {
     const name = a.getAttribute('href').replace(/[.]html.*$/, '');
@@ -140,6 +140,13 @@ function course(opts) {
   holdUnready();
   const ch = document.body.dataset.ch;
   for (const li of document.querySelectorAll('.top li[data-ch]')) if (li.dataset.ch === ch) li.firstElementChild?.setAttribute('aria-current', 'page');
+  { // where the list scrolls sideways, bring this chapter into view, moving only the list
+    const list = document.querySelector('.top ol'), here = list && list.querySelector('li > [aria-current]');
+    if (here && list.scrollWidth > list.clientWidth) {
+      const strip = list.getBoundingClientRect(), item = here.getBoundingClientRect();
+      if (item.left < strip.left) list.scrollLeft += Math.floor(item.left - strip.left);
+      else if (item.right > strip.right) list.scrollLeft += Math.ceil(item.right - strip.right);
+    } }
   const mapLink = document.getElementById('course-map');
   if (mapLink && map) mapLink.setAttribute('href', `whole.html#at=${map}`);
 
