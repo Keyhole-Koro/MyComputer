@@ -224,6 +224,32 @@ FACTS = {
     'os.request_names': ('system/MyOS', 'src/ipc/channel.unsafe.mln', mln_enum('RequestWord')),
     'lsp.methods': ('tools/MyLangServerProtocol', 'src/mylang_lsp/protocol/server.py', lambda text: list(dict.fromkeys(re.findall(r'method == "([^"]+)"', text))) or None),
     'syscalls': ('', 'contracts/myos/syscall.contract.mln', lambda text: (lambda m: len([x for x in re.sub(r'//[^\n]*', '', m.group(1)).split(',') if x.strip()]) if m else None)(re.search(r'enum Syscall \{(.*?)\}', text, re.S))),
+    # the devices' registers: the first and last address of the device window, and each register's offset in it
+    'emu.io_base': ('runtime/MyEmulator', 'src/constants.rs', value(r'^pub const IO_BASE: u32 = (0x[0-9A-Fa-f_]+);')),
+    'emu.io_end': ('runtime/MyEmulator', 'src/constants.rs', value(r'^pub const IO_END_INCLUSIVE: u32 = (0x[0-9A-Fa-f_]+);')),
+    'emu.io_regs': ('runtime/MyEmulator', 'src/constants.rs', lambda text: {n: int(o or '0', 16) for n, o in re.findall(r'^pub const (\w+)_ADDR: u32 = IO_BASE(?: \+ (0x[0-9A-Fa-f]+))?;', text, re.M)} or None),
+    # the interrupt causes, [name, bit] in the order of their bits, and the ones the kernel's dispatcher looks at
+    'emu.cause_bits': ('runtime/MyEmulator', 'src/constants.rs', lambda text: [[n, int(b)] for n, b in re.findall(r'^pub const IRQ_CAUSE_(\w+): u32 = 1 << (\d+);', text, re.M)] or None),
+    'kernel.irq_handled': ('system/MyKernel', 'src/kernel/irq_dispatch.unsafe.mln', lambda text: list(dict.fromkeys(re.findall(r'cause & \(?IRQ_CAUSE_(\w+)', text))) or None),
+    # the network: the MyNet card's registers [name, offset from IO_BASE], commands [name, number] and receive FIFO;
+    # the kernel driver's ring; the OS stack's address, limits and timers; the two machines make run-net starts
+    # [name, MAC, port taken, port sent to]
+    'emu.net_regs': ('runtime/MyEmulator', 'src/constants.rs', lambda text: [[n, int(o, 16)] for n, o in re.findall(r'^pub const NET_(\w+)_ADDR: u32 = IO_BASE \+ (0x[0-9A-Fa-f]+);', text, re.M)] or None),
+    'emu.net_cmds': ('runtime/MyEmulator', 'src/constants.rs', lambda text: [[n, int(v)] for n, v in re.findall(r'^pub const NET_CMD_(\w+): u32 = (\d+);', text, re.M)] or None),
+    'emu.net_fifo': ('runtime/MyEmulator', 'src/constants.rs', value(r'NET_RX_FIFO_DEPTH: usize = (\d+)')),
+    'kernel.net_slots': ('system/MyKernel', 'src/io/net.unsafe.mln', value(r'^const i32 SLOTS = (\d+);')),
+    'kernel.net_max_frame': ('system/MyKernel', 'src/io/net.unsafe.mln', value(r'^export const i32 MAX_FRAME = (\d+);')),
+    'net.subnet': ('system/MyOS', 'src/net/net.unsafe.mln', lambda text: (lambda m: [int(m.group(i)) for i in (1, 2, 3)] if m else None)(re.search(r'ipv4\.address\((\d+), (\d+), (\d+), host\)', text))),
+    'net.prefix': ('system/MyOS', 'src/net/net.unsafe.mln', value(r'^const i32 PREFIX_LENGTH = (\d+);')),
+    'net.frames_per_pass': ('system/MyOS', 'src/net/net.unsafe.mln', value(r'^const i32 FRAMES_PER_PASS = (\d+);')),
+    'net.arp_retry': ('system/MyOS', 'src/net/net.unsafe.mln', value(r'^const i32 ARP_RETRY_TICKS = (\d+);')),
+    'net.arp_tries': ('system/MyOS', 'src/net/net.unsafe.mln', value(r'^const i32 ARP_TRIES = (\d+);')),
+    'net.ping_timeout': ('system/MyOS', 'src/net/net.unsafe.mln', value(r'^const i32 PING_TIMEOUT_TICKS = (\d+);')),
+    'net.pings': ('system/MyOS', 'src/net/net.unsafe.mln', value(r'^Ping g_pings\[(\d+)\];')),
+    'net.ports': ('system/MyOS', 'src/net/net.unsafe.mln', value(r'^UdpPort g_ports\[(\d+)\];')),
+    'net.queue_depth': ('system/MyOS', 'src/net/net.unsafe.mln', value(r'^const i32 QUEUE_DEPTH = (\d+);')),
+    'net.arp_entries': ('system/MyOS', 'src/net/arp.mln', value(r'ArpEntry entries\[(\d+)\];')),
+    'net.pair': ('', 'qa/runners/run_net_pair.py', lambda text: [[n, mac, int(p), int(q)] for n, mac, p, q in re.findall(r'\("(\w)", "([0-9a-fA-F:]+)", (\d+), (\d+)\)', text)] or None),
 }
 
 
@@ -247,6 +273,14 @@ def facts(repos):
         out['syscall.handled'] = [n for n in out.get('syscall.names', []) if f'Syscall::{n}' in gate]
     except (subprocess.CalledProcessError, KeyError):
         print('  fact syscall.handled: the kernel gate could not be read', file=sys.stderr)
+    # the records each contract sends by OS_CALL, [record, service], by the contract's path under contracts/
+    calls = {}
+    for line in git(ROOT, 'ls-tree', '-rz', '--name-only', pins[''], 'contracts').split('\0'):
+        if line.endswith('.contract.mln'):
+            found = re.findall(r'^export impl OsCall for (\w+) = OsService::(\w+);', git(ROOT, 'show', f"{pins['']}:{line}"), re.M)
+            if found:
+                calls[line[len('contracts/'):]] = [list(x) for x in found]
+    out['contracts.oscalls'] = calls
     tests = []
     for path, sha, _u in repos:
         for line in git(ROOT / path if path else ROOT, 'ls-tree', '-rz', '--name-only', sha).split('\0'):
@@ -254,6 +288,17 @@ def facts(repos):
                 tests.append(f'{path}/{line}' if path else line)
     out['test.files'] = len(tests)
     out['test.names'] = sorted(tests)
+    # the services the films' run had: the router's board in the 受付 film is of that run, not of today's code
+    films = HERE / 'data' / 'films.json'
+    said = (json.loads(films.read_text(encoding='utf-8')).get('sources') or {}).get('MyComputer', '') if films.is_file() else ''
+    try:
+        got = mln_enum('OsService')(git(ROOT, 'show', f"{str(said).replace('+dirty', '')}:contracts/myos/services.contract.mln")) if said else None
+    except subprocess.CalledProcessError:
+        got = None
+    if got is None:
+        print(f'  fact films.os_services: no services contract at the films\' commit {said or "?"}; the film reads today\'s', file=sys.stderr)
+    else:
+        out['films.os_services'] = got
     return out
 
 
@@ -276,6 +321,8 @@ PAGES = [
     ('page/learn-compiler', 'learn-compiler.html', ['toolchain/MyLangCompiler', 'toolchain/MyAssembler/src/codeGen.c']),
     ('page/learn-build', 'learn-build.html', ['toolchain/MyAssembler', 'toolchain/MyLinker', 'tools/mkfs.py',
                                              'system/MyKernel/src/kernel/loader.unsafe.mln']),
+    ('page/learn-network', 'learn-network.html', ['system/MyOS/src/net', 'system/MyKernel/src/io/net.unsafe.mln',
+                                                 'runtime/MyEmulator/src/machine/net.rs', 'toolchain/MyStdLib/hosted/net.unsafe.mln']),
     ('page/compiler', 'compiler.html', ['toolchain/MyLangCompiler', 'toolchain/MyAssembler']),
     ('page/boot', 'boot.html', ['system/MyFirmware', 'system/MyOS/src/boot']),
     ('page/kernel', 'kernel.html', ['system/MyKernel', 'system/MyOS']),
@@ -942,9 +989,14 @@ def main():
         'facts': facts(repos),
         'desktop': desktop(),
         'extras': extras(),
-        'kernel_symbols': kernel_symbols(),
+        'kernel_symbols': kernel_symbols(repos),
+        'kernel_symbols_of': None,
         'tree': export(root),
     }
+    # the run the symbols are of: the films' (only their film prints them)
+    films = HERE / 'data' / 'films.json'
+    if data['kernel_symbols'] and films.is_file():
+        data['kernel_symbols_of'] = json.loads(films.read_text(encoding='utf-8')).get('sources')
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
 
@@ -1087,9 +1139,31 @@ def extras():
     return out
 
 
-def kernel_symbols():
+def kernel_symbols(repos):
     """Where the interrupt path's functions are in the kernel image this checkout last built (build/
-    kernel_linked.mbin.map), or nothing when there is no build."""
+    kernel_linked.mbin.map), or nothing when there is no build. Only the kernel's film prints them, about the run
+    record_films.py recorded: when that run was of other code than the root pins now, an address from today's build
+    is not the one it ran. Then the symbols an earlier record kept for these films are kept (the whole.json here, else
+    the one last committed: its kernel_symbols_of says which films, or its pins were the films' code); with none, they
+    are left out until the films are recorded again."""
+    films = HERE / 'data' / 'films.json'
+    if films.is_file():
+        sources = json.loads(films.read_text(encoding='utf-8')).get('sources')
+        moved = [x for x in stale_of(sources, repos) if not x[3]]
+        if moved:
+            for where, text in earlier_records():
+                try:
+                    old = json.loads(text)
+                except ValueError:
+                    continue
+                pins = [(r['path'], r['sha'], r.get('url')) for r in old.get('repos') or []]
+                ours = old.get('kernel_symbols_of') == sources or (pins and not [x for x in stale_of(sources, pins) if not x[3]])
+                if old.get('kernel_symbols') and ours:
+                    print(f'  kernel symbols kept from {where}: read when the code was the films\' code', file=sys.stderr)
+                    return old['kernel_symbols']
+            print(f"  kernel symbols left out: the films ran {', '.join(f'{r} {a}' for r, a, _b, _u in moved)}; "
+                  f"the code is at {', '.join(f'{r} {b}' for r, _a, b, _u in moved)}", file=sys.stderr)
+            return None
     f = ROOT / 'build' / 'kernel_linked.mbin.map'
     if not f.is_file():
         return None
@@ -1101,6 +1175,17 @@ def kernel_symbols():
         if m and m.group(2) in want:
             out[m.group(2)] = int(m.group(1), 16)
     return out or None
+
+
+def earlier_records():
+    """[where, text] of the whole.json records made before this one: the one here, and the one last committed."""
+    if OUT.is_file():
+        yield str(OUT.relative_to(ROOT)) if OUT.is_relative_to(ROOT) else str(OUT), OUT.read_text(encoding='utf-8')
+    rel = (HERE / 'data' / 'whole.json').relative_to(ROOT).as_posix()
+    try:
+        yield f'HEAD:{rel}', git(ROOT, 'show', f'HEAD:{rel}')
+    except subprocess.CalledProcessError:
+        pass
 
 
 def part_at(root, path):
